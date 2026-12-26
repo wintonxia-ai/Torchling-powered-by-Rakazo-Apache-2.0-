@@ -1,6 +1,9 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import type { LookupAddress } from "node:dns";
+import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { ATTACHMENT_MAX_BYTES } from "@rakazo/contracts";
+import { Agent } from "undici";
 import { z } from "zod";
 import type { ComfyOutputFormat, ComfyWorkflowId } from "./comfy-schemas.js";
 import { validateComfyArtifactBytes } from "./comfy-schemas.js";
@@ -159,6 +162,39 @@ export function assertSafeGatewayUrl(rawUrl: string): URL {
   );
 }
 
+type GatewayLookup = (host: string, options: { all: true }) => Promise<LookupAddress[]>;
+
+export async function assertResolvedPrivateHost(url: URL, lookup: GatewayLookup = dnsLookup) {
+  const host = assertSafeGatewayUrl(url.href).hostname.replace(/^\[|\]$/g, "");
+  const family = isIP(host);
+  const addresses = family ? [{ address: host, family }] : await lookup(host, { all: true });
+  if (
+    !addresses.length ||
+    addresses.some(({ address, family }) => {
+      if (!family || isIP(address) !== family) return true;
+      const octets = parseIpv4Octets(address);
+      return family === 4
+        ? !octets || !isAllowedPrivateIpv4(octets)
+        : !isAllowedPrivateIpv6(address);
+    })
+  )
+    throw new ComfyGatewayError("unsafe_gateway_url", "Unsafe gateway DNS response.");
+  return addresses;
+}
+
+// Use only the approved snapshot at connect time. Preserve the original TLS and Host names.
+function pinnedDispatcher(addresses: LookupAddress[]) {
+  return new Agent({
+    connect: {
+      lookup(_host, options, callback) {
+        const first = addresses[0]!;
+        if (options.all) callback(null, addresses);
+        else callback(null, first.address, first.family);
+      },
+    },
+  });
+}
+
 export function readComfyGatewayConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): ComfyGatewayConfig {
@@ -286,6 +322,7 @@ export type ComfyDownloadedArtifact = {
 };
 
 export interface ComfyGatewayClientOptions {
+  lookup?: GatewayLookup;
   baseUrl: string;
   keyId: string;
   secret: string;
@@ -309,7 +346,7 @@ export interface ComfyGatewayClientLike {
   cancelJob(jobId: string, signal?: AbortSignal): Promise<ComfyCancelJobResponse>;
 }
 
-async function readBoundedBytes(response: Response, limit: number): Promise<Uint8Array> {
+export async function readBoundedBytes(response: Response, limit: number): Promise<Uint8Array> {
   const headerLength = response.headers.get("content-length");
   if (headerLength !== null && Number(headerLength) > limit) {
     await response.body?.cancel().catch(() => undefined);
@@ -358,8 +395,8 @@ function assertSafeJobId(jobId: string): string {
   return jobId;
 }
 
-export class ComfyGatewayClient implements ComfyGatewayClientLike {
-  readonly enabled = true;
+export class ComfySignedTransport {
+  private readonly lookup?: GatewayLookup;
   private readonly baseUrl: string;
   private readonly basePath: string;
   private readonly keyId: string;
@@ -368,8 +405,8 @@ export class ComfyGatewayClient implements ComfyGatewayClientLike {
   private readonly now: () => number;
   private readonly nonce: () => string;
   private readonly timeoutMs: number;
-  private readonly downloadTimeoutMs: number;
-  private readonly maxUploadSizeBytes: number;
+  protected readonly downloadTimeoutMs: number;
+  protected readonly maxUploadSizeBytes: number;
 
   constructor(options: ComfyGatewayClientOptions) {
     const safeUrl = assertSafeGatewayUrl(options.baseUrl);
@@ -380,6 +417,7 @@ export class ComfyGatewayClient implements ComfyGatewayClientLike {
     this.basePath = safeUrl.pathname.replace(/\/+$/, "");
     this.keyId = options.keyId.trim();
     this.secret = options.secret.trim();
+    this.lookup = options.lookup;
     this.fetchImpl = options.fetch ?? fetch;
     this.now = options.now ?? (() => Date.now());
     this.nonce = options.nonce ?? (() => randomUUID());
@@ -388,7 +426,12 @@ export class ComfyGatewayClient implements ComfyGatewayClientLike {
     this.maxUploadSizeBytes = options.maxUploadSizeBytes ?? ATTACHMENT_MAX_BYTES;
   }
 
-  private signedHeaders(method: string, fullPath: string, body: string): Record<string, string> {
+  private signedHeaders(
+    method: string,
+    fullPath: string,
+    body: string | Uint8Array,
+    contentType: string,
+  ): Record<string, string> {
     const timestamp = String(Math.floor(this.now() / 1000));
     const nonce = this.nonce();
     const signature = signComfyRequest({
@@ -404,38 +447,55 @@ export class ComfyGatewayClient implements ComfyGatewayClientLike {
       "X-TL-Timestamp": timestamp,
       "X-TL-Nonce": nonce,
       "X-TL-Signature": signature,
-      ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
+      ...(method === "POST" ? { "Content-Type": contentType } : {}),
     };
   }
 
-  private async send(
+  async send(
     method: "GET" | "POST",
     routePath: string,
-    body?: string,
+    body?: string | Uint8Array,
     signal?: AbortSignal,
     timeoutMs = this.timeoutMs,
+    contentType = "application/json",
+    idempotencyKey?: string,
   ): Promise<Response> {
     signal?.throwIfAborted();
     const fullPath = `${this.basePath}${routePath}`;
     const targetUrl = `${this.baseUrl}${routePath}`;
-    const payload = body ?? "";
-    const headers = this.signedHeaders(method, fullPath, payload);
+    if (!/^\/[a-zA-Z0-9_/-]+$/.test(routePath) || (method === "GET" && body !== undefined)) {
+      throw new ComfyGatewayError("unsafe_gateway_url", "Invalid gateway path or method.");
+    }
+    const payload = body instanceof Uint8Array ? new Uint8Array(body) : (body ?? "");
+    const url = new URL(targetUrl);
+    const addresses = await assertResolvedPrivateHost(url, this.lookup);
+    signal?.throwIfAborted();
+    const headers = this.signedHeaders(method, fullPath, payload, contentType);
+    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
     let response: Response;
+    const dispatcher = isIP(url.hostname.replace(/^\[|\]$/g, ""))
+      ? undefined
+      : pinnedDispatcher(addresses);
     try {
-      response = await this.fetchImpl(targetUrl, {
+      const init: RequestInit & { dispatcher?: Agent } = {
+        dispatcher,
         method,
         headers,
         ...(method === "POST" ? { body: payload } : {}),
         signal: combinedSignal,
         redirect: "error",
-      });
+      };
+      response = await this.fetchImpl(targetUrl, init);
     } catch (error) {
       if (timeoutSignal.aborted) {
         throw new ComfyGatewayError("timeout", "Comfy gateway request timed out.");
       }
       throw error;
+    } finally {
+      // Graceful close drains the response body before closing the pinned connection.
+      if (dispatcher) void dispatcher.close();
     }
     if (!response.ok) {
       const status = response.status;
@@ -454,7 +514,9 @@ export class ComfyGatewayClient implements ComfyGatewayClientLike {
     }
     return response;
   }
-
+}
+export class ComfyGatewayClient extends ComfySignedTransport implements ComfyGatewayClientLike {
+  readonly enabled = true;
   async submitJob(
     input: ComfySubmitJobInput,
     signal?: AbortSignal,

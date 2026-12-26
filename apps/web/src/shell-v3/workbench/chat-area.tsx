@@ -52,6 +52,7 @@ import {
   TOPIC_RESET_EVENT,
   useTopicBoundaryStartSeq,
 } from "./clean-topic";
+import { VisualChatTools } from "./companion-session";
 import { MailReference, mailMentionTarget } from "./MailReference";
 import { withOrgCreator } from "./OrgCreator";
 import { StreamConnectionBanner } from "./StreamConnectionBanner";
@@ -59,7 +60,6 @@ import type { Card } from "./target";
 import { DeskContext } from "./target";
 import { useInsight } from "./use-insight";
 import type { WorkbenchController } from "./use-workbench-controller";
-
 export type PersonalMainBotTarget = { botId: string; spaceId?: string };
 
 export function resolvePersonalMainBot(
@@ -805,6 +805,7 @@ export function WorkbenchChatArea({
                       !composerRunning && (
                         <MailReference thread={active.threadId} space={active.spaceId} />
                       )}
+                    {!composerRunning && <VisualChatTools />}
                     <ChatComposerArea
                       composer={composer}
                       inGroup={inGroup}

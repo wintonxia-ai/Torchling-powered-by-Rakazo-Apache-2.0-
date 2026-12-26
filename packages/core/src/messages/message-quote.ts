@@ -190,6 +190,7 @@ function replyBlockText(block: MessageBlock): string {
     case "cloud_agent":
     case "page":
     case "canvas_handoff":
+    case "visual_studio_card":
       return block.title;
     case "call_request":
       return block.reason;

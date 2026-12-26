@@ -16,6 +16,8 @@ export type PublicBot = Person & {
 };
 export type Space = Person & { kind: string; manager?: boolean; nativeManager?: boolean };
 export type Directory = {
+  visualStudioOrg?: string;
+  visualStudioHybrid?: boolean;
   uid: string;
   admin: boolean;
   evolutionEnabled?: boolean;

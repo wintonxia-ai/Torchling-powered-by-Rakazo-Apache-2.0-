@@ -135,6 +135,9 @@ export function createBackgroundJobHandlers(deps: {
   /** Sends a lifecycle mail; absent where account mail is not configured, and the job is dropped. */
   meetingCalendarSync?: (job: BackgroundJobPayloads["meeting.calendar-sync"]) => Promise<void>;
   pageRevisionWork?: (requestId: string, attempt?: BackgroundJobAttempt) => Promise<void>;
+  visualStudioCleanup?: (
+    job: BackgroundJobPayloads["visual_studio.commit_cleanup"],
+  ) => Promise<void>;
   meetingWork?: (job: BackgroundJobPayloads["meeting.work"]) => Promise<unknown>;
   lifecycleEmail?: (job: BackgroundJobPayloads["email.lifecycle"]) => Promise<void>;
   /** Derives each task callback's signing secret; see `taskCallbackRootKey`. Absent sends none. */
@@ -205,6 +208,9 @@ export function createBackgroundJobHandlers(deps: {
     )?.computer ?? null;
 
   return {
+    ...(deps.visualStudioCleanup
+      ? { "visual_studio.commit_cleanup": deps.visualStudioCleanup }
+      : {}),
     "work_decision.deliver": (payload) =>
       deliverWorkDecisionJob({ prisma: deps.prisma, jobs: deps.jobs }, payload),
     "page.revise": async ({ requestId }, _execution, attempt) => {

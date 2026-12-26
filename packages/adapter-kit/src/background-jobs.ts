@@ -1,4 +1,5 @@
 import { LifecycleEmailKind } from "@rakazo/contracts";
+import { VisualIdSchema } from "@rakazo/contracts/visual-studio";
 import { z } from "zod";
 import type {
   BackgroundJob,
@@ -17,6 +18,12 @@ import type {
 export const MESSAGING_INBOUND_SETTLE_MAX_ATTACHMENTS = 20;
 
 const payloadSchemas = {
+  "visual_studio.commit_cleanup": z.strictObject({
+    orgId: z.string().trim().min(1),
+    spaceId: z.string().trim().min(1),
+    sessionId: VisualIdSchema,
+    cleanupToken: z.string().min(1).max(4096).regex(/^\S+$/),
+  }),
   "work_decision.deliver": z.strictObject({
     decisionId: z.uuid(),
     orgId: z.string().min(1),
@@ -209,8 +216,12 @@ export async function dispatchBackgroundJob(
   attempt?: BackgroundJobAttempt,
 ): Promise<void> {
   const job = parseBackgroundJob(name, payload);
-  if (!handlers[job.name]) throw new Error(`No handler registered for ${job.name}`);
-  const handler = handlers[job.name] as (
+  const registered =
+    job.name === "visual_studio.commit_cleanup"
+      ? "visual_studio.commit_cleanup" in handlers && handlers[job.name]
+      : handlers[job.name];
+  if (!registered) throw new Error(`No handler registered for ${job.name}`);
+  const handler = registered as (
     payload: typeof job.payload,
     execution?: BackgroundJobExecution,
     attempt?: BackgroundJobAttempt,

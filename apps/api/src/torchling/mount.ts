@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { KeyObject } from "node:crypto";
 import { createHmac, createPublicKey } from "node:crypto";
-import { wakeRun } from "@rakazo/adapters";
+import { decisionContinuationPrompt, wakeRun } from "@rakazo/adapters";
 import type { FilePointerTokenClaims, FilePointerTokenVerifier } from "@rakazo/adapters/dual-mode";
 import { PrismaDualModeBindingStore } from "@rakazo/adapters/dual-mode";
 import { externalSigner } from "@rakazo/adapters/external-ai-org";
@@ -23,7 +23,6 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { matchedRoutes } from "hono/route";
 import { z } from "zod";
-import { decisionContinuationPrompt } from "../../../../packages/adapters/src/runs/assembly/continuation.prompt.js";
 import type { requestSessions } from "../auth/request-session.js";
 import { mountBotAccess } from "../bot-access/public-api-routes.js";
 import type { RouterDeps } from "../router.js";
@@ -81,6 +80,10 @@ import { mountFileSpaces } from "../routes/torchling-file-spaces/index.js";
 import { mountTorchlingGroups } from "../routes/torchling-groups/index.js";
 import { mountTorchlingOrg } from "../routes/torchling-org/index.js";
 import { mountTorchlingProject } from "../routes/torchling-project/index.js";
+import {
+  createVisualStudioUpstream,
+  mountVisualStudio,
+} from "../routes/torchling-visual-studio/index.js";
 import { activateWave5 } from "../routes/torchling-work/access.js";
 import { mountTorchlingWorkExecution } from "../routes/torchling-work/execution.js";
 import { mountDefaultGoals, mountTorchlingWork } from "../routes/torchling-work/index.js";
@@ -205,8 +208,8 @@ export function decisionDelivery(
       answeredAt: d.answeredAt,
     };
     const trigger = "follow_up";
-    const clientNonce = "decision-resume:" + decisionId;
-    const receiptNonce = "decision-receipt:" + decisionId;
+    const clientNonce = `decision-resume:${decisionId}`;
+    const receiptNonce = `decision-receipt:${decisionId}`;
     const receipt = await prisma.$transaction(async (tx) => {
       // Serialize concurrent replays on the conversation before looking up either nonce.
       const [source] = await tx.$queryRaw<{ id: string }[]>`SELECT t.id FROM public.threads t
@@ -222,7 +225,7 @@ export function decisionDelivery(
       });
       if (!message) {
         const blocks = [
-          { kind: "text" as const, text: "已拍板：" + (selectedOption?.label ?? "自定义指示") },
+          { kind: "text" as const, text: `已拍板：${selectedOption?.label ?? "自定义指示"}` },
         ];
         message = await createThreadMessageInTransaction(tx, {
           threadId,
@@ -537,6 +540,7 @@ function companyEndpoint(
   sessionFor: () => Session | undefined,
   handler: Handler,
   path: string,
+  visualMode: string | undefined,
 ): Handler {
   const chat = path !== `${prefix}workspaces`;
   return async (c, next) => {
@@ -627,6 +631,8 @@ function companyEndpoint(
     const response = await handler(c, next);
     if (!(response instanceof Response) || !response.ok) return response;
     const body = workspaceResult.parse(await response.json());
+    if (visualMode) body.visualStudioOrg = org;
+    if (visualMode === "hybrid") body.visualStudioHybrid = true;
     const bots = await publicBots(pool, org, session, catalog);
     if (!bots) return deny();
     if (auditReader() && (await resources(pool, org, session, null, "review"))?.length)
@@ -767,7 +773,7 @@ export function mountTorchlingPlatform(
     const url = new URL(request.url);
     return (
       !url.search &&
-      (url.pathname === prefix + "stage-a/approvers" || url.pathname === prefix + "workspaces")
+      (url.pathname === `${prefix}stage-a/approvers` || url.pathname === `${prefix}workspaces`)
     );
   }
   const resolveSession = (request: Request) =>
@@ -783,6 +789,14 @@ export function mountTorchlingPlatform(
   } = routerDeps;
   const signedIn = new AsyncLocalStorage<Session>();
   const webOrigin = new URL(origin).origin;
+  const visual = routerDeps.env.visualStudio;
+  const upstream = v3Modules && visual ? createVisualStudioUpstream(visual) : null;
+  // Shared members use the same visible-workspace check as group chat. The visual routes
+  // independently enforce session membership and per-operation role under tenant RLS.
+  const sharedRoute = (path: string) =>
+    /^\/api\/torchling\/groups(?:\/|$)/.test(path) ||
+    (!!upstream &&
+      /^\/api\/v1\/torchling\/visual-studio\/(?:sessions(?:\/|$)|references\/search$)/.test(path));
   const tenant: MiddlewareHandler = async (c, next) => {
     if (
       pool &&
@@ -826,17 +840,12 @@ export function mountTorchlingPlatform(
     if (
       c.req.method === "POST" &&
       routerDeps.jobs &&
-      c.req.path.startsWith(prefix + "work-decisions/") &&
+      c.req.path.startsWith(`${prefix}work-decisions/`) &&
       !c.req.header("x-rakazo-space-id")?.trim()
     )
       return c.json({ ok: false, code: "INVALID_SPACE_HEADER", error: "缺少空间编号。" }, 400);
     let session = await resolveSession(c.req.raw);
-    if (
-      !session &&
-      (history || (v3Modules && /^\/api\/torchling\/groups(?:\/|$)/.test(c.req.path))) &&
-      pool &&
-      org
-    ) {
+    if (!session && (history || (v3Modules && sharedRoute(c.req.path))) && pool && org) {
       const home = await requestSession(c.req.raw, true, null);
       const target = c.req.header("x-rakazo-space-id");
       if (home && target) {
@@ -877,7 +886,7 @@ export function mountTorchlingPlatform(
           matchedRoutes(c).some(
             ({ method, path }) =>
               method !== "ALL" &&
-              /^\/api\/(?:torchling\/(?:work|work-overview|work-cards|work-intents|object-grants|routines|schedule|reschedules|replans|attempts|goals|space-budget|groups|devices)|v1\/torchling\/(?:live-meetings|dialogues|desk-files|bots|workspaces\/members|workbench|connected|documents|org|customer|file-spaces|storage|public-bots|ai-orgs|bot-access|project-admins|projects|work|work-decisions|bot-skills|stage-a|personal-positions|goals|local-browser|schedule))(?:\/|$)/.test(
+              /^\/api\/(?:torchling\/(?:work|work-overview|work-cards|work-intents|object-grants|routines|schedule|reschedules|replans|attempts|goals|space-budget|groups|devices)|v1\/torchling\/(?:visual-studio|live-meetings|dialogues|desk-files|bots|workspaces\/members|workbench|connected|documents|org|customer|file-spaces|storage|public-bots|ai-orgs|bot-access|project-admins|projects|work|work-decisions|bot-skills|stage-a|personal-positions|goals|local-browser|schedule))(?:\/|$)/.test(
                 path,
               ),
           ))
@@ -977,7 +986,7 @@ export function mountTorchlingPlatform(
   };
   const live = enabled ? takeLive(app) : undefined;
   if (org && live)
-    app.use(evolutionBase + "/*", async (c, next) => {
+    app.use(`${evolutionBase}/*`, async (c, next) => {
       await next();
       c.header("Cache-Control", "private, no-store");
       if ([401, 403, 415].includes(c.res.status)) {
@@ -1036,7 +1045,7 @@ export function mountTorchlingPlatform(
       !current &&
       ((request.method === "GET" &&
         new URL(request.url).pathname === `${prefix}governance/appointments`) ||
-        /^\/api\/torchling\/groups(?:\/|$)/.test(new URL(request.url).pathname))
+        sharedRoute(new URL(request.url).pathname))
     ) {
       const home = await requestSession(request, true, null);
       if (
@@ -1063,7 +1072,15 @@ export function mountTorchlingPlatform(
         app.on(
           method,
           path,
-          companyEndpoint(pool, org, origin, () => signedIn.getStore(), handler, path),
+          companyEndpoint(
+            pool,
+            org,
+            origin,
+            () => signedIn.getStore(),
+            handler,
+            path,
+            upstream ? visual?.TORCHLING_VISUAL_STUDIO_MODE : undefined,
+          ),
         );
       } else {
         app.on(method, path, handler);
@@ -1131,7 +1148,7 @@ export function mountTorchlingPlatform(
   }
   const accept = mounted ? mountLive(app, mounted) : undefined;
   if (v3Modules && org)
-    app.post(prefix + "workspaces/members/lifecycle", bodyLimit({ maxSize: 4096 }), async (c) =>
+    app.post(`${prefix}workspaces/members/lifecycle`, bodyLimit({ maxSize: 4096 }), async (c) =>
       memberLifecycle(c, org, routerDeps, await sameSession(c.req.raw)),
     );
   const workspaces = new Hono();
@@ -1143,6 +1160,18 @@ export function mountTorchlingPlatform(
   if (business) mountTorchlingDevices(app, pool, origin, prisma, sameSession);
   if (isolatedDrafts) mountTorchlingDirectoryGrants(app, pool, origin, prisma, sameSession);
   if (v3Modules) {
+    if (upstream) {
+      if (!routerDeps.jobs) throw new Error("Visual studio requires a job publisher");
+      mountVisualStudio(app, {
+        pool,
+        prisma,
+        jobs: routerDeps.jobs,
+        events,
+        upstream,
+        origin: webOrigin,
+        requestSession: sameSession,
+      });
+    }
     mountTorchlingLocalOrca(app, pool, origin, sameSession);
     mountTorchlingWorkExecution(app, pool, origin, sameSession, prisma);
     mountBotSkillBindings(app, pool, origin, sameSession);

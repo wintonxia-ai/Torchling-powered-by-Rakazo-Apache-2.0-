@@ -48,6 +48,8 @@ import { useKeepAliveActive, useKeepAliveRouteSnapshot } from "./KeepAliveHost";
 import { authorizedList, keepScopedData } from "./navigation-cache";
 import { historyReason, useAccountHistory, useServiceStatus } from "./service-status";
 import { Divider, directoryStyle, PaneLayout } from "./workbench/columns";
+import { CompanionDirectory, CompanionSession } from "./workbench/companion-session";
+import { WorkbenchDocPaneProvider } from "./workbench/doc-pane-context";
 import { ServiceContext } from "./workbench/insight-panels";
 import { PublicBotServiceSummary } from "./workbench/public-bot-details";
 import { useServicePreviews } from "./workbench/service-previews";
@@ -250,11 +252,6 @@ export function Messages() {
   const refreshInbox = useCallback(() => {
     void client.invalidateQueries({ queryKey: ["torchling", "groups-inbox", uid] });
   }, [client, uid]);
-  useLayoutEffect(() => {
-    if (!slotActive) return;
-    setActiveSpaceId(groupSpaceId, groupList, refreshInbox);
-    return () => setActiveSpaceId(null);
-  }, [groupSpaceId, groupList, slotActive, refreshInbox]);
   const invitations = groupList
     ? [
         ...new Map(
@@ -467,6 +464,13 @@ export function Messages() {
     return { [keyOf[c.kind]]: c.id, ...(spaceId ? { spaceId } : {}) };
   };
   const group = !reviewing && params.has("group");
+  const activeGroupSpaceId =
+    group && active?.kind === "group" ? (active.spaceId ?? groupSpaceId) : groupSpaceId;
+  useLayoutEffect(() => {
+    if (!slotActive) return;
+    setActiveSpaceId(activeGroupSpaceId, groupList, refreshInbox);
+    return () => setActiveSpaceId(null);
+  }, [activeGroupSpaceId, groupList, slotActive, refreshInbox]);
   const startGroup = () => {
     if (creationTarget) setDraft({ createSpaceId: creationTarget });
     else if (availableProjects.length && data.spaces.some((s) => s.kind === "private"))
@@ -475,7 +479,7 @@ export function Messages() {
     compose(false);
   };
   const groupUnavailable =
-    (group && (!groupSpaceId || denied)) || (filter === "group" && !collaboration.size);
+    (group && (!activeGroupSpaceId || denied)) || (filter === "group" && !collaboration.size);
   const open = (c: Contact) => {
     if (panel.compact) panel.setOpen(false);
     if (c.retired) expand(true);
@@ -487,11 +491,11 @@ export function Messages() {
   if (
     slotActive &&
     group &&
-    groupSpaceId &&
-    (requested !== groupSpaceId || params.getAll("spaceId").length !== 1)
+    activeGroupSpaceId &&
+    (requested !== activeGroupSpaceId || params.getAll("spaceId").length !== 1)
   ) {
     const next = new URLSearchParams(params);
-    next.set("spaceId", groupSpaceId);
+    next.set("spaceId", activeGroupSpaceId);
     return <Navigate replace to={{ search: next.toString() }} />;
   }
   if (slotActive && automatic && active)
@@ -513,216 +517,218 @@ export function Messages() {
   );
   return (
     <PaneLayout>
-      <aside
-        aria-label="会话"
-        className={
-          (chosen || (group && groupSpaceId) || reviewing ? "hidden md:flex" : "flex") +
-          ` ${directoryStyle} bg-dialog bg-linear-to-b from-tone-gold/3 to-transparent p-3`
-        }
-      >
-        <div className="flex gap-2">
-          <Input
-            aria-label={slotActive ? "搜索会话" : undefined}
-            value={query}
-            placeholder="搜会话或消息正文"
-            maxLength={120}
-            onChange={(e) => search(e.target.value)}
-          />
-          <Button
-            variant="secondary"
-            size="icon"
-            aria-label="发起会话"
-            aria-expanded={start}
-            onClick={() => compose(!start)}
-          >
-            <Plus />
-          </Button>
-        </div>
-        {start && (
-          <div className="flex gap-1 py-2">
+      <CompanionDirectory unreadCount={contacts.reduce((n, c) => n + Number(c.unread ?? 0), 0)}>
+        <aside
+          aria-label="会话"
+          className={
+            (chosen || (group && groupSpaceId) || reviewing ? "hidden md:flex" : "flex") +
+            ` ${directoryStyle} bg-dialog bg-linear-to-b from-tone-gold/3 to-transparent p-3`
+          }
+        >
+          <div className="flex gap-2">
+            <Input
+              aria-label={slotActive ? "搜索会话" : undefined}
+              value={query}
+              placeholder="搜会话或消息正文"
+              maxLength={120}
+              onChange={(e) => search(e.target.value)}
+            />
             <Button
-              variant="ghost"
-              onClick={() => {
-                setDraft("private");
-                compose(false);
-              }}
+              variant="secondary"
+              size="icon"
+              aria-label="发起会话"
+              aria-expanded={start}
+              onClick={() => compose(!start)}
             >
-              发起私聊
-            </Button>
-            <Button variant="ghost" onClick={startGroup}>
-              创建群
+              <Plus />
             </Button>
           </div>
-        )}
-        <div className="my-3 flex flex-wrap gap-1">
-          {filters.map(([id, label]) => (
-            <Button
-              key={id}
-              variant="ghost"
-              className="rounded-full border border-transparent aria-pressed:border-tone-jade/30 aria-pressed:bg-tone-jade/15 aria-pressed:text-tone-jade"
-              size="sm"
-              aria-pressed={filter === id}
-              onClick={() => {
-                choose(id);
-                if (
-                  (id === "group" && !group) ||
-                  (id !== "group" && group && (id !== "all" || !activeSpaceId))
-                )
-                  back();
-              }}
-            >
-              {label}
-              {(id === "all" || id === "group") && invitations.length > 0 && (
-                <Badge variant="sky">{invitations.length}</Badge>
-              )}
-            </Button>
-          ))}
-        </div>
-        {messageSpaces &&
-          messageSpaces.length > 0 &&
-          (filter === "group" || filter === "bot" || project || group || start) && (
-            <div className="mb-2 flex min-w-0 items-center gap-2 text-label text-muted-foreground">
-              <span className="shrink-0">所在空间</span>
-              <SpaceSwitcher
-                to={(id) =>
-                  "/w/messages?spaceId=" +
-                  encodeURIComponent(id) +
-                  (filter === "bot" ? "&project=1" : "")
-                }
-              />
+          {start && (
+            <div className="flex gap-1 py-2">
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setDraft("private");
+                  compose(false);
+                }}
+              >
+                发起私聊
+              </Button>
+              <Button variant="ghost" onClick={startGroup}>
+                创建群
+              </Button>
             </div>
           )}
-        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
-          {(filter === "all" || filter === "group") &&
-            invitations.map((inv) => (
-              <InvitationRow
-                key={inv.inviteId}
-                uid={uid}
-                spaceId={inv.spaceId ?? groupSpaceId ?? ""}
-                inv={inv}
-              />
-            ))}
-          {groupUnavailable && !split && (
-            <p role="status" className="p-4 text-body-sm text-muted-foreground">
-              {groupHint}
-            </p>
-          )}
-          {(filter === "all" || filter === "bot") && reviewBots.length > 0 && (
-            <section
-              aria-label="获权查阅列表"
-              className="mb-3 rounded-xl border border-tone-gold/20 bg-tone-gold/5 p-2"
-            >
-              <SectionHeading
-                variant="label"
-                className="flex items-center gap-2 px-2 py-1 text-tone-gold"
+          <div className="my-3 flex flex-wrap gap-1">
+            {filters.map(([id, label]) => (
+              <Button
+                key={id}
+                variant="ghost"
+                className="rounded-full border border-transparent aria-pressed:border-tone-jade/30 aria-pressed:bg-tone-jade/15 aria-pressed:text-tone-jade"
+                size="sm"
+                aria-pressed={filter === id}
+                onClick={() => {
+                  choose(id);
+                  if (
+                    (id === "group" && !group) ||
+                    (id !== "group" && group && (id !== "all" || !activeSpaceId))
+                  )
+                    back();
+                }}
               >
-                <ShieldCheck className="size-4" />
-                指定查阅
-              </SectionHeading>
-              {reviewBots.map((bot) => (
-                <Button
-                  key={bot.id}
-                  className="w-full justify-start aria-pressed:bg-tone-jade/15"
-                  variant="ghost"
-                  aria-pressed={review === bot.id}
-                  onClick={() => set({ review: bot.id, spaceId: activeSpaceId ?? "" })}
-                >
-                  <span className="truncate">{bot.name}</span>
-                  <Badge variant="gold" className="ms-auto">
-                    只读
-                  </Badge>
-                </Button>
-              ))}
-            </section>
-          )}
-          {visible.map((c) => (
-            <ConversationRow
-              key={contactKey(c)}
-              item={c}
-              hit={matches.hits?.get(contactKey(c))}
-              active={active === c}
-              open={() => open(c)}
-            />
-          ))}
-          {matches.loading && (
-            <p role="status" className="p-3 text-label text-muted-foreground">
-              正在搜索聊天记录…
-            </p>
-          )}
-          {matches.partial && (
-            <p role="status" className="p-3 text-label text-muted-foreground">
-              部分聊天记录暂时无法检索
-            </p>
-          )}
-          {!invitations.length &&
-            !groupUnavailable &&
-            !matches.loading &&
-            !(filter === "group" && !query) &&
-            !visible.length &&
-            !retired.length &&
-            !overview.isLoading &&
-            !history.isLoading &&
-            !(reviewBots.length && (filter === "all" || filter === "bot")) && (
-              <p className="p-4 text-body-sm text-muted-foreground">
-                暂无匹配的会话
-                {query && (
-                  <Button variant="ghost" onClick={() => search("")}>
-                    清除搜索
-                  </Button>
+                {label}
+                {(id === "all" || id === "group") && invitations.length > 0 && (
+                  <Badge variant="sky">{invitations.length}</Badge>
                 )}
-              </p>
-            )}
-          {(overview.isError || history.isError) && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                if (overview.isError) void overview.refetch();
-                if (history.isError) void history.refetch();
-              }}
-            >
-              重新读取岗位会话
-            </Button>
-          )}
-          {project && projects.isError && (
-            <p role="status" className="p-3 text-body-sm text-muted-foreground">
-              暂时无法读取项目 Bot
-            </p>
-          )}
-        </div>
-        {retired.length > 0 && (
-          <section className="flex max-h-[45%] shrink-0 flex-col border-t pt-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-expanded={expanded}
-              className="w-full shrink-0 justify-start text-label text-muted-foreground"
-              onClick={() => expand(!expanded)}
-            >
-              {expanded ? <ChevronDown /> : <ChevronRight />}
-              已卸任会话（{retired.length}）
-            </Button>
-            {expanded && (
-              <div className="min-h-0 overflow-y-auto">
-                {retired.map((c) => (
-                  <ConversationRow
-                    key={contactKey(c)}
-                    item={c}
-                    active={active === c}
-                    open={() => open(c)}
-                  />
-                ))}
+              </Button>
+            ))}
+          </div>
+          {messageSpaces &&
+            messageSpaces.length > 0 &&
+            (filter === "group" || filter === "bot" || project || group || start) && (
+              <div className="mb-2 flex min-w-0 items-center gap-2 text-label text-muted-foreground">
+                <span className="shrink-0">所在空间</span>
+                <SpaceSwitcher
+                  to={(id) =>
+                    "/w/messages?spaceId=" +
+                    encodeURIComponent(id) +
+                    (filter === "bot" ? "&project=1" : "")
+                  }
+                />
               </div>
             )}
-          </section>
-        )}
-        {filter === "group" && groupSpaceId && (!group || params.get("group")) && (
-          <Button variant="outline" onClick={() => set({ group: "", spaceId: groupSpaceId })}>
-            群邀请与创建
-          </Button>
-        )}
-      </aside>
-      <Divider side="left" />
+          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
+            {(filter === "all" || filter === "group") &&
+              invitations.map((inv) => (
+                <InvitationRow
+                  key={inv.inviteId}
+                  uid={uid}
+                  spaceId={inv.spaceId ?? groupSpaceId ?? ""}
+                  inv={inv}
+                />
+              ))}
+            {groupUnavailable && !split && (
+              <p role="status" className="p-4 text-body-sm text-muted-foreground">
+                {groupHint}
+              </p>
+            )}
+            {(filter === "all" || filter === "bot") && reviewBots.length > 0 && (
+              <section
+                aria-label="获权查阅列表"
+                className="mb-3 rounded-xl border border-tone-gold/20 bg-tone-gold/5 p-2"
+              >
+                <SectionHeading
+                  variant="label"
+                  className="flex items-center gap-2 px-2 py-1 text-tone-gold"
+                >
+                  <ShieldCheck className="size-4" />
+                  指定查阅
+                </SectionHeading>
+                {reviewBots.map((bot) => (
+                  <Button
+                    key={bot.id}
+                    className="w-full justify-start aria-pressed:bg-tone-jade/15"
+                    variant="ghost"
+                    aria-pressed={review === bot.id}
+                    onClick={() => set({ review: bot.id, spaceId: activeSpaceId ?? "" })}
+                  >
+                    <span className="truncate">{bot.name}</span>
+                    <Badge variant="gold" className="ms-auto">
+                      只读
+                    </Badge>
+                  </Button>
+                ))}
+              </section>
+            )}
+            {visible.map((c) => (
+              <ConversationRow
+                key={contactKey(c)}
+                item={c}
+                hit={matches.hits?.get(contactKey(c))}
+                active={active === c}
+                open={() => open(c)}
+              />
+            ))}
+            {matches.loading && (
+              <p role="status" className="p-3 text-label text-muted-foreground">
+                正在搜索聊天记录…
+              </p>
+            )}
+            {matches.partial && (
+              <p role="status" className="p-3 text-label text-muted-foreground">
+                部分聊天记录暂时无法检索
+              </p>
+            )}
+            {!invitations.length &&
+              !groupUnavailable &&
+              !matches.loading &&
+              !(filter === "group" && !query) &&
+              !visible.length &&
+              !retired.length &&
+              !overview.isLoading &&
+              !history.isLoading &&
+              !(reviewBots.length && (filter === "all" || filter === "bot")) && (
+                <p className="p-4 text-body-sm text-muted-foreground">
+                  暂无匹配的会话
+                  {query && (
+                    <Button variant="ghost" onClick={() => search("")}>
+                      清除搜索
+                    </Button>
+                  )}
+                </p>
+              )}
+            {(overview.isError || history.isError) && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  if (overview.isError) void overview.refetch();
+                  if (history.isError) void history.refetch();
+                }}
+              >
+                重新读取岗位会话
+              </Button>
+            )}
+            {project && projects.isError && (
+              <p role="status" className="p-3 text-body-sm text-muted-foreground">
+                暂时无法读取项目 Bot
+              </p>
+            )}
+          </div>
+          {retired.length > 0 && (
+            <section className="flex max-h-[45%] shrink-0 flex-col border-t pt-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-expanded={expanded}
+                className="w-full shrink-0 justify-start text-label text-muted-foreground"
+                onClick={() => expand(!expanded)}
+              >
+                {expanded ? <ChevronDown /> : <ChevronRight />}
+                已卸任会话（{retired.length}）
+              </Button>
+              {expanded && (
+                <div className="min-h-0 overflow-y-auto">
+                  {retired.map((c) => (
+                    <ConversationRow
+                      key={contactKey(c)}
+                      item={c}
+                      active={active === c}
+                      open={() => open(c)}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+          {filter === "group" && groupSpaceId && (!group || params.get("group")) && (
+            <Button variant="outline" onClick={() => set({ group: "", spaceId: groupSpaceId })}>
+              群邀请与创建
+            </Button>
+          )}
+        </aside>
+        <Divider side="left" />
+      </CompanionDirectory>
       {reviewing ? (
         <ReviewConversations
           uid={uid}
@@ -740,12 +746,25 @@ export function Messages() {
           </p>
         )
       ) : group ? (
-        <GroupsPane
-          key={JSON.stringify([uid, groupSpaceId, params.get("group")])}
-          uid={uid}
-          embedded
-          actions={actions}
-        />
+        <WorkbenchDocPaneProvider
+          key={JSON.stringify([uid, activeGroupSpaceId, params.get("group")])}
+        >
+          <CompanionSession
+            orgId={data.visualStudioOrg}
+            hybrid={data.visualStudioHybrid}
+            userId={uid}
+            spaceId={activeGroupSpaceId}
+            scopeId={params.get("group")}
+          >
+            <GroupsPane
+              key={JSON.stringify([uid, activeGroupSpaceId, params.get("group")])}
+              uid={uid}
+              spaceId={activeGroupSpaceId}
+              embedded
+              actions={actions}
+            />
+          </CompanionSession>
+        </WorkbenchDocPaneProvider>
       ) : (
         <>
           <section
@@ -793,7 +812,7 @@ export function Messages() {
                     {active?.name ?? "消息"}
                   </SectionHeading>
                   {meetingsEnabled && activeSpaceId && active?.kind === "human" && (
-                    <GroupLiveMeetingButton spaceId={activeSpaceId} groupId={"dm:" + active.id} />
+                    <GroupLiveMeetingButton spaceId={activeSpaceId} groupId={`dm:${active.id}`} />
                   )}
                   {actions}
                 </header>

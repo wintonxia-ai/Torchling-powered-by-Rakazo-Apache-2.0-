@@ -32,6 +32,7 @@ import { deniedAssignments } from "../space-selection";
 import { useWorkspace } from "../workspace-context";
 import { AvatarGrid } from "./avatar-grid";
 import { Divider, detailStyle, drawerDirectoryStyle, PaneLayout } from "./columns";
+import { CompanionDirectory } from "./companion-session";
 import { ServiceContext } from "./insight-panels";
 import { usePrivateBotCreation } from "./private-bot";
 import { PublicBotServiceSummary } from "./public-bot-details";
@@ -479,6 +480,8 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
       spaceId
         ? {
             uid,
+            visualStudioOrg: data.visualStudioOrg,
+            visualStudioHybrid: data.visualStudioHybrid,
             card,
             spaceId,
             rpc,
@@ -486,7 +489,16 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
             openCreatedBot,
           }
         : null,
-    [uid, card, spaceId, rpc, openMenu, openCreatedBot],
+    [
+      uid,
+      card,
+      spaceId,
+      rpc,
+      openMenu,
+      openCreatedBot,
+      data.visualStudioOrg,
+      data.visualStudioHybrid,
+    ],
   );
   const loading = <WorkbenchLoading />;
   return (
@@ -496,20 +508,33 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
     >
       {creation.dialog}
       <PaneLayout>
-        <Directory
-          key={activeSpaceId}
-          createBot={creation.open}
-          roster={roster}
-          selected={card}
-          open={open}
-          close={() => setOpen(false)}
-          error={query.isError || overview.isError}
-          retry={() => {
-            if (overview.isError) void overview.refetch();
-            void query.refetch();
-          }}
-          onSelectPublicBot={onSelectPublicBot}
-        />
+        <CompanionDirectory
+          unreadCount={
+            roster
+              ? [
+                  ...roster.personal,
+                  ...roster.supervision,
+                  ...roster.organizations.flatMap((t) => t.bots),
+                  ...(roster.publicBots ?? []),
+                ].reduce((n, b) => n + b.unread, 0)
+              : 0
+          }
+        >
+          <Directory
+            key={activeSpaceId}
+            createBot={creation.open}
+            roster={roster}
+            selected={card}
+            open={open}
+            close={() => setOpen(false)}
+            error={query.isError || overview.isError}
+            retry={() => {
+              if (overview.isError) void overview.refetch();
+              void query.refetch();
+            }}
+            onSelectPublicBot={onSelectPublicBot}
+          />
+        </CompanionDirectory>
         <div
           className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           data-testid="shell-root"

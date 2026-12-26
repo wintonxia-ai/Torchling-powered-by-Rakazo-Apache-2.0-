@@ -34,6 +34,8 @@ export type Roster = {
   organizations: { teamId: string; name: string; spaceId: string; bots: Card[] }[];
 };
 export const DeskContext = createContext<{
+  visualStudioOrg?: string;
+  visualStudioHybrid?: boolean;
   card?: Card;
   spaceId: string;
   uid: string;

@@ -385,6 +385,9 @@ export function createRunRuntime(
     isMessagingInstallationActive?: (installationId: string) => Promise<boolean>;
     /** Answers the lifecycle-mail job where account mail is configured. */
     meetingCalendarSync?: (job: BackgroundJobPayloads["meeting.calendar-sync"]) => Promise<void>;
+    visualStudioCleanup?: (
+      job: BackgroundJobPayloads["visual_studio.commit_cleanup"],
+    ) => Promise<void>;
     meetingWork?: (job: BackgroundJobPayloads["meeting.work"]) => Promise<unknown>;
     lifecycleEmail?: (job: BackgroundJobPayloads["email.lifecycle"]) => Promise<void>;
   },
@@ -393,6 +396,7 @@ export function createRunRuntime(
     messaging,
     isMessagingInstallationActive,
     lifecycleEmail,
+    visualStudioCleanup,
     meetingWork,
     meetingCalendarSync,
     pageRevisionRuntime,
@@ -510,6 +514,7 @@ export function createRunRuntime(
     mediaGeneration: deps.mediaGeneration,
     maxUploadSizeBytes: env.maxUploadSizeBytes,
     lifecycleEmail,
+    visualStudioCleanup,
     meetingWork,
     meetingCalendarSync,
     taskCallbackRootKey: taskCallbackRootKey(env.encryptionKey),

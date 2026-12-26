@@ -15,6 +15,7 @@ import { desktopBridge } from "../lib/platform/desktop";
 import { SpaceRpcProvider } from "../lib/query/space-rpc";
 import { InboundOriginProvider } from "../lib/routines/inbound-url";
 import { WorkbenchChatArea } from "../shell-v3/workbench/chat-area";
+import { CompanionSession } from "../shell-v3/workbench/companion-session";
 import { Workbench } from "../shell-v3/workbench/desk";
 import {
   WorkbenchDocPaneProvider,
@@ -213,7 +214,12 @@ function SpaceShell({
         当前会话已不可用
       </p>
     );
-  const docPaneScopeKey = JSON.stringify([shellSpaceId, embeddedBot?.id ?? null]);
+  const docPaneScopeKey = JSON.stringify([
+    shellSpaceId,
+    embeddedBot?.threadId,
+    activeGroup?.id,
+    userId,
+  ]);
   const shell = (
     <BotsSidebarLayout
       userId={userId}
@@ -284,6 +290,9 @@ function SpaceShell({
         onAnswered={(botId) => navigate(`/app/${botId}`)}
       />
 
+      {embedded && inGroup && !routinesOpen ? (
+        <WorkbenchRightPaneHost>{null}</WorkbenchRightPaneHost>
+      ) : null}
       {(!embedded || inGroup || routinesOpen) && (
         <ShellSidePanel
           rpc={rpc}
@@ -439,34 +448,46 @@ function SpaceShell({
           >
             <PagesProvider value={pages}>
               <WorkbenchDocPaneProvider
-                enabled={Boolean(embeddedBot && !routinesOpen)}
+                enabled={Boolean(embedded && (embeddedBot || inGroup) && !routinesOpen)}
                 scopeKey={docPaneScopeKey}
               >
-                {activeProject && !embedded ? (
-                  <div className="flex h-full min-h-0 flex-col">
-                    <header
-                      data-testid="project-identity"
-                      className="flex items-center justify-between border-b px-5 py-2"
-                    >
-                      <span>
-                        {activeProject.name}{" "}
-                        <span className="text-muted-foreground">
-                          {activeProject.canRename ? "空间管理者" : "空间成员"}
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        className="text-body-sm hover:underline"
-                        onClick={() => navigate("/app")}
+                <CompanionSession
+                  orgId={embeddedBot && !routinesOpen ? desk?.visualStudioOrg : undefined}
+                  hybrid={desk?.visualStudioHybrid}
+                  userId={userId}
+                  spaceId={embeddedBot?.spaceId}
+                  botId={embeddedBot?.id}
+                  scopeId={embeddedBot?.threadId}
+                  refresh={() => {
+                    if (embeddedBot) void refreshThread(embeddedBot.id);
+                  }}
+                >
+                  {activeProject && !embedded ? (
+                    <div className="flex h-full min-h-0 flex-col">
+                      <header
+                        data-testid="project-identity"
+                        className="flex items-center justify-between border-b px-5 py-2"
                       >
-                        返回私人工作台
-                      </button>
-                    </header>
-                    <div className="min-h-0 flex-1">{shell}</div>
-                  </div>
-                ) : (
-                  shell
-                )}
+                        <span>
+                          {activeProject.name}{" "}
+                          <span className="text-muted-foreground">
+                            {activeProject.canRename ? "空间管理者" : "空间成员"}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          className="text-body-sm hover:underline"
+                          onClick={() => navigate("/app")}
+                        >
+                          返回私人工作台
+                        </button>
+                      </header>
+                      <div className="min-h-0 flex-1">{shell}</div>
+                    </div>
+                  ) : (
+                    shell
+                  )}
+                </CompanionSession>
               </WorkbenchDocPaneProvider>
             </PagesProvider>
           </MessageSharing.Provider>

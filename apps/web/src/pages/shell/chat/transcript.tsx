@@ -807,34 +807,36 @@ export const Transcript = memo(function Transcript({
                       className={
                         peerReceipt
                           ? undefined
-                          : message.blocks.some(
-                                (block) =>
-                                  block.kind === "ask" ||
-                                  block.kind === "mcp_approval" ||
-                                  block.kind === "tool_question",
-                              )
-                            ? "relative w-full min-w-0 max-w-[min(calc(100%_-_8rem),36rem)] [@media(hover:none)]:max-w-xl @max-lg/message:max-w-full!"
-                            : // Product cards scroll across the transcript, wider than a bubble, but
-                              // still leave room for the actions beside them.
-                              message.blocks.some((block) => block.kind === "products")
-                              ? "relative w-full min-w-0 max-w-[calc(100%_-_8rem)] [@media(hover:none)]:max-w-none @max-lg/message:max-w-full!"
-                              : `relative ${
-                                  message.blocks.some(
-                                    (block) =>
-                                      block.kind === "app_connect" ||
-                                      block.kind === "page" ||
-                                      block.kind === "computer" ||
-                                      block.kind === "routine_event",
-                                  ) ||
-                                  pageView.pages.has(message.id) ||
-                                  (
-                                    Boolean(inlineComputer) &&
-                                      message.role === "bot" &&
-                                      hasComputerToolCall(message.blocks)
-                                  )
-                                    ? "w-full"
-                                    : "w-fit"
-                                } min-w-0 ${bubbleFrameWidth(message.role)}`
+                          : message.blocks.some((block) => block.kind === "visual_studio_card")
+                            ? "relative w-full min-w-0 max-w-[480px]"
+                            : message.blocks.some(
+                                  (block) =>
+                                    block.kind === "ask" ||
+                                    block.kind === "mcp_approval" ||
+                                    block.kind === "tool_question",
+                                )
+                              ? "relative w-full min-w-0 max-w-[min(calc(100%_-_8rem),36rem)] [@media(hover:none)]:max-w-xl @max-lg/message:max-w-full!"
+                              : // Product cards scroll across the transcript, wider than a bubble, but
+                                // still leave room for the actions beside them.
+                                message.blocks.some((block) => block.kind === "products")
+                                ? "relative w-full min-w-0 max-w-[calc(100%_-_8rem)] [@media(hover:none)]:max-w-none @max-lg/message:max-w-full!"
+                                : `relative ${
+                                    message.blocks.some(
+                                      (block) =>
+                                        block.kind === "app_connect" ||
+                                        block.kind === "page" ||
+                                        block.kind === "computer" ||
+                                        block.kind === "routine_event",
+                                    ) ||
+                                    pageView.pages.has(message.id) ||
+                                    (
+                                      Boolean(inlineComputer) &&
+                                        message.role === "bot" &&
+                                        hasComputerToolCall(message.blocks)
+                                    )
+                                      ? "w-full"
+                                      : "w-fit"
+                                  } min-w-0 ${bubbleFrameWidth(message.role)}`
                       }
                     >
                       <MessageView

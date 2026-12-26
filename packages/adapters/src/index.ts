@@ -260,6 +260,7 @@ export * from "./routines/strategic-initiative.js";
 export {
   CUT_REPLY_CONTINUATION_PROMPT,
   cutReplyAtLimitPrompt,
+  decisionContinuationPrompt,
   SILENT_ALLOWED_TOOL_CONTINUATION_PROMPT,
   SILENT_TOOL_CONTINUATION_PROMPT,
 } from "./runs/assembly/continuation.prompt.js";

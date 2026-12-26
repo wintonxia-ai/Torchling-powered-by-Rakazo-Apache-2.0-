@@ -13,6 +13,7 @@ import { McpTransportSchema } from "../integrations/mcp.js";
 import { McpAppCspSchema } from "../integrations/mcp-app.js";
 import { OutgoingDraft } from "../integrations/outgoing-draft.js";
 import { ToolQuestionSchema } from "../integrations/tool-question.js";
+import { VisualCardSchema } from "../visual-studio/index.js";
 
 export const MessageRole = z.enum(["user", "bot", "system"]);
 export const BotMessageIntent = z.enum(["request", "result", "question", "status", "fyi"]);
@@ -92,6 +93,11 @@ export const CanvasHandoffBlockSchema = z.object({
     .optional(),
 });
 export type CanvasHandoffBlock = z.infer<typeof CanvasHandoffBlockSchema>;
+
+export const VisualStudioCardBlockSchema = VisualCardSchema.safeExtend({
+  kind: z.literal("visual_studio_card"),
+});
+export type VisualStudioCardBlock = z.infer<typeof VisualStudioCardBlockSchema>;
 
 /** What a routine row in the chat says happened. */
 export const RoutineEventChange = z.enum([
@@ -384,6 +390,7 @@ export const MessageBlock = z.discriminatedUnion("kind", [
   ChartBlock,
   ProductsBlock,
   CanvasHandoffBlockSchema,
+  VisualStudioCardBlockSchema,
   z.object({
     /** Approval card for an agent-created MCP server. The user completes the
         OAuth popup (or confirms no authorization is needed) in the UI. The

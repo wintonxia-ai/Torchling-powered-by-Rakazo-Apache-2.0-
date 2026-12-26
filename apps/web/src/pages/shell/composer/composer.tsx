@@ -53,6 +53,7 @@ import { usePageSession } from "../../../lib/pages/pages";
 import { hasOpenDialog } from "../../../lib/platform/has-open-dialog";
 import { useEventListener } from "../../../lib/use-event-listener";
 import { useKeepAliveActive } from "../../../shell-v3/KeepAliveHost";
+import { useVisualComposer } from "../../../shell-v3/workbench/companion-session";
 import { MAIL_MENTION_ID, MAIL_MENTION_NAME } from "../../../shell-v3/workbench/MailReference";
 import { ComposerReplyPreview } from "../chat/chat-context";
 import { previewMessageText } from "../chat/chat-shared";
@@ -151,6 +152,7 @@ const ComposerBody = memo(function Composer({
     end: number;
   } | null>(null);
   const draft = composition.text;
+  const visual = useVisualComposer();
   const mentionBindings = composition.bindings;
   const compositionRef = useRef(composition);
   compositionRef.current = composition;
@@ -236,6 +238,7 @@ const ComposerBody = memo(function Composer({
       // Words added to a draft, a skill or attachments wait for the user to review
       // and send; an armed reply or an open page is context and still sends.
       const reviewFirst =
+        visual.reviewFirst ||
         compositionRef.current.text.trim().length > 0 ||
         selectedSkill !== null ||
         pendingAttachments.length > 0;
@@ -316,7 +319,7 @@ const ComposerBody = memo(function Composer({
     if (dictationSendDue === null || sending) return;
     setDictationSendDue(null);
     queuedDictation.current = null;
-    if (editRevision.current === dictationSendDue) void send();
+    if (!visual.reviewFirst && editRevision.current === dictationSendDue) void send();
   }, [dictationSendDue, sending]);
   const quickBotId = !standalone && draftKey.startsWith("bot:") ? draftKey.slice(4) : undefined;
   const quickAlwaysExpanded = Boolean(quickBotId) && import.meta.env.VITE_TORCHLING_V3 === "1";
@@ -465,8 +468,18 @@ const ComposerBody = memo(function Composer({
     onDropFiles: pickAttachments,
   });
   const quoted = Boolean(replyTarget && replyQuotes?.length);
+  const visualSend =
+    visual.consume &&
+    selectedSkill === null &&
+    !pendingAttachments.length &&
+    !quoted &&
+    !openPageId;
   const canSend =
-    draft.trim().length > 0 || selectedSkill !== null || pendingAttachments.length > 0 || quoted;
+    (visualSend && visual.active) ||
+    draft.trim().length > 0 ||
+    selectedSkill !== null ||
+    pendingAttachments.length > 0 ||
+    quoted;
 
   function markEdited() {
     setLargePaste(null);
@@ -528,6 +541,15 @@ const ComposerBody = memo(function Composer({
     if (!canSend || sending || disabled) return;
     setLargePaste(null);
     const revision = editRevision.current;
+    if (visualSend) {
+      if (
+        (await visual.submit(compositionRef.current.text)) &&
+        mountedRef.current &&
+        editRevision.current === revision
+      )
+        updateDraft("");
+      return;
+    }
     // Recovery rebuilds the draft from text alone, so only a plain-text send —
     // no reply target, no attachments, no skill, no open page — can share its
     // nonce with a retry. Anything else keeps the words without a nonce.
@@ -778,6 +800,7 @@ const ComposerBody = memo(function Composer({
           }}
         />
       </div>
+      {visual.tray}
       {quick.info}
       {!quick.enabled && mentionPickerOpen ? (
         <MentionPicker

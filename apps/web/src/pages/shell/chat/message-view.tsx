@@ -62,6 +62,7 @@ import { MessageSharing } from "../../../lib/pages/message-sharing";
 import type { PageBlock } from "../../../lib/pages/page-cards";
 import { useOpenPage } from "../../../lib/pages/pages";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
+import { VisualMessage } from "../../../shell-v3/workbench/companion-session";
 import { GroupRouteLabel } from "../../space/GroupRouting";
 import type { ImportSetupTarget } from "../bots/import-setup-card";
 import { ImportSetupCard } from "../bots/import-setup-card";
@@ -663,6 +664,10 @@ export const MessageView = memo(function MessageView({
                 <McpAppCard block={block} target={artifactTarget} />
               </div>
             );
+          }
+          if (block.kind === "visual_studio_card") {
+            const { kind: _, ...card } = block;
+            return <VisualMessage key={i} card={card} />;
           }
           if (block.kind === "canvas_handoff") {
             return (

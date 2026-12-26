@@ -4,6 +4,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
+    "./visual-studio": "./src/visual-studio/index.ts",
     "./dual-mode": "./src/dual-mode/index.ts",
     "./local-browser": "./src/local-browser/index.ts",
     "./external-ai-org": "./src/stage-a/composition/external.ts",

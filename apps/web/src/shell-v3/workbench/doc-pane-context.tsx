@@ -1,5 +1,8 @@
 import type { CanvasHandoffBlock } from "@rakazo/contracts";
-import type { ReactNode } from "react";
+import type { CompanionSkillSlotId } from "@rakazo/contracts/companion-bridge";
+import { SAFE_VISUAL_ID_RE } from "@rakazo/contracts/visual-studio";
+import { Sheet, SheetContent, SheetTitle } from "@rakazo/ui-web";
+import type { ComponentType, ReactNode } from "react";
 import {
   createContext,
   lazy,
@@ -12,8 +15,16 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { FileReference } from "../../components/doc-host/types";
+import { useEventListener } from "../../lib/use-event-listener";
 import { watch } from "../../stage-a/live/transport";
-import { Divider, docPaneStyle, useColumnRightMode } from "./columns";
+import { companionPaneStyle, Divider, docPaneStyle, useColumnRightMode } from "./columns";
+import { notifyCompanionRevoked } from "./companion-host-adapter";
+import type { CompanionRendererProps } from "./companion-registry";
+import {
+  assertAllowedCompanionSlot,
+  getCompanionRenderer,
+  isAllowedCompanionSlot,
+} from "./companion-registry";
 
 export const SPLIT_DOC_MIN_WIDTH = 1280;
 
@@ -30,6 +41,29 @@ export type CanvasPaneOpenConfig = {
 };
 
 export type CanvasPaneOpenInput = CanvasHandoffBlock | CanvasPaneOpenConfig;
+
+export type CompanionScopeType = "bot_thread" | "managed_group";
+
+export type CompanionPaneOpenInput = {
+  skillSlotId: CompanionSkillSlotId | string;
+  sessionId: string;
+  scopeType: CompanionScopeType;
+  scopeId: string;
+  spaceId: string;
+  orgId: string;
+};
+
+export type CompanionSplitState = {
+  kind: "companion";
+  skillSlotId: CompanionSkillSlotId;
+  sessionId: string;
+  scopeType: CompanionScopeType;
+  scopeId: string;
+  spaceId: string;
+  orgId: string;
+  mode: SplitDocMode;
+  openedAt: number;
+};
 
 export type SplitDocState =
   | {
@@ -50,6 +84,7 @@ export type SplitDocState =
       mode: SplitDocMode;
       openedAt: number;
     }
+  | CompanionSplitState
   | null;
 
 export interface WorkbenchDocPaneStore {
@@ -57,18 +92,22 @@ export interface WorkbenchDocPaneStore {
   subscribe(listener: () => void): () => void;
   openDoc(file: FileReference): boolean;
   openCanvas(input: CanvasPaneOpenInput): boolean;
+  openCompanion(input: CompanionPaneOpenInput): boolean;
   updateCanvasHandoff(handoff: CanvasHandoffBlock): void;
   expandToModal(): void;
   closeDoc(): void;
+  closeCompanion(): void;
   clear(): void;
 }
 
 export type WorkbenchDocPaneActions = {
   openDoc: (file: FileReference) => boolean;
   openCanvas: (input: CanvasPaneOpenInput) => boolean;
+  openCompanion: (input: CompanionPaneOpenInput) => boolean;
   updateCanvasHandoff: (handoff: CanvasHandoffBlock) => void;
   expandToModal: () => void;
   closeDoc: () => void;
+  closeCompanion: () => void;
   store: WorkbenchDocPaneStore;
 };
 
@@ -93,6 +132,32 @@ function normalizeCanvasInput(input: CanvasPaneOpenInput): CanvasPaneOpenConfig 
 
 function viewportWidth(): number {
   return typeof window === "undefined" ? 0 : window.innerWidth;
+}
+
+const COMPANION_FORBIDDEN_KEYS = [
+  "handoff",
+  "exchangeCode",
+  "exchange_code",
+  "canvasUrl",
+  "iframe",
+  "url",
+  "src",
+] as const;
+
+export function isSafeCompanionOpenInput(input: unknown): input is CompanionPaneOpenInput {
+  if (!input || typeof input !== "object") return false;
+  const record = input as Record<string, unknown>;
+  for (const key of COMPANION_FORBIDDEN_KEYS) {
+    if (key in record) return false;
+  }
+  if (!isAllowedCompanionSlot(record.skillSlotId)) return false;
+  if (typeof record.sessionId !== "string" || !SAFE_VISUAL_ID_RE.test(record.sessionId))
+    return false;
+  if (record.scopeType !== "bot_thread" && record.scopeType !== "managed_group") return false;
+  if (typeof record.scopeId !== "string" || record.scopeId.length === 0) return false;
+  if (typeof record.spaceId !== "string" || record.spaceId.length === 0) return false;
+  if (typeof record.orgId !== "string" || record.orgId.length === 0) return false;
+  return true;
 }
 
 export function createWorkbenchDocPaneStore(options?: {
@@ -142,6 +207,24 @@ export function createWorkbenchDocPaneStore(options?: {
       emit();
       return true;
     },
+    openCompanion(input) {
+      if (!isEnabled() || !isSafeCompanionOpenInput(input)) return false;
+      const skillSlotId = assertAllowedCompanionSlot(input.skillSlotId);
+      const mode: SplitDocMode = getWidth() < minWidth ? "modal" : "pane";
+      state = {
+        kind: "companion",
+        skillSlotId,
+        sessionId: input.sessionId,
+        scopeType: input.scopeType,
+        scopeId: input.scopeId,
+        spaceId: input.spaceId,
+        orgId: input.orgId,
+        mode,
+        openedAt: Date.now(),
+      };
+      emit();
+      return true;
+    },
     updateCanvasHandoff(handoff) {
       if (state?.kind !== "canvas") return;
       if (handoff.bindingId === state.handoff.bindingId && handoff.rev <= state.handoff.rev) {
@@ -157,6 +240,11 @@ export function createWorkbenchDocPaneStore(options?: {
     },
     closeDoc() {
       if (state === null) return;
+      state = null;
+      emit();
+    },
+    closeCompanion() {
+      if (state?.kind !== "companion") return;
       state = null;
       emit();
     },
@@ -193,9 +281,11 @@ export function WorkbenchDocPaneProvider({
     () => ({
       openDoc: (file) => store.openDoc(file),
       openCanvas: (input) => store.openCanvas(input),
+      openCompanion: (input) => store.openCompanion(input),
       updateCanvasHandoff: (handoff) => store.updateCanvasHandoff(handoff),
       expandToModal: () => store.expandToModal(),
       closeDoc: () => store.closeDoc(),
+      closeCompanion: () => store.closeCompanion(),
       store,
     }),
     [store],
@@ -216,6 +306,14 @@ export function WorkbenchDocPaneProvider({
   useEffect(() => {
     const unsubscribe = watch((event, domain) => {
       if (event === "revoked" && domain === "conversation") {
+        const current = store.getSnapshot();
+        if (current?.kind === "companion") {
+          notifyCompanionRevoked({
+            skillSlotId: current.skillSlotId,
+            sessionId: current.sessionId,
+            reason: "revoked",
+          });
+        }
         store.clear();
       }
     });
@@ -251,14 +349,61 @@ export function useSplitDocState(): SplitDocState {
 
 function useSplitDocDesktop(): boolean {
   const [desktop, setDesktop] = useState(() => viewportWidth() >= SPLIT_DOC_MIN_WIDTH);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const sync = () => setDesktop(window.innerWidth >= SPLIT_DOC_MIN_WIDTH);
-    sync();
-    window.addEventListener("resize", sync);
-    return () => window.removeEventListener("resize", sync);
-  }, []);
+  useEventListener(typeof window === "undefined" ? null : window, "resize", () => {
+    setDesktop(window.innerWidth >= SPLIT_DOC_MIN_WIDTH);
+  });
   return desktop;
+}
+
+function CompanionRendererView({
+  state,
+  surface,
+  onClose,
+}: {
+  state: CompanionSplitState;
+  surface: SplitDocMode;
+  onClose: () => void;
+}) {
+  const loader = getCompanionRenderer(state.skillSlotId);
+  const Lazy = useMemo(() => (loader ? lazy(loader) : null), [loader]);
+  const props: CompanionRendererProps = {
+    skillSlotId: state.skillSlotId,
+    sessionId: state.sessionId,
+    scopeType: state.scopeType,
+    scopeId: state.scopeId,
+    spaceId: state.spaceId,
+    orgId: state.orgId,
+    surface,
+    onClose,
+  };
+  if (!Lazy) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-4">
+        <span role="status">正在打开视觉工作台…</span>
+      </div>
+    );
+  }
+  return (
+    <Suspense
+      fallback={
+        <div className="flex flex-1 items-center justify-center p-4">
+          <span role="status">正在打开视觉工作台…</span>
+        </div>
+      }
+    >
+      <LazyRenderer Lazy={Lazy} props={props} />
+    </Suspense>
+  );
+}
+
+function LazyRenderer({
+  Lazy,
+  props,
+}: {
+  Lazy: ComponentType<CompanionRendererProps>;
+  props: CompanionRendererProps;
+}) {
+  return <Lazy {...props} />;
 }
 
 export function WorkbenchRightPaneHost({ children }: { children: ReactNode }) {
@@ -266,10 +411,29 @@ export function WorkbenchRightPaneHost({ children }: { children: ReactNode }) {
   const actions = useWorkbenchDocPane();
   const isDesktop = useSplitDocDesktop();
   const showSplitPane = Boolean(splitDoc && splitDoc.mode === "pane" && isDesktop);
+  const companionOpen = splitDoc?.kind === "companion";
 
-  useColumnRightMode(showSplitPane ? "doc" : "detail");
+  useColumnRightMode(showSplitPane ? (companionOpen ? "companion" : "doc") : "detail");
 
   if (splitDoc && showSplitPane) {
+    if (splitDoc.kind === "companion") {
+      return (
+        <>
+          <Divider side="right" />
+          <aside
+            aria-label="视觉工作台分屏"
+            data-testid="workbench-split-companion-pane"
+            className={companionPaneStyle}
+          >
+            <CompanionRendererView
+              state={splitDoc}
+              surface="pane"
+              onClose={() => actions?.closeCompanion()}
+            />
+          </aside>
+        </>
+      );
+    }
     const isCanvas = splitDoc.kind === "canvas";
     return (
       <>
@@ -319,7 +483,29 @@ export function WorkbenchRightPaneHost({ children }: { children: ReactNode }) {
   return (
     <>
       {children}
-      {splitDoc ? (
+      {splitDoc?.kind === "companion" ? (
+        <Sheet
+          open
+          onOpenChange={(open) => {
+            if (!open) actions?.closeCompanion();
+          }}
+        >
+          <SheetContent
+            side="right"
+            data-testid="workbench-companion-modal"
+            className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none"
+            showCloseButton={false}
+          >
+            <SheetTitle className="sr-only">视觉工作台</SheetTitle>
+            <CompanionRendererView
+              state={splitDoc}
+              surface="modal"
+              onClose={() => actions?.closeCompanion()}
+            />
+          </SheetContent>
+        </Sheet>
+      ) : null}
+      {splitDoc && splitDoc.kind !== "companion" ? (
         <Suspense
           fallback={
             <span role="status">

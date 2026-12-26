@@ -540,6 +540,11 @@ body[data-torchling-workspace],
   box-sizing: border-box;
 }
 
+/* The input normally overlaps the transcript. Leave the visual tools clickable. */
+[data-composer-stack] > [data-visual-chat-tools] + div {
+  margin-block-start: 0;
+}
+
 /* Keep the transcript continuous from its floating header through the input. */
 .torch-main-canvas {
   & form.torch-card-elevated:has(textarea[data-slot="textarea"]) {

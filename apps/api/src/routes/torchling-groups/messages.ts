@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { DocActor } from "@rakazo/db/doc-engine";
 import { groupCards } from "../../torchling/wave5/group-intake-bridge.js";
 import { groupLinks } from "../torchling-documents/resumable-uploads.js";
+import { groupVisualCards } from "../torchling-visual-studio/group-visual-cards.js";
 import { waveOrg } from "../torchling-work/access.js";
 import { bodyCodec } from "./codec.js";
 import { enqueue } from "./discussion.js";
@@ -61,7 +62,7 @@ export async function send(ctx: Context, g: Group, data: Send, systemMeeting = f
     );
     check(quoted.rowCount, 404);
   }
-  const messageId = "tlm_" + (systemMeeting ? data.requestId : randomUUID());
+  const messageId = `tlm_${systemMeeting ? data.requestId : randomUUID()}`;
   const sealed = await bodyCodec(ctx, g, messageId).seal(data.body);
   const {
     rows: [slot],
@@ -217,10 +218,16 @@ export async function messages(
         visible.map((m) => m.message_id),
       )
     : null;
+  const visualCards = await groupVisualCards(
+    ctx,
+    g,
+    visible.map((m) => m.message_id),
+  );
   const items = await Promise.all(
     visible.map(async (m) => ({
       threadId: g.thread_id,
       messageId: m.message_id,
+      ...(visualCards.has(m.message_id) ? { visualCard: visualCards.get(m.message_id) } : {}),
       ...(cards?.has(m.message_id) ? { workCard: cards.get(m.message_id) } : {}),
       seq: m.seq,
       createdAt: m.created_at.toISOString(),
@@ -252,7 +259,7 @@ export async function messages(
                     }
                   : {}),
                 body: r.body
-                  ? await bodyCodec(ctx, g, m.message_id + "/" + r.participant).open(r.body)
+                  ? await bodyCodec(ctx, g, `${m.message_id}/${r.participant}`).open(r.body)
                   : null,
               })),
             ),

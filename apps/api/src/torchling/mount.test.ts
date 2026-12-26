@@ -33,6 +33,7 @@ import { mountDialogues } from "../routes/torchling-dialogues/index.js";
 import { mountFileSpaces } from "../routes/torchling-file-spaces/index.js";
 import { mountTorchlingGroups } from "../routes/torchling-groups/index.js";
 import { mountTorchlingProject } from "../routes/torchling-project/index.js";
+import { MockVisualStudioUpstream } from "../routes/torchling-visual-studio/mock-upstream.js";
 import { mountTorchlingWork } from "../routes/torchling-work/index.js";
 import { mountTorchlingWorkBinding } from "../routes/torchling-work-binding/index.js";
 import { mountProjectAuthority } from "../webhooks/project-authority.js";
@@ -43,6 +44,7 @@ import {
   localRoutes,
   publicRoutes,
   v3Routes,
+  visualRoutes,
 } from "./mount-routes.test-support.js";
 import { registerWavePool } from "./wave5/pool-role.js";
 import { mountWave5P2 } from "./wave5/routes-p2.js";
@@ -389,7 +391,7 @@ it.each(["/api/torchling", "/api/v1/torchling"])(
     registerWavePool(seal, "seal", "tl_w5_base");
     mountWave5P2(app, { pool: seal, signingKey: new Uint8Array(32).fill(2) });
     const id = randomUUID();
-    const path = prefix + "/schedule/events/" + id;
+    const path = `${prefix}/schedule/events/${id}`;
     const remove = (headers: Record<string, string>) =>
       app.request(path, { method: "DELETE", headers });
     const headers = { origin, "x-rakazo-space-id": "home" };
@@ -419,7 +421,7 @@ describe("document chunks through the platform guard", () => {
     "passes the original bytes for %s to the signed-in handler",
     async (suffix) => {
       const { app } = fixture();
-      const path = root + id + "/" + suffix;
+      const path = `${root + id}/${suffix}`;
       app.put(path, async (c) => c.body(await c.req.arrayBuffer()));
       const result = await app.request(path, {
         method: "PUT",
@@ -431,13 +433,13 @@ describe("document chunks through the platform guard", () => {
     },
   );
   it.each([
-    [id + "/chunks/0", "application/json", 415, "OCTET_STREAM_REQUIRED"],
-    [id + "/chunk/1", "text/markdown", 415, "OCTET_STREAM_REQUIRED"],
+    [`${id}/chunks/0`, "application/json", 415, "OCTET_STREAM_REQUIRED"],
+    [`${id}/chunk/1`, "text/markdown", 415, "OCTET_STREAM_REQUIRED"],
     ["short/chunks/0", binary, 415, "JSON_REQUIRED"],
-    [id + "/chunks/0/", binary, 415, "JSON_REQUIRED"],
-    [id + "/chunks/x", binary, 415, "JSON_REQUIRED"],
-    [id + "/chunks/0", binary, 403, "INVALID_ORIGIN"],
-    [id + "/chunks/0", "text/plain", 403, "INVALID_ORIGIN"],
+    [`${id}/chunks/0/`, binary, 415, "JSON_REQUIRED"],
+    [`${id}/chunks/x`, binary, 415, "JSON_REQUIRED"],
+    [`${id}/chunks/0`, binary, 403, "INVALID_ORIGIN"],
+    [`${id}/chunks/0`, "text/plain", 403, "INVALID_ORIGIN"],
   ] as const)(
     "checks the origin and media before authentication on %s (%s, %i)",
     async (path, media, status, code) => {
@@ -469,13 +471,13 @@ it("retires the callback and storage endpoints without reading a session or hand
   );
   const base = "/api/v1/torchling/storage/";
   const res = await app.request(
-    base + "oauth/callback?code=ignored&state=ignored&next=https://example.test/",
+    `${base}oauth/callback?code=ignored&state=ignored&next=https://example.test/`,
   );
   expect(res.status).toBe(303);
   expect(res.headers.get("location")).toBe("/w/space/board");
   expect(res.headers.get("referrer-policy")).toBe("no-referrer");
   for (const method of ["GET", "POST"]) {
-    const retired = await app.request(base + "status", { method });
+    const retired = await app.request(`${base}status`, { method });
     expect(retired.status).toBe(410);
     expect(await retired.json()).toMatchObject({ error: "此接口已停用" });
   }
@@ -485,11 +487,11 @@ it("retires the callback and storage endpoints without reading a session or hand
 it("keeps the fixed redirect and retirement response through the authenticated platform", async () => {
   const { app, post, writes } = fixture();
   const base = "/api/v1/torchling/storage/";
-  const result = await app.request(base + "oauth/callback?code=old&state=ignored");
+  const result = await app.request(`${base}oauth/callback?code=old&state=ignored`);
   expect(result.status).toBe(303);
   expect(result.headers.get("location")).toBe("/w/space/board");
-  expect((await app.request(base + "status")).status).toBe(410);
-  expect((await post(base + "list", {})).status).toBe(410);
+  expect((await app.request(`${base}status`)).status).toBe(410);
+  expect((await post(`${base}list`, {})).status).toBe(410);
   expect(writes).toHaveLength(0);
 });
 
@@ -678,7 +680,7 @@ describe("company routes through mountTorchlingPlatform", () => {
       "workbench/threads/t/new-topic",
       "workspaces/members/lifecycle",
     ]) {
-      const url = "/api/v1/torchling/" + path;
+      const url = `/api/v1/torchling/${path}`;
       expect((await f.app.request(url, { method: "PATCH" })).status).toBe(405);
       expect((await f.post(url, {}, "https://elsewhere.example.test")).status).toBe(403);
       expect((await f.post(url, {}, origin, "text/plain")).status).toBe(415);
@@ -815,6 +817,112 @@ it("wires the guarded public API once at its original position in app.ts", () =>
   );
 });
 
+function mockVisualPlatform(options: Platform) {
+  return {
+    ...options,
+    routerDeps: {
+      ...options.routerDeps,
+      jobs: { enqueueIn: vi.fn(), cancelIn: vi.fn() },
+      env: { ...options.routerDeps.env, visualStudio: { TORCHLING_VISUAL_STUDIO_MODE: "mock" } },
+    },
+  } as unknown as Platform;
+}
+
+it("mounts the visual whitelist only for enabled V3 and rejects raw and speech endpoints", async () => {
+  vi.stubEnv("TORCHLING_VISUAL_STUDIO_MODE", "off");
+  const { options } = fixture();
+  const paths = (app: Hono) => [
+    ...new Set(
+      app.routes
+        .filter((r) => r.path.includes("/visual-studio/"))
+        .map((r) => `${r.method} ${r.path}`),
+    ),
+  ];
+  expect(paths(application(options))).toEqual([]);
+  vi.stubEnv("TORCHLING_VISUAL_STUDIO_MODE", "mock");
+  expect(paths(application(options))).toEqual([]);
+  for (const mode of ["live", "hybrid"]) {
+    const partial = mockVisualPlatform(options);
+    partial.routerDeps.env.visualStudio = { TORCHLING_VISUAL_STUDIO_MODE: mode };
+    expect(paths(application(partial))).toEqual([]);
+  }
+  const config = mockVisualPlatform(options);
+  expect(paths(application({ ...config, pool: undefined }))).toEqual([]);
+  const app = application(config);
+  expect(paths(app)).toEqual(visualRoutes);
+  for (const path of ["raw", "stt", "sessions/session_01/drafts/draft_01/raw"])
+    expect((await app.request(`${prefix}visual-studio/${path}`)).status).toBe(404);
+  expect(
+    (
+      await app.request(`${prefix}visual-studio/sessions`, {
+        method: "POST",
+        headers: { origin: "https://other.invalid", "content-type": "application/json" },
+        body: "{}",
+      })
+    ).status,
+  ).toBe(403);
+});
+it("allows shared non-managers to search references only for visible workspaces and the exact mounted endpoint", async () => {
+  const { options } = fixture();
+  const sid = "session_001";
+  // Exercise both session resolutions and the route's real group read checks.
+  const query = vi.fn(async (sql: string, args: unknown[] = []) => {
+    const rows: object[] = [];
+    if (sql.includes("SELECT 1 FROM torchling_governance.visible_workspaces")) {
+      expect(sql).toContain("v.kind='shared' AND NOT v.manager");
+      expect(args.slice(0, 2)).toEqual(["org", "member"]);
+      if (args[2] === "shared") rows.push({});
+    } else if (sql.includes("FROM public.session ss")) {
+      expect(args).toEqual(["org", "member", "shared", "session"]);
+      rows.push({});
+    } else if (sql.includes("FROM torchling_governance.visual_studio_sessions")) {
+      expect(args).toEqual(["org", "shared", sid]);
+      rows.push({
+        sessionId: sid,
+        scopeType: "managed_group",
+        groupId: "group",
+        creatorUserId: "creator",
+        boundBotId: "bot",
+        approverUserIds: [],
+        status: "draft",
+        currentRoundNo: 0,
+        latestDraftMeta: null,
+      });
+    } else if (sql.includes("FROM public.member m")) rows.push({ name: "Reader", manager: false });
+    else if (sql.includes("group_people("))
+      rows.push({ id: "member", member_key: "active", name: "Reader" });
+    else if (sql.includes("WITH locked AS") && args[2] === "group")
+      rows.push({ group_id: "group", thread_id: "thread", management_frozen: false });
+    else if (sql.includes("CASE WHEN role='admin'"))
+      rows.push({ role: "member", kind: "human", subject_id: "member" });
+    return { rows, rowCount: rows.length };
+  });
+  const pool = { query, connect: async () => ({ query, release: vi.fn() }) } as unknown as Pool;
+  const app = application({ ...mockVisualPlatform(options), pool });
+  const path = `${prefix}visual-studio/references/search`;
+  const request = (space: string, url = path) =>
+    app.request(url, {
+      method: "POST",
+      headers: { origin, "content-type": "application/json", "x-rakazo-space-id": space },
+      body: JSON.stringify({ sessionId: sid, query: "山景" }),
+    });
+  const search = vi
+    .spyOn(MockVisualStudioUpstream.prototype, "references")
+    .mockResolvedValue({ session_id: sid, references: [] });
+  try {
+    const ok = await request("shared");
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ references: [] });
+    expect(search).toHaveBeenCalledWith(sid, "山景");
+    expect((await request("unlisted")).status).toBe(403);
+    expect((await request("shared", `${path}/extra`)).status).toBe(403);
+    expect((await request("home", `${path}/extra`)).status).toBe(404);
+    expect(search).toHaveBeenCalledOnce();
+  } finally {
+    search.mockRestore();
+  }
+});
+
 it("mounts only the browser surface in the pinned platform, with an explicit enable switch", () => {
   const { options } = fixture();
   vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
@@ -822,10 +930,10 @@ it("mounts only the browser surface in the pinned platform, with an explicit ena
   const list = (liveMeetingEnv?: Platform["liveMeetingEnv"]) =>
     application({ ...options, isolatedDrafts: true, workbench, liveMeetingEnv })
       .routes.filter((r) => r.path.includes("live-meetings"))
-      .map((r) => r.method + " " + r.path);
+      .map((r) => `${r.method} ${r.path}`);
   expect(list()).toEqual([]);
-  const base = prefix + "live-meetings";
-  const room = base + "/:meetingId/";
+  const base = `${prefix}live-meetings`;
+  const room = `${base}/:meetingId/`;
   expect(
     list({
       livekitUrl: "wss://rtc.example.test",
@@ -836,9 +944,9 @@ it("mounts only the browser surface in the pinned platform, with an explicit ena
       liveMeetingBridgeSecret: randomUUID(),
     }),
   ).toEqual([
-    "POST " + base,
-    "POST " + base + "/resolve-number",
-    "GET " + room + "pre-join",
+    `POST ${base}`,
+    `POST ${base}/resolve-number`,
+    `GET ${room}pre-join`,
     ...[
       "join",
       "bots",
@@ -849,10 +957,10 @@ it("mounts only the browser surface in the pinned platform, with an explicit ena
       "evict-bot",
       "end",
       "leave",
-    ].map((path) => "POST " + room + path),
-    "GET " + room + "transcripts",
-    "GET " + base + "/history",
-    "GET " + room + "decisions",
+    ].map((path) => `POST ${room}${path}`),
+    `GET ${room}transcripts`,
+    `GET ${base}/history`,
+    `GET ${room}decisions`,
   ]);
 });
 

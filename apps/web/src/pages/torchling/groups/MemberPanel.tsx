@@ -47,7 +47,7 @@ export function MemberPanel({
   return (
     <aside
       aria-label="群成员"
-      className="w-72 max-w-full shrink-0 overflow-y-auto border-s bg-dialog p-4"
+      className="w-full xl:w-(--desk-right) max-w-full shrink-0 overflow-y-auto border-s bg-dialog p-4"
     >
       {permissions.canSetRole && group?.myPeriod && (
         <GroupControls

@@ -11,6 +11,18 @@ import { FileCard } from "../../../components/rich-preview/RichFilePreviewModal"
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useSave } from "../../../lib/query/query";
 import { authorizedList, keepScopedData } from "../../../shell-v3/navigation-cache";
+import {
+  resolveVisualMentions,
+  useVisualComposer,
+  VisualLauncher,
+  VisualMessage,
+  VisualReturn,
+} from "../../../shell-v3/workbench/companion-session";
+import {
+  useSplitDocState,
+  useWorkbenchDocPane,
+  WorkbenchRightPaneHost,
+} from "../../../shell-v3/workbench/doc-pane-context";
 import { LinkedRecall } from "../../../stage-a/live/Origins";
 import { useLiveRefresh } from "../../../stage-a/live/transport";
 import { Dictate, MessageTools, ReplyPreview } from "../../shell/chat/MessageTools";
@@ -62,16 +74,18 @@ function rid(): string {
 
 export function GroupsPane({
   uid,
+  spaceId: groupSpaceId,
   embedded = false,
   actions,
 }: {
   uid: string;
+  spaceId?: string | null;
   embedded?: boolean;
   actions?: ReactNode;
 }) {
   const [params, set] = useSearchParams();
   const activeGroupId = params.get("group") || "";
-  const spaceId = params.get("spaceId") || "";
+  const spaceId = groupSpaceId ?? params.get("spaceId") ?? "";
   const highlightMessageId = params.get("messageId") || "";
   const [search, setSearch] = useState("");
   const [showCreate, setShowCreate] = useState(false);
@@ -265,7 +279,18 @@ export function GroupsPane({
   ).length;
   const mentionLimit = detail?.botMentionLimit ?? 3;
   const hasBotMention = botCount > 0;
-  const blocked = hasBotMention && !!detail?.botsPaused;
+  const pane = useWorkbenchDocPane();
+  const split = useSplitDocState();
+  const address = useMemo(
+    () => resolveVisualMentions(draft, memberCandidates, mentions),
+    [draft, memberCandidates, mentions],
+  );
+  const visual = useVisualComposer({
+    bot: address.bot,
+    human: address.human,
+    replyId: currentQuote?.visualCard?.sessionId,
+  });
+  const blocked = (hasBotMention || visual.consume) && !!detail?.botsPaused;
   const sendSave = useSave<{ body: string; mentions: Mention[] }, unknown>({
     save: ({ body, mentions: m }) =>
       sendMessage(activeGroupId, {
@@ -288,10 +313,24 @@ export function GroupsPane({
     failed: "发送失败，请重试。",
   });
 
+  const hasContent = visual.consume
+    ? visual.active || address.prompt.length > 0
+    : draft.trim().length > 0;
+  const sendDisabled = !hasContent || blocked || sendSave.pending;
   const handleSend = useCallback(() => {
-    if (!draft.trim() || blocked || sendSave.pending) return;
+    if (sendDisabled) return;
+    if (visual.consume) {
+      void visual.submit(address.prompt).then((ok) => {
+        if (!ok) return;
+        setDraft((d) => (d === draft ? "" : d));
+        reply(null);
+        setMentions([]);
+        setMentionQuery(null);
+      });
+      return;
+    }
     sendSave.run({ body: draft.trim(), mentions });
-  }, [draft, mentions, sendSave, blocked]);
+  }, [draft, mentions, sendSave, sendDisabled, visual, address.prompt]);
 
   const handleInput = useCallback(
     (value: string) => {
@@ -299,7 +338,7 @@ export function GroupsPane({
       setMentions((items) =>
         items.filter((m) =>
           memberCandidates.some(
-            (c) => c.participantId === m.participantId && value.includes("@" + c.name),
+            (c) => c.participantId === m.participantId && value.includes(`@${c.name}`),
           ),
         ),
       );
@@ -532,8 +571,11 @@ export function GroupsPane({
                 variant="ghost"
                 aria-label="群聊设置"
                 title="群成员与群聊设置"
-                aria-expanded={membersPanel.open}
-                onClick={() => membersPanel.setOpen(!membersPanel.open)}
+                aria-expanded={!split && membersPanel.open}
+                onClick={() => {
+                  if (split) pane?.closeDoc();
+                  membersPanel.setOpen(!!split || !membersPanel.open);
+                }}
               >
                 <Users className="size-4" />
                 群聊设置
@@ -682,7 +724,10 @@ export function GroupsPane({
                         cancel={() => reply(null)}
                       />
                     )}
+                    <VisualReturn />
+                    {visual.tray}
                     <div className="flex gap-2">
+                      {!detail.botsPaused ? <VisualLauncher /> : null}
                       <FileButton />
                       <RichEmojiPicker
                         input={inputRef}
@@ -712,31 +757,29 @@ export function GroupsPane({
                           }
                         }}
                       />
-                      <Button
-                        aria-label="发送"
-                        disabled={!draft.trim() || sendSave.pending || blocked}
-                        onClick={handleSend}
-                      >
+                      <Button aria-label="发送" disabled={sendDisabled} onClick={handleSend}>
                         <Send className="size-4" />
                       </Button>
                     </div>
                   </div>
                 )}
               </ResumableUploadBar>
-              {permissions && detail && (
-                <ConversationPanel panel={membersPanel} title="群成员">
-                  <MemberPanel
-                    key={detail.group.groupId + ":" + detail.group.version}
-                    group={detail.group}
-                    members={detail.members}
-                    permissions={permissions}
-                    meId={detail.me.id}
-                    groupId={detail.group.groupId}
-                    uid={uid}
-                    spaceId={effectiveSpaceId}
-                  />
-                </ConversationPanel>
-              )}
+              <WorkbenchRightPaneHost>
+                {permissions && detail && !split && (
+                  <ConversationPanel panel={membersPanel} title="群成员">
+                    <MemberPanel
+                      key={`${detail.group.groupId}:${detail.group.version}`}
+                      group={detail.group}
+                      members={detail.members}
+                      permissions={permissions}
+                      meId={detail.me.id}
+                      groupId={detail.group.groupId}
+                      uid={uid}
+                      spaceId={effectiveSpaceId}
+                    />
+                  </ConversationPanel>
+                )}
+              </WorkbenchRightPaneHost>
             </div>
           </>
         ) : (
@@ -824,7 +867,8 @@ function MessageRow({
       <Identity name={msg.author.name} bot={msg.author.kind === "bot"} />
       <div
         className={
-          "flex min-w-0 max-w-4/5 flex-col gap-1 lg:max-w-[68%] " +
+          "flex min-w-0 flex-col gap-1 " +
+          (msg.visualCard ? "w-full max-w-[480px] " : "max-w-4/5 lg:max-w-[68%] ") +
           (msg.mine ? "items-end" : "items-start")
         }
       >
@@ -833,7 +877,9 @@ function MessageRow({
           {memberBadge(msg.author.kind)}
         </div>
         {msg.replyTo && <ReplyPreview body={msg.quote} />}
-        {msg.file ? (
+        {msg.visualCard ? (
+          <VisualMessage card={msg.visualCard} />
+        ) : msg.file ? (
           <FileCard
             {...msg.file}
             docId={msg.file.docId ?? msg.docId}

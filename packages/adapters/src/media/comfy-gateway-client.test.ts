@@ -3,6 +3,7 @@ import {
   assertSafeGatewayUrl,
   ComfyGatewayClient,
   ComfyGatewayError,
+  ComfySignedTransport,
   createComfyGatewayClientFromEnv,
   readComfyGatewayConfig,
   signComfyRequest,
@@ -260,5 +261,60 @@ describe("comfy-gateway-client", () => {
         spaceId: "s1",
       }),
     ).rejects.toMatchObject({ code: "queue_full" });
+  });
+});
+
+describe("signed private transport", () => {
+  const config = {
+    baseUrl: "https://render.tail1234.ts.net/v4",
+    keyId: "dev",
+    secret: "unit-test",
+  };
+  it.each(["8.8.8.8", "169.254.169.254", "::ffff:169.254.169.254", "2001:db8::1"])(
+    "refuses mixed DNS results including %s",
+    async (address) => {
+      const fetch = vi.fn<typeof globalThis.fetch>();
+      const client = new ComfySignedTransport({
+        ...config,
+        fetch,
+        lookup: async () => [
+          { address: "10.0.1.1", family: 4 },
+          { address, family: address.includes(":") ? 6 : 4 },
+        ],
+      });
+      await expect(client.send("GET", "/preview")).rejects.toMatchObject({
+        code: "unsafe_gateway_url",
+      });
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+  it("pins validated DNS answers and signs exactly the bytes sent, including NUL and invalid UTF-8", async () => {
+    const lookup = vi.fn(async () => [{ address: "100.64.0.2", family: 4 }]);
+    const body = Uint8Array.of(0, 255, 129, 10);
+    const client = new ComfySignedTransport({
+      ...config,
+      lookup,
+      fetch: async (url, init) => {
+        expect(url).toBe(`${config.baseUrl}/iterate`);
+        expect(init).toMatchObject({ redirect: "error", dispatcher: expect.anything(), body });
+        const h = new Headers(init?.headers);
+        expect(h.get("content-type")).toBe("image/png");
+        expect(h.get("Idempotency-Key")).toBe("retry");
+        expect(
+          verifyComfySignature({
+            method: "POST",
+            path: "/v4/iterate",
+            timestamp: h.get("X-TL-Timestamp")!,
+            nonce: h.get("X-TL-Nonce")!,
+            signature: h.get("X-TL-Signature")!,
+            secret: config.secret,
+            body,
+          }),
+        ).toBe(true);
+        return new Response();
+      },
+    });
+    await client.send("POST", "/iterate", body, undefined, undefined, "image/png", "retry");
+    expect(lookup).toHaveBeenCalledOnce();
   });
 });

@@ -1117,6 +1117,12 @@ export interface VoiceTranscribeRequest {
 }
 
 export interface BackgroundJobPayloads {
+  "visual_studio.commit_cleanup": {
+    orgId: string;
+    spaceId: string;
+    sessionId: string;
+    cleanupToken: string;
+  };
   "work_decision.deliver": {
     decisionId: string;
     orgId: string;
@@ -1354,9 +1360,13 @@ type RegisteredJobs = {
   ) => Promise<void>;
 };
 
-// Hosts without the enterprise decision service may omit only this task.
-export type BackgroundJobHandlers = Omit<RegisteredJobs, "work_decision.deliver"> &
+type HostJobs = Omit<RegisteredJobs, "work_decision.deliver" | "visual_studio.commit_cleanup"> &
   Partial<Pick<RegisteredJobs, "work_decision.deliver">>;
+
+// Required<BackgroundJobHandlers> on a base worker must not require the visual extension.
+export type BackgroundJobHandlers =
+  | HostJobs
+  | (HostJobs & Pick<RegisteredJobs, "visual_studio.commit_cleanup">);
 
 export interface SecretRecord {
   id: string;

@@ -62,7 +62,9 @@ import { deploymentVoiceFromEnv } from "./voice/deployment-config.js";
 
 export { resolveCloudAgentProvider, resolveSandboxProvider } from "@rakazo/adapters";
 
+import { visualStudioConfig } from "./routes/torchling-visual-studio/upstream.js";
 export interface AppEnv extends MessagingEnvironmentValues {
+  visualStudio?: ReturnType<typeof visualStudioConfig>;
   livekitUrl?: string;
   livekitPublicUrl?: string;
   livekitApiKey?: string;
@@ -370,6 +372,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     scimBearerToken,
     nodeEnv: source.NODE_ENV ?? "",
     ...liveMeetingConfig(source),
+    visualStudio: visualStudioConfig(source),
     databaseUrl: required(source, "DATABASE_URL"),
     realtimeDatabaseUrl: source.REALTIME_DATABASE_URL ?? required(source, "DATABASE_URL"),
     desktopStackToken: optional(source.RAKAZO_DESKTOP_STACK_TOKEN),

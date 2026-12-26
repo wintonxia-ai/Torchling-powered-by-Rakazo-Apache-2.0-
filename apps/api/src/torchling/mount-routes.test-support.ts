@@ -80,3 +80,16 @@ export const localRoutes = [
   "GET /api/v1/torchling/personal-positions",
   "POST /api/v1/torchling/personal-positions",
 ];
+
+const visual = `${prefix}visual-studio`;
+const session = `${visual}/sessions/:sid`;
+export const visualRoutes = [
+  `POST ${visual}/sessions`,
+  `GET ${session}`,
+  `POST ${visual}/references/search`,
+  `POST ${session}/iterate`,
+  `GET ${session}/drafts/:draftId/preview`,
+  `GET ${session}/drafts/:draftId/sketch/:kind`,
+  `GET ${session}/references/:refId/preview`,
+  `POST ${session}/approve`,
+];

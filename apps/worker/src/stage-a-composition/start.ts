@@ -61,6 +61,11 @@ import {
   runExternalReviews,
 } from "@rakazo/adapters/external-ai-org";
 import { mountPhaseOne, phaseOneRuntime, streamChannel } from "@rakazo/adapters/stage-a";
+import {
+  createVisualStudioCleanupHandler,
+  createVisualStudioUpstream,
+  visualStudioConfig,
+} from "@rakazo/adapters/visual-studio";
 import { emailCopyAvailable } from "@rakazo/auth/email-copy";
 import { LIFECYCLE_EMAIL_KINDS } from "@rakazo/contracts";
 import { abortableDelay, parseEnvFlag, retry } from "@rakazo/core";
@@ -275,6 +280,7 @@ export async function start(
       events,
       webOrigin: env.webOrigin,
     });
+    const upstream = createVisualStudioUpstream(visualStudioConfig(source));
     const { executor, jobHandlers, messagingDelivery, teamChat } = createRunRuntime(
       env,
       connectors,
@@ -287,6 +293,9 @@ export async function start(
         analytics,
         pageRevisionRuntime: new PiAgentRuntime(),
         mediaGeneration,
+        visualStudioCleanup: upstream
+          ? createVisualStudioCleanupHandler({ pool, jobs, upstream })
+          : undefined,
         meetingWork: meetingProvider && meetings.work.bind(meetings),
         meetingCalendarSync:
           meetingCalendar && (({ connectionId }) => meetingCalendar.sync(connectionId)),

@@ -143,6 +143,10 @@
     {
       "path": "50-runtime/21-w5-base-access.sql",
       "sha256": "7f6b6212de15ad17d38c3ef6d85be4ebdb5f08ee46737e6a5c1341bd90850b97"
+    },
+    {
+      "path": "50-runtime/22-visual-studio-sessions.sql",
+      "sha256": "0d4be23c998804fc8f503086bf7bf5225772bca701813ee438af94e1d45c85e4"
     }
   ]
 }

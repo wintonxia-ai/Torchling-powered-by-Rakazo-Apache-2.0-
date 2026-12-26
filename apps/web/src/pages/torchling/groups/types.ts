@@ -126,7 +126,10 @@ export interface BotReply {
   failureCode?: string | null;
   retry?: { participantId: string; generation: string };
 }
+
+import type { VisualCard } from "@rakazo/contracts/visual-studio";
 export interface Message {
+  visualCard?: VisualCard;
   replies?: BotReply[];
   file?: { size: number; mime: string };
   replyTo?: string;
