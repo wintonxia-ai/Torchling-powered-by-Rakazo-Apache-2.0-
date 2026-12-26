@@ -150,6 +150,7 @@ pnpm dev
 
 | 主题 | 文档链接 |
 | --- | --- |
+| 选型指南：什么时候用单助手挂载技能，什么时候上 AI 组织？ | [docs/public/single-bot-vs-ai-org.md](./docs/public/single-bot-vs-ai-org.md) |
 | 产品功能全景与四维治理详解 | [docs/public/features.md](./docs/public/features.md) |
 | 快速上手与本机 CLI 接入指南 | [docs/public/quickstart.md](./docs/public/quickstart.md) |
 | 私有化部署、隔离安全与合规说明 | [docs/public/self-hosting-security.md](./docs/public/self-hosting-security.md) |
