@@ -95,6 +95,7 @@ describe("Volcengine Ark web search", () => {
         model: "ep-search",
         input: [{ role: "user", content: "企查查" }],
         tools: [{ type: "web_search" }],
+        tool_choice: { type: "web_search" },
       });
       return Response.json({
         output: [

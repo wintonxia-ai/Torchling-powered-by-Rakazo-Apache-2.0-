@@ -24,8 +24,9 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
 }
 
-function pushHit(hits: SearchHit[], value: unknown): void {
-  const row = asRecord(value);
+function pushHit(hits: SearchHit[], value: unknown, citations?: Map<number, string>): void {
+  const source = asRecord(value);
+  const row = asRecord(source?.url_citation) ?? source;
   if (!row) return;
   const url = httpUrl(row.url ?? row.link ?? row.source_url ?? row.uri ?? row.href);
   if (!url) return;
@@ -40,10 +41,13 @@ function pushHit(hits: SearchHit[], value: unknown): void {
           ? row.content
           : typeof row.summary === "string"
             ? row.summary
-            : "",
+            : typeof row.index === "number"
+              ? (citations?.get(row.index) ?? "")
+              : "",
   });
 }
 
+const GENERATION = "/api/v1/services/aigc/multimodal-generation/generation";
 function dashscopeSearchEndpoint(baseUrl?: string): string {
   const raw = baseUrl?.trim();
   if (!raw) return DEFAULT_ENDPOINT;
@@ -51,16 +55,17 @@ function dashscopeSearchEndpoint(baseUrl?: string): string {
   if (!url) return DEFAULT_ENDPOINT;
   if (url.protocol !== "https:" || url.username || url.password) return DEFAULT_ENDPOINT;
   const host = url.hostname.toLowerCase();
-  if (host !== "dashscope.aliyuncs.com" && !host.endsWith(".dashscope.aliyuncs.com"))
-    return DEFAULT_ENDPOINT;
-  url.search = "";
-  url.hash = "";
-  if (!url.pathname.endsWith("/chat/completions"))
-    url.pathname = `${url.pathname.replace(/\/$/, "")}/chat/completions`;
-  return url.href;
+  if (
+    host !== "dashscope.aliyuncs.com" &&
+    !host.endsWith(".dashscope.aliyuncs.com") &&
+    !host.endsWith(".cn-beijing.maas.aliyuncs.com")
+  )
+    throw new Error("Invalid web search endpoint");
+  // The native API returns indexed sources. Keep the authorized workspace origin.
+  return new URL(GENERATION, url.origin).href;
 }
 
-function collectList(hits: SearchHit[], list: unknown): void {
+function collectList(hits: SearchHit[], list: unknown, citations?: Map<number, string>): void {
   if (!Array.isArray(list)) return;
   for (const item of list) {
     if (typeof item === "string") {
@@ -68,7 +73,7 @@ function collectList(hits: SearchHit[], list: unknown): void {
       if (url) hits.push({ url, title: url, snippet: "" });
       continue;
     }
-    pushHit(hits, item);
+    pushHit(hits, item, citations);
     const row = asRecord(item);
     if (!row) continue;
     collectList(hits, row.annotations);
@@ -84,6 +89,33 @@ function collectMessageCitations(hits: SearchHit[], message: unknown): void {
   collectList(hits, row.citations);
   collectList(hits, row.references);
   hits.push(...markdownCitationHits(row.content));
+}
+
+// Only use a sentence explicitly linked to a numbered source, never an arbitrary model URL.
+function citedSentences(choices: unknown[]) {
+  const sentences = new Map<number, string>();
+  for (const choice of choices) {
+    const content = asRecord(asRecord(choice)?.message)?.content;
+    const text = Array.isArray(content)
+      ? content
+          .map((part) => asRecord(part)?.text)
+          .filter((t) => typeof t === "string")
+          .join("")
+      : content;
+    if (typeof text !== "string") continue;
+    for (const line of text.split(/[。！？\n]/u)) {
+      const sentence = line
+        .replace(/\[ref_\d+\]/gu, "")
+        .trim()
+        .slice(0, 8000);
+      if (!sentence) continue;
+      for (const m of line.matchAll(/\[ref_(\d{1,6})\]/gu)) {
+        const index = Number(m[1]);
+        if (!sentences.has(index)) sentences.set(index, sentence);
+      }
+    }
+  }
+  return sentences;
 }
 
 /** Collect structured search sources and markdown citations. Never invent a URL from bare prose. */
@@ -103,12 +135,13 @@ export function dashscopeSearchHits(payload: unknown): SearchHit[] {
     output?.citations,
     output?.references,
   ];
-  for (const list of lists) collectList(hits, list);
   const choices = Array.isArray(root.choices)
     ? root.choices
     : Array.isArray(output?.choices)
       ? output.choices
       : [];
+  const citations = citedSentences(choices);
+  for (const list of lists) collectList(hits, list, citations);
   for (const choice of choices) collectMessageCitations(hits, asRecord(choice)?.message);
   const seen = new Set<string>();
   return hits.filter((hit) => {
@@ -139,15 +172,35 @@ export async function dashscopeSearch(
   const endpoint =
     firstEnv(process.env, ["WEB_SEARCH_DASHSCOPE_URL"]) ??
     dashscopeSearchEndpoint(credentials?.baseUrl);
+  const native = URL.parse(endpoint)?.pathname === GENERATION;
+  const options = { enable_source: true, forced_search: true, search_strategy: "turbo" };
   const payload = await request(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-    body: JSON.stringify({
-      model,
-      messages: [{ role: "user", content: query }],
-      enable_search: true,
-      search_options: { enable_source: true, search_strategy: "standard" },
-    }),
+    body: JSON.stringify(
+      native
+        ? {
+            model,
+            input: { messages: [{ role: "user", content: [{ text: query }] }] },
+            parameters: {
+              enable_search: true,
+              enable_thinking: false,
+              search_options: {
+                ...options,
+                enable_citation: true,
+                citation_format: "[ref_<number>]",
+              },
+            },
+          }
+        : {
+            model,
+            messages: [{ role: "user", content: query }],
+            enable_search: true,
+            search_options: options,
+          },
+    ),
   });
+  const root = asRecord(payload);
+  if (!root || root.error || root.code) throw new Error("Invalid web search response");
   return dashscopeSearchHits(payload);
 }

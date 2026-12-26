@@ -12,6 +12,7 @@ import type { Pool } from "@rakazo/db";
 import { startPrivateWorkflow } from "@rakazo/db";
 import type { BillingTx } from "@rakazo/db/stage-a";
 import { readable, verifyDm } from "@rakazo/db/stage-a";
+import { getLogger } from "@rakazo/logging";
 import { createToolCallXmlSanitizer } from "../../runs/turn/tool-call-xml-sanitizer.js";
 import { stageAHooks, withAuthorizedTurn } from "../access/dispatch-guard.js";
 import { systemSlot } from "../access/position.prompt.js";
@@ -23,6 +24,7 @@ import { windowPort } from "../intent/window.js";
 import { createMarkedReply } from "./reply-marker.js";
 import type { BoundServices } from "./turn.js";
 import { connectTurn } from "./turn.js";
+import { takeReplayAnswer } from "./usage-evidence.js";
 
 const db = startPrivateWorkflow.intent;
 type Router = Parameters<typeof mountRouter>[0];
@@ -30,6 +32,7 @@ type Entry = Parameters<typeof db.mountIntent>[0];
 type Binding = Awaited<ReturnType<Router["resolve"]>>;
 type Attempt = Omit<BoundServices, "initial" | "signal"> & {
   replyMarker?: string;
+  reconcile?: () => Promise<boolean>;
   // Read the provider usage and the execution exit/lock evidence, even on abort.
   finish: (
     hold: Ref,
@@ -73,7 +76,7 @@ function current() {
   if (!s) throw Error("缺少经服务端核验的授权和计费上下文");
   return s;
 }
-async function* authorized(
+export async function* authorized(
   ctx: ExecutionContext,
   step: StepRequest,
   hold: Ref,
@@ -93,6 +96,7 @@ async function* authorized(
   const xml = createToolCallXmlSanitizer();
   let sawTool = false;
   let complete = false;
+  let answered = false;
   let failure: Error | undefined;
   try {
     for (;;) {
@@ -134,9 +138,11 @@ async function* authorized(
           }
           const { delta, text } = reply.finish(sanitized.text);
           if (delta) yield { type: "text" as const, text: delta };
+          answered = Boolean(text?.trim());
           yield { ...value, text };
         } else {
           if (sanitized.delta) yield { type: "text" as const, text: sanitized.delta };
+          answered = Boolean(sanitized.text?.trim());
           yield { ...value, text: sanitized.text };
         }
         continue;
@@ -153,7 +159,14 @@ async function* authorized(
           db.billingPorts(() => bound).settle(hold, exit.receipt, exit.tx, exit.signal),
         );
         if ("code" in settled) failure = Error(settled.reason);
-      } else if (complete) failure = Error("缺少退出和用量证据，保留预占待核对");
+      } else if (complete) {
+        // An acknowledged pending charge is not a settlement. Never retry a completed action
+        // merely because its usage evidence could not be matched on this attempt.
+        if (answered && !signal.aborted && takeReplayAnswer(ctx) && (await bound.reconcile?.())) {
+          signal.throwIfAborted();
+          getLogger().warn("run.replay.usage_pending", { outcome: "reconciling" });
+        } else failure = Error("缺少退出和用量证据，保留预占待核对");
+      }
     }
   }
   if (failure) throw failure;

@@ -36,6 +36,17 @@ export function beginDispatch(ctx: ExecutionContext, writer?: Writer) {
   attempt.calls.push(call);
   return call;
 }
+const replayAnswers = new WeakSet<ExecutionContext>();
+export function recordReplayAnswer(ctx: ExecutionContext) {
+  const attempt = attempts.get(ctx);
+  const last = attempt?.calls.at(-1);
+  if (attempt?.reader && last?.transports === 1 && last.callId && !last.error && !last.duplicate)
+    replayAnswers.add(ctx);
+}
+export function takeReplayAnswer(ctx: ExecutionContext) {
+  return replayAnswers.delete(ctx);
+}
+
 export function mayHaveDispatched(ctx: ExecutionContext) {
   return attempts.get(ctx)?.calls.some((c) => c.transports > 0);
 }

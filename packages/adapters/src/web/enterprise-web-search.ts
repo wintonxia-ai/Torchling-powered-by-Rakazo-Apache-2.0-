@@ -176,6 +176,7 @@ export function enterpriseDomesticWebProvider(
 
       let lastError: unknown;
       let sawEmpty = false;
+      let sawFailure = false;
       for (const attempt of attempts) {
         context.signal.throwIfAborted();
         request.signal?.throwIfAborted();
@@ -205,6 +206,7 @@ export function enterpriseDomesticWebProvider(
           context.signal.throwIfAborted();
           request.signal?.throwIfAborted();
           if (isQueryValidationError(error)) throw error;
+          sawFailure = true;
           lastError = error;
           const classified = classifySearchFailure(error);
           logSearchDiagnostic({
@@ -216,7 +218,7 @@ export function enterpriseDomesticWebProvider(
           });
         }
       }
-      if (sawEmpty) {
+      if (sawEmpty && !sawFailure) {
         logSearchDiagnostic({
           candidateCount: attempts.length,
           outcome: "empty",
@@ -229,7 +231,7 @@ export function enterpriseDomesticWebProvider(
         candidateCount: attempts.length,
         outcome: classifySearchFailure(lastError).outcome,
         hitCount: 0,
-        status: "all_failed",
+        status: sawEmpty ? "partial_failure" : "all_failed",
       });
       throw sanitizedSearchError(lastError);
     },
@@ -242,7 +244,7 @@ type SearchDiagnostic = {
   httpStatus?: number;
   outcome: "ok" | "empty" | "error" | "timeout" | "parse";
   hitCount: number;
-  status?: "zero_hits" | "no_provider" | "all_failed";
+  status?: "zero_hits" | "no_provider" | "all_failed" | "partial_failure";
 };
 
 function logSearchDiagnostic(event: SearchDiagnostic): void {
@@ -470,9 +472,15 @@ function domesticFamily(
 ): DomesticSearchFamily | undefined {
   if (provider === "volcengine-ark" || provider === "dashscope") return provider;
   if (provider !== OPENAI_COMPATIBLE_PROVIDER_ID || !baseUrl) return;
-  const host = URL.parse(baseUrl)?.hostname.toLowerCase();
-  if (!host) return;
-  if (host === "dashscope.aliyuncs.com" || host.endsWith(".dashscope.aliyuncs.com"))
+  const endpoint = URL.parse(baseUrl);
+  if (endpoint?.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.port)
+    return;
+  const host = endpoint.hostname;
+  if (
+    host === "dashscope.aliyuncs.com" ||
+    host.endsWith(".dashscope.aliyuncs.com") ||
+    host.endsWith(".cn-beijing.maas.aliyuncs.com")
+  )
     return "dashscope";
   if (host === "volces.com" || host.endsWith(".volces.com")) return "volcengine-ark";
   return;

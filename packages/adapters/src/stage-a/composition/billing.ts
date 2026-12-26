@@ -375,8 +375,9 @@ export function account(r: Runtime, pool: Pool | undefined) {
     state.usage = result.receipt;
     return { ...result, tx: bind(state), signal: AbortSignal.timeout(10000) };
   }
+  const deferred = new WeakSet<State>();
   async function close(state: State, aborted: boolean) {
-    if (!pool) return;
+    if (!pool || deferred.has(state)) return false;
     const { ctx } = state,
       { scope: s, trace: t } = ctx;
     const free =
@@ -395,11 +396,11 @@ export function account(r: Runtime, pool: Pool | undefined) {
     const noDispatch = !state.sent && !mayHaveDispatched(ctx) && state.ambiguous !== true;
     const zero = noDispatch || free;
     const reason = noDispatch ? "no-dispatch" : free ? "unbilled-abort" : "awaiting-receipt";
-    await transaction(
+    const pending = await transaction(
       pool,
       s,
       async (db) => {
-        await db.query(
+        const result = await db.query(
           "update torchling_governance.a_cost_hold set state=$6,receipt_digest=$7 where org=$1 and space_id=$2 and actor=$3 and run_id=$4 and operation_id=$5 and action='inference' and state='held' and settled_usage_id is null",
           [
             s.orgId,
@@ -411,9 +412,12 @@ export function account(r: Runtime, pool: Pool | undefined) {
             digest([t.inferenceId, reason, state.sent ?? 0]),
           ],
         );
+        return !zero && result.rowCount === 1;
       },
       true,
     );
+    if (pending) deferred.add(state);
+    return pending;
   }
   return { billing, estimate, finish, config, close };
 }

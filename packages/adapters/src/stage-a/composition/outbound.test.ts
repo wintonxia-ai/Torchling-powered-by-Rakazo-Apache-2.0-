@@ -17,7 +17,7 @@ import { withdrawTool } from "../../runtime/pi/stage-a-bridge/hooks.js";
 import { builtinAgentTools } from "../../tools/builtin.tool-definition.js";
 import { nativeTools } from "../../tools/native-work/native-work.tool-definition.js";
 import { checkAction } from "../access/check-action.js";
-import { stageAHooks, withAuthorizedTurn } from "../access/dispatch-guard.js";
+import { currentAccess, stageAHooks, withAuthorizedTurn } from "../access/dispatch-guard.js";
 import {
   action,
   body,
@@ -33,6 +33,7 @@ import { PositionCache, systemSlot } from "../access/position.prompt.js";
 import { planSteps } from "../schedule/planner.js";
 import { ample, group, levels5, ctx as planning, state } from "../schedule/samples.js";
 import { buildStepRequest } from "../schedule/step-request.js";
+import { authorized, withStageAServices } from "./mount.js";
 import { checkBody, conversation, encodeConversation, logToolReplyMismatch } from "./outbound.js";
 import { guardSources } from "./source-guard.js";
 import { beginDispatch, usageEvidence, usageWriter } from "./usage-evidence.js";
@@ -67,6 +68,8 @@ const tool = {
 function approvedArgs(name: string, index = 0) {
   if (name === "remember") return { operations: [{ action: "add", content: "偏好绿茶" }] };
   if (name === "web_search") return { query: "public catalog" };
+  if (name === "schedule_create")
+    return { name: "reminder", prompt: "check", inChat: false, delayMinutes: 10 };
   if (name === "web_fetch") return { url: "https://example.test/" + String(index) };
   if (name === "torchling_task_create") return { title: "示例任务", dueAt: "2030-01-01T09:00" };
   return { name: "a" };
@@ -82,6 +85,7 @@ async function loopback(
     before?: string[];
     batch?: boolean;
     hit?: boolean;
+    reconcile?: () => Promise<boolean>;
   },
 ) {
   const requests: string[] = [];
@@ -251,6 +255,7 @@ async function loopback(
                 JSON.parse(id).at(-1) === JSON.parse(checkpoint).pendingToolCallId
               ) {
                 if (name === "web_fetch") tainted = true;
+                if (name === "schedule_create") return { error: "Denied by user", denied: true };
                 return applied(name, args, id);
               }
               if (checkpoint && !approval.before) return applied(name, args, id);
@@ -322,19 +327,33 @@ async function loopback(
       },
       async () => {
         const events = [];
-        for await (const event of new PiAgentRuntime({
-          stageA: stageAHooks,
-          modelFetch: isMimo
-            ? async (_url, init) =>
-                fetch("http://127.0.0.1:" + port + "/v1/chat/completions", {
-                  method: "POST",
-                  body: String(init?.body),
-                })
-            : undefined,
-        }).run(input, {
-          signal: AbortSignal.timeout(12000),
-        }))
-          events.push(event);
+        const invoke = () =>
+          new PiAgentRuntime({
+            stageA: stageAHooks,
+            modelFetch: isMimo
+              ? async (_url, init) =>
+                  fetch("http://127.0.0.1:" + port + "/v1/chat/completions", {
+                    method: "POST",
+                    body: String(init?.body),
+                  })
+              : undefined,
+          }).run(input, {
+            signal: AbortSignal.timeout(12000),
+          });
+        if (checkpoint && approval?.reconcile) {
+          const access = currentAccess(input.runId)!;
+          const services = {
+            attempt: async () => ({
+              ...access,
+              finish: async () => null,
+              reconcile: approval.reconcile,
+            }),
+          };
+          await withStageAServices(services as never, async () => {
+            for await (const event of authorized(ctx, step, ref("hold"), signal, invoke))
+              events.push(event);
+          });
+        } else for await (const event of invoke()) events.push(event);
         if (approval?.before) {
           const evidence = await usageEvidence(ctx, sentTools.length, start);
           expect(evidence?.measured).toEqual(sentTools.map((_, i) => `measured-${i}`));
@@ -359,6 +378,10 @@ async function loopback(
         expect(events).toContainEqual(
           expect.objectContaining({ type: "done", text: `${preamble ?? ""}已完成` }),
         );
+        if (checkpoint && approval?.reconcile && process.env.VERIFY_DATABASE === "1") {
+          const { verifyResumedReply } = await import("./outbound-reply.test-support.js");
+          await verifyResumedReply(approval.name, events);
+        }
         if (approval?.localErrors) {
           expect(sentTools).toHaveLength(3);
           const evidence = await usageEvidence(ctx, sentTools.length, start);
@@ -918,6 +941,38 @@ it.each([
     expect(l.requests[0]).toContain("generate_image");
     expect(l.requests.at(-1)).not.toContain("generate_image");
     expect(received(l.requests.at(-1)!).filter((m) => m.role === "tool")).toHaveLength(n + 1);
+  } finally {
+    l.close();
+  }
+});
+it.each(["web_fetch", "schedule_create"])(
+  "keeps a final %s reply after an acknowledged pending charge",
+  async (name) => {
+    const reconcile = vi.fn(async () => true);
+    const l = await loopback(true, "thinking", undefined, { name, before: [], reconcile });
+    try {
+      await l.run([]);
+      await l.run([]);
+      expect(l.applied).toHaveBeenCalledTimes(name === "web_fetch" ? 1 : 0);
+      expect(l.usageCounts).toEqual([1, 1]);
+      expect(reconcile).toHaveBeenCalledOnce();
+      if (name === "schedule_create") expect(l.requests.at(-1)).toContain("Denied by user");
+    } finally {
+      l.close();
+    }
+  },
+);
+it("does not complete a resumed answer if the hold could not be marked for reconciliation", async () => {
+  const reconcile = vi.fn(async () => false);
+  const l = await loopback(true, "thinking", undefined, {
+    name: "web_fetch",
+    before: [],
+    reconcile,
+  });
+  try {
+    await l.run([]);
+    await expect(l.run([])).rejects.toThrow("缺少退出和用量证据");
+    expect(reconcile).toHaveBeenCalledOnce();
   } finally {
     l.close();
   }

@@ -80,7 +80,8 @@ export async function inspectReplyRetry(
     run.trigger !== "user"
   )
     return null;
-  if (await hasRunToolWork(tx, threadId, run.id)) return { kind: "tool" as const };
+  // Work (including a denied effect) bars replay. It does not identify the cause of failure.
+  if (await hasRunToolWork(tx, threadId, run.id)) return null;
   if (
     !canRetryRun({ ...run, retryable: await hasRetryableFailure(tx, threadId, run.id) }, viewerId)
   )

@@ -48,12 +48,14 @@ const ctx = {
   rootId: "root",
   selectedModel: { id: "chat" },
 } as ExecutionContext;
-function fixture(records: unknown[], holds: unknown[] = []) {
+function fixture(records: unknown[], holds: unknown[] = [], pendingRows = 0) {
+  const updates = vi.fn((_args?: unknown[]) => ({ rows: [], rowCount: pendingRows }));
   const make = (role: string) =>
     ({
       connect: async () => ({
         release() {},
         query: async (text: string, args?: unknown[]) => {
+          if (text.startsWith("update torchling_governance.a_cost_hold")) return updates(args);
           if (text.includes("current_user")) return { rows: [{ role, zone: "UTC" }] };
           if (text.includes("from public.usage_records"))
             return { rows: typeof args?.[7] === "number" ? records.slice(0, args[7]) : records };
@@ -79,8 +81,30 @@ function fixture(records: unknown[], holds: unknown[] = []) {
     make("rakazo_stage_a_billing"),
   );
   const state: State = { ctx, start: Date.now(), provider: "main", verify: async () => true };
-  return { service, state };
+  return { service, state, updates };
 }
+
+it.each([0, 1, 2])(
+  "requires exactly one durable hold before acknowledging reconciliation (%i rows)",
+  async (rows) => {
+    const { service, state, updates } = fixture([], [], rows);
+    state.sent = 1;
+    expect(await service.finish(state, hold)).toBeNull();
+    expect(await service.close(state, false)).toBe(rows === 1);
+    expect(updates.mock.calls[0]?.[0]?.slice(0, 6)).toEqual([
+      "org",
+      "project",
+      "user",
+      "run",
+      "op",
+      "reconciling",
+    ]);
+    if (rows === 1) {
+      await service.close(state, true);
+      expect(updates).toHaveBeenCalledOnce();
+    }
+  },
+);
 
 it("leaves room for a first message after twenty settled calls and keeps unverifiable bounds", async () => {
   const holds: unknown[] = [];

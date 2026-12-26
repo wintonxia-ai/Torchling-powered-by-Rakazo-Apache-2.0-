@@ -1328,6 +1328,11 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               return { ...checked, tainted };
             });
           },
+          async reconcile() {
+            if (ctx.scope.channel !== "native" || !state.sent || !(await state.verify()))
+              return false;
+            return budget.close(state, false);
+          },
           async finish(ref) {
             if (!sameRef(ref, hold)) throw Error("计费用量归属变化");
             const result = await budget.finish(state, hold);

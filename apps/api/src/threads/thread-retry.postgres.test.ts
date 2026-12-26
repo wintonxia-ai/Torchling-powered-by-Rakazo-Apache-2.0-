@@ -166,18 +166,18 @@ describe.skipIf(!enabled)("threads.retry (PostgreSQL)", () => {
     return group.id;
   };
 
-  it.each(["agent.tool.called", "agent.tool.completed", "effect"] as const)(
+  it.each(["agent.tool.called", "agent.tool.completed", "effect", "denied"] as const)(
     "restores the receipt and refuses replay after %s despite a retry flag",
     async (type) => {
       const { run, message } = await failedReply();
       const scope = { spaceId: actor.spaceId, runId: run.id };
-      if (type === "effect")
+      if (type === "effect" || type === "denied")
         await system.externalEffect.create({
           data: {
             ...scope,
-            kind: "fixture",
+            kind: type === "denied" ? "schedule_create" : "fixture",
             idempotencyKey: randomUUID(),
-            status: "running",
+            status: type === "denied" ? "denied" : "running",
             request: {},
           },
         });
@@ -199,7 +199,7 @@ describe.skipIf(!enabled)("threads.retry (PostgreSQL)", () => {
             messages: expect.arrayContaining([
               expect.objectContaining({ id: message.id, runId: run.id }),
             ]),
-            run: { id: run.id, error: "本次回复未完成，工具结果未能继续处理。" },
+            run: { id: run.id, error: "terminated" },
           },
         });
         expect(body.json.run.retryable).toBeUndefined();

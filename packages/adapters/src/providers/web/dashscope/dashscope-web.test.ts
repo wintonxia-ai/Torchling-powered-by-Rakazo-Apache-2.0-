@@ -62,7 +62,7 @@ describe("DashScope web search", () => {
         model: "qwen-plus",
         messages: [{ role: "user", content: "今日新闻" }],
         enable_search: true,
-        search_options: { enable_source: true, search_strategy: "standard" },
+        search_options: { enable_source: true, search_strategy: "turbo", forced_search: true },
       });
       return Response.json({
         search_info: {

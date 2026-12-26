@@ -787,6 +787,151 @@ describe("enterprise domestic web search", () => {
     expect(provider.describe().id).toBe("dashscope");
   });
 
+  it.each(["dashscope.aliyuncs.com", "workspace.cn-beijing.maas.aliyuncs.com"])(
+    "uses the mapped origin and native indexed sources after Ark fails (%s)",
+    async (host) => {
+      enableCompanyMode();
+      const query = "南京焱盛是什么公司";
+      const prisma = authorizedPrisma({
+        rows: ["doubao-seed-evolving", "qwen4-35b-a3b"].map((modelId, i) => ({
+          id: "connection-" + i,
+          organizationId: "org-1",
+          provider: "openai-compatible",
+          modelId,
+          ciphertext: modelId,
+          secretId: "fixture",
+          enabled: true,
+        })),
+      });
+      const fetchMock: typeof fetch = async (url, init) => {
+        const body = JSON.parse(String(init?.body));
+        if (String(url).includes("volces.com")) {
+          expect(String(url)).toBe("https://ark.cn-beijing.volces.com/api/v3/responses");
+          expect(body).toMatchObject({
+            model: "doubao-seed-evolving",
+            tool_choice: { type: "web_search" },
+          });
+          return new Response(null, { status: 429 });
+        }
+        expect(String(url)).toBe(
+          "https://" + host + "/api/v1/services/aigc/multimodal-generation/generation",
+        );
+        expect(body).toMatchObject({
+          model: "qwen4-35b-a3b",
+          input: { messages: [{ role: "user", content: [{ text: query }] }] },
+          parameters: {
+            enable_search: true,
+            search_options: { enable_source: true, forced_search: true, search_strategy: "turbo" },
+          },
+        });
+        return Response.json({
+          output: {
+            search_info: {
+              search_results: [
+                { index: 1, title: "企业信息", url: "https://example.org/company" },
+                { index: 2, title: "invalid", url: "http://127.0.0.1/private" },
+              ],
+            },
+            choices: [{ message: { content: [{ text: "公开登记资料[ref_1]" }] } }],
+          },
+        });
+      };
+      const calls = vi.fn(fetchMock);
+      const provider = enterpriseDomesticWebProvider(new KeylessHttpWebProvider(), {
+        prisma: prisma as never,
+        context,
+        fetch: calls,
+        secretStore: {
+          load: async (model) =>
+            JSON.stringify({
+              kind: "openai_compatible",
+              apiKey: "fixture",
+              baseUrl:
+                model === "doubao-seed-evolving"
+                  ? "https://ark.cn-beijing.volces.com/api/v3"
+                  : "https://" + host + "/compatible-mode/v1",
+            }),
+        },
+      });
+      const result = await runAsTenant({ userId: context.userId!, spaceId: context.spaceId! }, () =>
+        webSearchFromTool(provider, context, { query }),
+      );
+      expect(result).toEqual({
+        results: [
+          { url: "https://example.org/company", title: "企业信息", snippet: "公开登记资料" },
+        ],
+      });
+      expect(calls).toHaveBeenCalledTimes(2);
+      await expect(
+        assertSafeWebUrl("https://example.org/company", async () => [
+          { address: "93.184.216.34", family: 4 as const },
+        ]),
+      ).resolves.toBeDefined();
+    },
+  );
+
+  it("keeps an Ark citation and its referenced text, not unrelated links in the input", async () => {
+    const query = "南京焱盛是什么公司";
+    const fetchMock: typeof fetch = async () =>
+      Response.json({
+        output: [
+          {
+            type: "message",
+            content: [
+              {
+                type: "output_text",
+                text: "公开登记资料。",
+                annotations: [
+                  {
+                    type: "url_citation",
+                    url: "https://example.org/company",
+                    title: "企业信息",
+                    start_index: 0,
+                    end_index: 6,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    const provider = enterpriseDomesticWebProvider(new KeylessHttpWebProvider(), {
+      context,
+      prisma: {} as never,
+      secretStore: { load: async () => "" },
+      fetch: fetchMock,
+      loadCredentials: async () => [
+        { family: "volcengine-ark", model: "doubao-seed-evolving", apiKey: ARK_KEY },
+      ],
+    });
+    expect(await webSearchFromTool(provider, context, { query })).toEqual({
+      results: [{ url: "https://example.org/company", title: "企业信息", snippet: "公开登记资料" }],
+    });
+  });
+
+  it.each([true, false])(
+    "does not hide a provider error behind an empty answer (initial error %s)",
+    async (first) => {
+      const fetchMock: typeof fetch = async (url) =>
+        String(url).includes("volces.com") === first
+          ? new Response(null, { status: 503 })
+          : Response.json({ output: [], search_info: {} });
+      const provider = enterpriseDomesticWebProvider(new KeylessHttpWebProvider(), {
+        context,
+        prisma: {} as never,
+        secretStore: { load: async () => "" },
+        fetch: fetchMock,
+        loadCredentials: async () => [
+          { family: "volcengine-ark", model: "doubao-seed-evolving", apiKey: ARK_KEY },
+          { family: "dashscope", model: "qwen4-35b-a3b", apiKey: DASHSCOPE_KEY },
+        ],
+      });
+      await expect(provider.search({ query: "南京" }, context)).rejects.toThrow(
+        ENTERPRISE_WEB_SEARCH_UNAVAILABLE,
+      );
+    },
+  );
+
   it("returns zero hits after every configured provider answers empty", async () => {
     enableCompanyMode();
     const info = vi.spyOn(getLogger(), "info");

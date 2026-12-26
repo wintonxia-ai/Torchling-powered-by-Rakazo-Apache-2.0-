@@ -6,7 +6,6 @@ import {
   INCOMPLETE_REPLY,
   projectMessages,
   runFailureError,
-  TOOL_REPLY_FAILURE,
 } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
 import {
@@ -371,7 +370,6 @@ async function mapRunWithRetryEligibility(
 ) {
   const mapped = mapRun(run);
   const decision = await inspectReplyRetry(tx, run, viewerId);
-  if (decision?.kind === "tool") return { ...mapped, error: TOOL_REPLY_FAILURE };
   if (decision?.kind === "safe") {
     return { ...mapped, retryable: true };
   }

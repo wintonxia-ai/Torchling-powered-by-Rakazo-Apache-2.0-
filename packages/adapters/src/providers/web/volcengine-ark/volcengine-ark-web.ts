@@ -23,7 +23,23 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
 }
 
-function pushHit(hits: SearchHit[], value: unknown): void {
+function citedText(row: Record<string, unknown>, text: unknown) {
+  const { start_index: start, end_index: end } = row;
+  if (
+    typeof text !== "string" ||
+    typeof start !== "number" ||
+    typeof end !== "number" ||
+    !Number.isInteger(start) ||
+    !Number.isInteger(end) ||
+    start < 0 ||
+    end <= start ||
+    end > text.length
+  )
+    return "";
+  return text.slice(start, Math.min(end, start + 8000)).trim();
+}
+
+function pushHit(hits: SearchHit[], value: unknown, text?: unknown): void {
   const row = asRecord(value);
   if (!row) return;
   const url = httpUrl(row.url ?? row.link ?? row.source_url ?? row.uri ?? row.href);
@@ -41,13 +57,13 @@ function pushHit(hits: SearchHit[], value: unknown): void {
             ? row.content
             : typeof row.summary === "string"
               ? row.summary
-              : "",
+              : citedText(row, text),
   });
 }
 
 const citationKeys = ["annotations", "citations", "references", "sources", "search_results"];
 
-function walk(value: unknown, hits: SearchHit[], depth = 0): void {
+function walk(value: unknown, hits: SearchHit[], depth = 0, sourceText?: unknown): void {
   if (depth > 8 || value == null) return;
   if (Array.isArray(value)) {
     for (const item of value) walk(item, hits, depth + 1);
@@ -62,7 +78,7 @@ function walk(value: unknown, hits: SearchHit[], depth = 0): void {
     httpUrl(row.url) ||
     httpUrl(row.uri)
   ) {
-    pushHit(hits, row);
+    pushHit(hits, row, sourceText);
   }
   for (const key of citationKeys) {
     const nested = row[key];
@@ -71,7 +87,7 @@ function walk(value: unknown, hits: SearchHit[], depth = 0): void {
         if (typeof item === "string") {
           const url = httpUrl(item);
           if (url) hits.push({ url, title: url, snippet: "" });
-        } else walk(item, hits, depth + 1);
+        } else walk(item, hits, depth + 1, row.text);
       }
     } else if (nested && typeof nested === "object") walk(nested, hits, depth + 1);
   }
@@ -99,6 +115,7 @@ function arkSearchEndpoint(baseUrl?: string): string {
   url.hash = "";
   let path = url.pathname.replace(/\/$/, "");
   if (path.endsWith("/chat/completions")) path = path.slice(0, -"/chat/completions".length);
+  if (!path) path = "/api/v3";
   if (!path.endsWith("/responses")) path = `${path}/responses`;
   url.pathname = path || "/responses";
   return url.href;
@@ -145,8 +162,12 @@ export async function arkSearch(
       model,
       input: [{ role: "user", content: query }],
       tools: [{ type: "web_search" }],
+      tool_choice: { type: "web_search" },
     }),
   });
+  const response = asRecord(payload);
+  if (!response || response.error || response.status === "failed")
+    throw new Error("Invalid web search response");
   return arkSearchHits(payload);
 }
 

@@ -33,7 +33,7 @@ import {
   withoutSavedMeetingResult,
 } from "../../runs/turn/turn-checkpoint.js";
 import { currentAccess, restoreAuthorizedTail } from "../../stage-a/access/dispatch-guard.js";
-import { recordReplayPause } from "../../stage-a/composition/usage-evidence.js";
+import { recordReplayAnswer, recordReplayPause } from "../../stage-a/composition/usage-evidence.js";
 import { neutralizeSpeakerLabels } from "../context/history-speakers.js";
 import type { RuntimeContextDecision } from "../context/runtime-context.js";
 import { attachRejectedRequests, rejectedRequestsOf } from "../provider-request-shape.js";
@@ -781,6 +781,21 @@ export class PiAgentRuntime implements AgentRuntime {
                 request.sourceMessageId,
               );
           if (transcript) request.onTranscript(transcript);
+        }
+        // Only the restored, checked tail and a fresh terminal assistant answer can attest delivery.
+        if (
+          tail &&
+          !host.pausePending &&
+          !budgetExceeded &&
+          !turn.terminatedReply &&
+          !signal.aborted &&
+          terminalMessage?.role === "assistant" &&
+          terminalMessage.stopReason === "stop" &&
+          !messageHasToolCall(terminalMessage) &&
+          assistantText(terminalMessage).trim()
+        ) {
+          const access = currentAccess(request.runId);
+          if (access) recordReplayAnswer(access.initial.ctx);
         }
         queue.push(turn.streamed.trim() ? { type: "done", text: turn.streamed } : { type: "done" });
       } catch (error) {
