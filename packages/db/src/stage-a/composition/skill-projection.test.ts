@@ -6,6 +6,7 @@ import {
   legacySkillAliases,
   officeSkillCatalog,
 } from "./office-skills.prompt.js";
+import { orgSkillCatalog } from "./org-skills.prompt.js";
 import { PLATFORM_DEFAULT_GOVERNANCE_SKILLS as originals } from "./platform-default-skills.js";
 import type { SkillBinding, SkillContext } from "./skill-projection.js";
 import {
@@ -62,7 +63,7 @@ it.each([
   ["J09", "compliance-review,email-draft,status-report,table-reconcile"],
   ["J10", "compliance-review,email-draft,status-report,table-reconcile"],
   ["J17", "expert-panel-debate,owner-plain-briefing,research-verify"],
-  ["J18", "dual-bot-red-blue-review,security-compliance-audit,plan-review"],
+  ["J18", "security-compliance-audit,plan-review"],
   ["J19", "quote-contract-quick-audit,task-breakdown,table-reconcile"],
   ["J20", "humanizer-zh,help-guide-writer,copywriting-dual"],
   ["ROLE-011", "diagnose-propose,research-verify"],
@@ -367,4 +368,80 @@ it("computes slotSummary accurately across roles, router exclusion, and paused d
   // ROLE-012 has a fixed 3-slot cap
   const evaluator = forRole("ROLE-012");
   expect(computeSlotSummary(evaluator)).toEqual({ used: 3, limit: 3, remaining: 0 });
+});
+
+it("reads full organization packs alongside five business slots, never via a direct binding", () => {
+  const orgSkillIds = orgSkillCatalog.map((item) => item.id);
+  const ctx = {
+    ...cloud,
+    spaceKind: "organization" as const,
+    roleId: "ROLE-003",
+    orgSeatRole: "Producer" as const,
+    orgSkillIds,
+  };
+  const bindings = [custom("a"), custom("b"), ...orgSkillCatalog];
+  const projection = projectSkills(ctx, bindings);
+  expect(projection.orgSkills).toHaveLength(8);
+  const review = "builtin:torchling:dual-bot-red-blue-review";
+  const redTeam = forRole("J18", {
+    spaceKind: "organization",
+    orgSkillIds: [review],
+    orgSeatRole: "Reviewer",
+  });
+  expect(redTeam.orgSkills.map((x) => x.skill)).toEqual([review]);
+  expect(redTeam.orgSkills[0]?.description).toContain("独立复核");
+  expect(computeSlotSummary(redTeam).used).toBe(2);
+  expect(roleDefaultSkillIds({ ...cloud, roleId: "J18" })).not.toContain(review);
+  expect(
+    projection.orgSkills.every(
+      (row) => row.consumesSlot === false && row.orgSeatRole === "Producer",
+    ),
+  ).toBe(true);
+  expect(computeSlotSummary(projection)).toEqual({ used: 5, limit: 5, remaining: 0 });
+  expect(projection.active.some((row) => orgSkillIds.includes(row.skill))).toBe(false);
+  expect(
+    readableProjection(ctx, bindings).filter((row) => orgSkillIds.includes(row.skill)),
+  ).toEqual(projection.orgSkills);
+  for (const changed of [
+    { spaceKind: "service" },
+    { spaceKind: "private" },
+    { spaceKind: "project" },
+    { terminal: true },
+    { disabled: true },
+    { orgSkillIds: [] },
+  ] as const) {
+    expect(
+      readableProjection({ ...ctx, ...changed }, bindings).some((row) =>
+        orgSkillIds.includes(row.skill),
+      ),
+    ).toBe(false);
+  }
+  expect(
+    forRole("J18", { spaceKind: "private" }).active.some((row) => orgSkillIds.includes(row.skill)),
+  ).toBe(false);
+});
+it("restricts the independent evaluator to the read-only evolution loop even with forged extra packs", () => {
+  const ctx = {
+    ...cloud,
+    spaceKind: "organization" as const,
+    roleId: "ROLE-012",
+    orgSkillIds: orgSkillCatalog.map((x) => x.id),
+  };
+  expect(projectSkills(ctx, []).orgSkills).toEqual([]);
+  const evolution = { ...ctx, orgKind: "evolution" };
+  const p = projectSkills(evolution, orgSkillCatalog);
+  expect(p.orgSkills).toMatchObject([
+    {
+      skill: "builtin:org:evolution-regression-loop",
+      mode: "readonly_audit",
+      orgSeatRole: "Reviewer",
+      consumesSlot: false,
+    },
+  ]);
+  expect(computeSlotSummary(p)).toEqual({ used: 3, limit: 3, remaining: 0 });
+  expect(
+    readableProjection(evolution, orgSkillCatalog).every(
+      (x) => "mode" in x && x.mode === "readonly_audit",
+    ),
+  ).toBe(true);
 });

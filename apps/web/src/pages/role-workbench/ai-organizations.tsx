@@ -1,4 +1,5 @@
 import { t } from "@lingui/core/macro";
+import { ORG_SKILL_PACKS } from "@rakazo/contracts";
 import { deadlineSignal, readBoundedJsonResponse } from "@rakazo/core";
 import {
   Badge,
@@ -47,6 +48,9 @@ const roster = z.object({
       charter: id,
       revision: z.int().positive(),
       canManageMembers: z.boolean().optional(),
+      orgSkillIds: z.array(id).optional(),
+      availableOrgSkillIds: z.array(id).optional(),
+      orgSkillRecommendation: id.optional(),
       memberRevision: z.int().positive().optional(),
       candidates: z.array(z.object({ id, name: id })).optional(),
       members: z.array(
@@ -120,7 +124,13 @@ class Refusal extends Error {
     super(message);
   }
 }
-async function request(space: string, op?: Command, signal?: AbortSignal) {
+async function request(
+  space: string,
+  op?:
+    | Command
+    | { action: "set_org_skills"; id: string; skillIds: string[]; expectedSkillIds: string[] },
+  signal?: AbortSignal,
+) {
   const timeout = deadlineSignal(30000, signal);
   const response = await fetch("/api/v1/torchling/ai-organizations", {
     method: op ? "POST" : "GET",
@@ -140,6 +150,91 @@ async function request(space: string, op?: Command, signal?: AbortSignal) {
     throw new Refusal(response.status, t`请检查名称、纲领和成员模板。`);
   if (!response.ok) throw Error(t`组织服务暂不可用。`);
   return readBoundedJsonResponse<unknown>(response, 4 * 1024 * 1024, timeout);
+}
+
+const orgSeats: Record<string, string> = {
+  "builtin:org:evolution-regression-loop": "进化官观察提案 × 进化评测官只读盲审否决",
+  "builtin:torchling:dual-bot-red-blue-review": "执行席产出 × 红队席独立盲审挑刺 × 组长收敛",
+  "builtin:org:multi-seat-handoff-acceptance": "发起拆解席 × 执行席 × 独立验收席",
+};
+function OrganizationSkillPacks({
+  team,
+  user,
+  readOnly,
+}: {
+  team: Team;
+  user: string;
+  readOnly: boolean;
+}) {
+  const active = team.orgSkillIds ?? [];
+  const available = team.availableOrgSkillIds ?? [];
+  const save = useSave({
+    save: (skillIds: string[]) =>
+      request(team.space, {
+        action: "set_org_skills",
+        id: team.id,
+        skillIds,
+        expectedSkillIds: active,
+      }),
+    stale: [["ai-organizations", user]],
+    failed: t`组织技能保存失败，请刷新并核对当前启用项。`,
+  });
+  if (!team.availableOrgSkillIds) return null;
+  return (
+    <Collapsible className="rounded-xl bg-muted px-4">
+      <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 py-3 text-start">
+        组织技能套件（成套加载，不占成员 5 槽）
+        <Badge variant="outline">已启用 {active.length} 项</Badge>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="space-y-2 pb-3">
+        {available.length ? (
+          <>
+            <p className="text-body-sm text-muted-foreground">
+              {team.orgSkillRecommendation}
+              {team.kind === "evolution"
+                ? "仅供进化组织使用，评测官保持只读。"
+                : "建议三席分工。仅有两席时可兼任协调，执行与验收必须分开。"}
+            </p>
+            {ORG_SKILL_PACKS.filter((pack) => available.includes(pack.id)).map((pack) => {
+              const on = active.includes(pack.id);
+              return (
+                <div
+                  key={pack.id}
+                  className="flex items-center justify-between gap-3 rounded-xl border bg-card p-3"
+                >
+                  <div>
+                    <p className="font-medium">{pack.name}</p>
+                    <p className="text-body-sm text-muted-foreground">
+                      {orgSeats[pack.id] ?? pack.description}
+                    </p>
+                  </div>
+                  {readOnly ? (
+                    <Badge variant="outline">{on ? "已启用" : "已停用"}</Badge>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant={on ? "outline" : "secondary"}
+                      disabled={save.pending}
+                      aria-label={(on ? "停用" : "启用") + pack.name}
+                      onClick={() =>
+                        save.run(on ? active.filter((id) => id !== pack.id) : [...active, pack.id])
+                      }
+                    >
+                      {on ? "停用" : "启用"}
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </>
+        ) : (
+          <p className="text-body-sm text-muted-foreground">
+            组织需正常运行，并至少有两位本空间助手在岗。
+          </p>
+        )}
+      </CollapsibleContent>
+    </Collapsible>
+  );
 }
 
 type Props = {
@@ -530,6 +625,11 @@ function TeamDirectory({
                     )}
                   </div>
                   <p className="whitespace-pre-wrap">{team.charter}</p>
+                  <OrganizationSkillPacks
+                    team={team}
+                    user={user}
+                    readOnly={readOnly || !hasLeader || query.isFetching}
+                  />
                   {manage && hasLeader && (
                     <EvolutionProposalInbox
                       user={user}

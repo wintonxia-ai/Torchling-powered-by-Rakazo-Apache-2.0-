@@ -9,7 +9,6 @@ export {
 } from "../evolution/governance-proposal-store.js";
 export {
   type EffectivePosition,
-  loadEffectivePositionSix,
   memberFacts,
   modelCostBoundary,
   positionFields,
@@ -61,11 +60,15 @@ export {
   equipped,
   filterRestrictedOfficialCatalog,
   liveSkillProjection,
+  loadOrgSkills,
+  loadRuntimePosition as loadEffectivePositionSix,
+  projectAdapterSkills as projectSkills,
   RESTRICTED_ROLE_ONLY_TAG,
 } from "./bot-skills.js";
 export {
   baseSkills,
   canonicalSkillId,
+  deprecatedSkillRedirects,
   harnessSkills,
   isMountableBuiltinSkill,
   legacySkillAliases,
@@ -74,6 +77,12 @@ export {
   officeSkillCatalog,
   officeSkillsFor,
 } from "./office-skills.prompt.js";
+export {
+  allowedOrgSkillIds,
+  ORG_TEMPLATE_SKILL_PACKS,
+  orgSkillCatalog,
+  resolveOrgSkillIds,
+} from "./org-skills.prompt.js";
 export {
   governanceRouter,
   isEnterpriseAdmin,
@@ -89,7 +98,6 @@ export {
   enterpriseNormDesignerGuide,
   hasLocalSkillCode,
   type ProjectedSkill,
-  projectSkills,
   readableProjection,
   type SkillBinding,
   type SkillContext,

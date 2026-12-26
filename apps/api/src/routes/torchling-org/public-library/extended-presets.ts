@@ -104,6 +104,13 @@ export const EXTENDED_JOBS: Readonly<Record<string, Job>> = Object.freeze({
   }),
 });
 
+// Management hints stay outside the signed blueprint payloads.
+export function orgSkillRecommendation(template?: string | null) {
+  if (template === "O07") return "先核对招标条款及客户承诺，再由独立席复核合同变更与交付证据。";
+  if (template === "O08") return "先交接原始依据，再对汇报页和制度变更作独立盲审。";
+  return undefined;
+}
+
 export const EXTENDED_ORGANIZATIONS: readonly Organization[] = Object.freeze([
   organization.parse({
     id: "O07",

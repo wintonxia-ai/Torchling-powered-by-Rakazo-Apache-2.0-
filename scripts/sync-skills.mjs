@@ -4,6 +4,7 @@ import { register } from "tsx/esm/api";
 
 const manifest = new URL("../skills-sync.manifest.json", import.meta.url);
 const office = "packages/db/src/stage-a/composition/office-skills.prompt.ts";
+const org = "packages/db/src/stage-a/composition/org-skills.prompt.ts";
 const gov = "packages/contracts/src/stage-a/governance-skills.ts";
 const meta = "packages/adapters/src/tools/meta-creation.prompt.ts";
 const platform = "packages/db/src/stage-a/composition/platform-default-skills.ts";
@@ -62,11 +63,18 @@ export async function catalog() {
   try {
     const load = (s) => import(new URL("../" + s, import.meta.url).href);
     const { officeSkillCatalog, harnessSkills } = await load(office);
+    const { orgSkillCatalog } = await load(org);
     const { PLATFORM_DEFAULT_GOVERNANCE_SKILLS, governanceRouter } = await load(platform);
     const { metaCreationSkills, organizationCreator } = await load(meta);
     const { l0Violation } = await load("packages/adapters/src/tools/meta-creation-guard.ts");
     const entries = [
-      ...[...officeSkillCatalog, ...harnessSkills].map((s) =>
+      ...orgSkillCatalog.map((s) =>
+        safeProjection(s, s.id.startsWith("builtin:org:") ? org : office, l0Violation),
+      ),
+      ...[
+        ...officeSkillCatalog.filter((s) => !orgSkillCatalog.some((pack) => pack.id === s.id)),
+        ...harnessSkills,
+      ].map((s) =>
         safeProjection(
           s,
           s.requires_mcp.length

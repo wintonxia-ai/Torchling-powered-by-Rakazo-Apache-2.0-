@@ -4,6 +4,7 @@ import "tsx/esm";
 
 const {
   baseSkills,
+  orgSkillCatalog,
   officeSkillCatalog,
   harnessSkills,
   governanceRouter,
@@ -32,6 +33,22 @@ assert.equal(PLATFORM_DEFAULT_GOVERNANCE_SKILLS.length, 7);
 assert(
   skillIndex([{ ...governanceRouter, description: governanceRouter.shortPurpose }]).length <= 110,
 );
+assert.equal(orgSkillCatalog.length, 9);
+assert.equal(new Set(orgSkillCatalog.map((x) => x.id)).size, 9);
+for (const skill of orgSkillCatalog) {
+  assert.equal(skill.runtime_capability, "prompt-only");
+  assert.equal(skill.consumesSlot, false);
+  assert.equal(
+    l0Violation([skill.skill, skill.name, skill.description, skill.body].join("\n")),
+    undefined,
+    skill.id,
+  );
+  assert(!hasLocalSkillCode(JSON.stringify(skill)), skill.id);
+  assert(
+    !/Rakazo|Interrogate|\b(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01]))\./i.test(skill.body),
+    skill.id,
+  );
+}
 const prompts = [
   ...officeSkillCatalog,
   ...Object.entries(metaCreationSkills).map(([skill, x]) => ({ skill, ...x })),
@@ -58,6 +75,7 @@ console.log(
   JSON.stringify({
     base: baseSkills.length,
     cloud: officeSkillCatalog.length,
+    org: orgSkillCatalog.length,
     meta: Object.keys(metaCreationSkills).length,
     harness: harnessSkills.length,
     governance: PLATFORM_DEFAULT_GOVERNANCE_SKILLS.length,

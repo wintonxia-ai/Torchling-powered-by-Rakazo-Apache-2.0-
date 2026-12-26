@@ -3,6 +3,7 @@ import type { Scope } from "@rakazo/contracts/stage-a";
 import { enterpriseNormDesigner, organizationCreator } from "@rakazo/contracts/stage-a";
 import { publicJobRoles } from "@rakazo/core";
 import { canonicalSkillId, harnessSkills, officeSkillCatalog } from "./office-skills.prompt.js";
+import { allowedOrgSkillIds, orgSkillCatalog } from "./org-skills.prompt.js";
 import {
   governanceRouter,
   governanceSkill,
@@ -12,6 +13,9 @@ import {
 
 export type SkillContext = Partial<Scope> & {
   roleId?: string | null;
+  orgSkillIds?: readonly string[];
+  orgSeatRole?: "Lead" | "Producer" | "Reviewer";
+  orgKind?: string;
   mainBot?: boolean;
   governanceEligible?: boolean;
   disabled?: boolean;
@@ -95,7 +99,7 @@ const defaults: Record<string, string[]> = {
   J09: finance,
   J10: finance,
   J17: ["expert-panel-debate", "owner-plain-briefing", research],
-  J18: ["dual-bot-red-blue-review", "security-compliance-audit", plan],
+  J18: ["security-compliance-audit", plan],
   J19: ["quote-contract-quick-audit", task, table],
   J20: [human, "help-guide-writer", "copywriting-dual"],
 };
@@ -189,20 +193,30 @@ export function roleDefaultSkillIds(context: SkillContext): string[] {
 export function computeSlotSummary(projection: {
   active: readonly { skill: string }[];
   governance?: readonly { skill: string }[];
+  orgSkills?: readonly { skill: string }[];
   suspended?: readonly { skill: string }[];
   limit: number;
 }): SlotSummary {
   const suspendedIds = new Set((projection.suspended ?? []).map((s) => s.skill));
   const occupied = new Set(
     projection.active
-      .filter((row) => !isPlatformSkill(row.skill) && !suspendedIds.has(row.skill))
+      .filter(
+        (row) =>
+          !isPlatformSkill(row.skill) &&
+          !orgSkillCatalog.some((pack) => pack.id === row.skill) &&
+          !suspendedIds.has(row.skill),
+      )
       .map((row) => row.skill),
   );
   for (const row of [
     ...(projection.governance ?? []),
     ...projection.active.filter((x) => isPlatformSkill(x.skill)),
   ]) {
-    if (row.skill !== governanceRouter.skill && !suspendedIds.has(row.skill)) {
+    if (
+      row.skill !== governanceRouter.skill &&
+      !orgSkillCatalog.some((pack) => pack.id === row.skill) &&
+      !suspendedIds.has(row.skill)
+    ) {
       occupied.add(row.skill);
     }
   }
@@ -247,7 +261,34 @@ export function projectSkills(context: SkillContext, bindings: readonly SkillBin
     active.push(v);
     loaded.add(v.skill);
   };
-  if (!enabled) return { active, suspended, governance, reason: "当前通道未启用技能读取", limit };
+  const orgSkills: (ProjectedSkill & {
+    consumesSlot: false;
+    orgSeatRole: SkillContext["orgSeatRole"];
+  })[] = [];
+  if (!enabled)
+    return { active, suspended, governance, orgSkills, reason: "当前通道未启用技能读取", limit };
+  if (
+    !terminal &&
+    c.channel === "native" &&
+    c.spaceKind === "organization" &&
+    c.orgSkillIds?.length
+  ) {
+    const allowed = allowedOrgSkillIds(c.orgKind ?? "custom");
+    const orgSeatRole = evaluator ? "Reviewer" : c.orgSeatRole;
+    for (const pack of orgSkillCatalog) {
+      if (!allowed.includes(pack.id) || !c.orgSkillIds.includes(pack.id) || inactive.has(pack.id))
+        continue;
+      if (evaluator && c.orgKind !== "evolution") continue;
+      const seat =
+        orgSeatRole === "Reviewer" ? "独立复核" : orgSeatRole === "Lead" ? "牵头协调" : "执行";
+      orgSkills.push({
+        ...projected(pack, 1, mode),
+        consumesSlot: false,
+        orgSeatRole,
+        description: orgSeatRole ? `建议分工为${seat}，${pack.description}` : pack.description,
+      });
+    }
+  }
   const official = PLATFORM_DEFAULT_GOVERNANCE_SKILLS;
   const eligible =
     c.governanceEligible ??
@@ -307,6 +348,7 @@ export function projectSkills(context: SkillContext, bindings: readonly SkillBin
     const recipe = officeSkillCatalog.find(
       (s) => s.slot_family === slot || s.id.endsWith(`:${slot}`),
     )!;
+    if (orgSkillCatalog.some((pack) => pack.id === recipe.id)) continue;
     const row = projected(recipe, 1, mode);
     if (inactive.has(row.skill)) suspend(row, "技能已停用");
     else if (terminal && (slot === mail || slot === "guide")) suspend(row, "仅云端可用");
@@ -319,6 +361,7 @@ export function projectSkills(context: SkillContext, bindings: readonly SkillBin
     if (!permitted(c, b) || reserved.has(b.skill) || isPlatformSkill(b.skill, b.sourceKind))
       continue;
     const id = canonicalSkillId(b.skill);
+    if (orgSkillCatalog.some((pack) => pack.id === id)) continue;
     const recipe = officeSkillCatalog.find((x) => x.id === id);
     const v = projected(recipe ?? b, b.priority === 3 ? 3 : 2, mode);
     if (loaded.has(id) || (inactive.has(id) && suspended.some((x) => x.skill === id))) continue;
@@ -403,6 +446,7 @@ export function projectSkills(context: SkillContext, bindings: readonly SkillBin
     active,
     suspended,
     governance,
+    orgSkills,
     reason: terminal ? "终端" : service ? "公共服务" : project ? "项目" : "云端",
     limit,
   };
@@ -437,7 +481,7 @@ export const enterpriseNormDesignerGuide = Object.freeze(
 
 /** Expand only at explicit read time, never in the resident index. */
 export function readableProjection(context: SkillContext, bindings: readonly SkillBinding[]) {
-  const { active, governance } = projectSkills(context, bindings);
+  const { active, governance, orgSkills } = projectSkills(context, bindings);
   const routed = governance.some((g) => g.skill === governanceRouter.skill);
   const creator =
     routed &&
@@ -464,7 +508,7 @@ export function readableProjection(context: SkillContext, bindings: readonly Ski
           : context.governanceIntent,
       )
     : [];
-  return [...active, ...governance, ...creator, ...normDesigner, ...originals];
+  return [...active, ...governance, ...orgSkills, ...creator, ...normDesigner, ...originals];
 }
 
 export type SkillProjectionV1 = Pick<
@@ -480,8 +524,8 @@ export function skillProjectionV1(
   bindings: readonly SkillBinding[],
 ): SkillProjectionV1[] {
   const { orgId, spaceId, userId, botId } = scope;
-  const { active, governance } = projectSkills(scope, bindings);
-  return [...active, ...governance].map((s) => ({
+  const { active, governance, orgSkills } = projectSkills(scope, bindings);
+  return [...active, ...governance, ...orgSkills].map((s) => ({
     canonicalId: canonicalSkillId(s.skill),
     revision: s.revision,
     sha256: s.version,

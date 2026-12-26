@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Actor } from "@rakazo/contracts";
 import { BOT_TEMPLATES, ClientError } from "@rakazo/core";
 import type { AiTeamLifecycle, Pool, PrismaClient } from "@rakazo/db";
@@ -10,6 +11,13 @@ import {
   rebuildEvolution,
   runAsTenant,
 } from "@rakazo/db";
+import {
+  allowedOrgSkillIds,
+  append,
+  bindScope,
+  loadOrgSkills,
+  orgSkillCatalog,
+} from "@rakazo/db/stage-a";
 import { getLogger } from "@rakazo/logging";
 import type { Hono } from "hono";
 import { z } from "zod";
@@ -17,6 +25,7 @@ import { parseJson } from "../../http/http-body.js";
 import { requestBodyLimit } from "../../http/request-body-limit.js";
 import { mountOrganizationConfirmation } from "../stage-a/live/org-confirm.js";
 import { ensureOrganizationGroup } from "../torchling-groups/index.js";
+import { orgSkillRecommendation } from "../torchling-org/public-library/extended-presets.js";
 import { checkTemplate, templateRef } from "../torchling-org/template-source.js";
 
 import {
@@ -109,7 +118,95 @@ const pause = z.strictObject({
   id: z.uuid(),
   expectedRevision: z.int().positive().max(2147483646),
 });
+const setOrgSkills = z.strictObject({
+  action: z.literal("set_org_skills"),
+  id: z.uuid(),
+  skillIds: z.array(z.string()).max(orgSkillCatalog.length),
+  expectedSkillIds: z.array(z.string()).max(orgSkillCatalog.length).optional(),
+});
+
+async function teamSkills(
+  pool: Pool,
+  orgId: string,
+  userId: string,
+  spaceId: string,
+  teamId: string,
+  change?: z.infer<typeof setOrgSkills> & { sid: string },
+) {
+  const tx = await pool.connect();
+  const scope = {
+    orgId,
+    userId,
+    spaceId,
+    botId: teamId,
+    threadId: teamId,
+    channel: "native" as const,
+  };
+  const deny = () =>
+    new ClientError(
+      "FORBIDDEN",
+      "仅组织所有者可在当前组织空间为至少两位在岗助手配置可用的组织技能。",
+    );
+  try {
+    await tx.query("BEGIN");
+    await bindScope(tx, scope);
+    if (change) {
+      const locked = await tx.query(
+        `SELECT a.id FROM torchling_governance.ai_organizations a
+       JOIN torchling_governance.gov_employee($1) e ON e.org_id=a.org AND e.user_id=a.owner_id AND e.scope_id=a.space_id
+       WHERE a.org=$2 AND a.owner_id=$3 AND a.space_id=$4 AND a.id=$5::uuid FOR UPDATE OF a`,
+        [change.sid, orgId, userId, spaceId, teamId],
+      );
+      if (!locked.rowCount) throw deny();
+    }
+    const team = await loadOrgSkills(tx, scope, teamId);
+    const available = team ? allowedOrgSkillIds(team.kind) : [];
+    let ids = team?.ids ?? [];
+    if (change) {
+      const requested = new Set(change.skillIds);
+      if (
+        !team ||
+        requested.size !== change.skillIds.length ||
+        change.skillIds.some((id) => !available.includes(id))
+      )
+        throw deny();
+      const expected = change.expectedSkillIds;
+      if (expected && (ids.length !== expected.length || ids.some((id) => !expected.includes(id))))
+        throw new ClientError("CONFLICT", "组织技能已变化，请刷新后重试。");
+      const operation = randomUUID();
+      let part = 0;
+      for (const item of orgSkillCatalog) {
+        const enabled = requested.has(item.id);
+        if (enabled === ids.includes(item.id)) continue;
+        await append(
+          tx,
+          scope,
+          "org-skills:" + teamId,
+          operation,
+          "org-skill",
+          { id: item.id, rev: item.revision, digest: item.version },
+          JSON.stringify({ state: enabled ? "enabled" : "disabled" }),
+          part++,
+        );
+      }
+      ids = available.filter((id) => requested.has(id));
+    }
+    await tx.query("COMMIT");
+    return {
+      orgSkillIds: ids,
+      availableOrgSkillIds: available,
+      orgSkillRecommendation: orgSkillRecommendation(team?.template),
+    };
+  } catch (err) {
+    await tx.query("ROLLBACK");
+    throw err;
+  } finally {
+    tx.release();
+  }
+}
+
 const commands = z.discriminatedUnion("action", [
+  setOrgSkills,
   create,
   draft,
   proposeMember,
@@ -132,6 +229,9 @@ type Team = AiTeamLifecycle & {
   revision: number;
   memberRevision: number;
   canManageMembers?: boolean;
+  orgSkillIds?: string[];
+  availableOrgSkillIds?: string[];
+  orgSkillRecommendation?: string;
   candidates?: { id: string; name: string }[];
   members: {
     id: string;
@@ -180,10 +280,31 @@ export function mountAiOrganizations(
         c.req.header("content-type")?.split(";")[0] !== "application/json")
     )
       return c.json({ error: "请求来源无效" }, 403);
-    const parsed = writing ? commands.safeParse(parseJson(await c.req.text())) : null;
+    const body = writing ? parseJson(await c.req.text()) : null;
+    const parsed = writing ? commands.safeParse(body) : null;
+    if (
+      parsed &&
+      !parsed.success &&
+      body &&
+      typeof body === "object" &&
+      "action" in body &&
+      body.action === "set_org_skills"
+    )
+      return c.json({ error: "组织技能或组织标识无效。" }, 403);
     if (parsed && !parsed.success) return c.json({ error: "请检查组织名称、纲领和成员" }, 400);
     const op = parsed?.data;
     try {
+      if (op?.action === "set_org_skills") {
+        if (!groupPool || c.req.header("x-rakazo-space-id") !== actor.spaceId)
+          throw new ClientError("FORBIDDEN", "请在目标组织空间内操作。");
+        return c.json({
+          id: op.id,
+          ...(await teamSkills(groupPool, company, actor.userId, actor.spaceId, op.id, {
+            ...op,
+            sid: session.sessionId,
+          })),
+        });
+      }
       const result = await db.$transaction(async (tx) => {
         if (
           op &&
@@ -435,6 +556,11 @@ export function mountAiOrganizations(
               AND EXISTS(SELECT FROM public.agent_imports i WHERE i."botId"=b.id AND i."spaceId"=a.space_id AND i."userId"=a.owner_id AND i.source='template')
               ) ELSE '[]'::jsonb END AS candidates FROM permission`,
           );
+          if (groupPool)
+            Object.assign(
+              team,
+              await teamSkills(groupPool, company, actor.userId, team.space, team.id),
+            );
           team.canManageMembers = access?.allowed === true;
           team.candidates = team.canManageMembers ? (access?.candidates ?? []) : [];
           team.members = await runAsTenant(

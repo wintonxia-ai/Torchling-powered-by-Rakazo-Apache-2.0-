@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { ORG_SKILL_PACKS, resolveSkillGovernanceMeta, skillMountDenial } from "@rakazo/contracts";
+import { resolveSkillGovernanceMeta, skillMountDenial } from "@rakazo/contracts";
 import type { Scope } from "@rakazo/contracts/stage-a";
 import type { SkillPlaybook } from "@rakazo/core";
 import { formatTaughtSkillMd } from "@rakazo/core";
@@ -10,7 +10,12 @@ import {
   memberFacts,
 } from "../evolution/position-profile.js";
 import { append, bindScope } from "../live/ledger.js";
-import { isMountableBuiltinSkill, mountableBuiltinSkills } from "./office-skills.prompt.js";
+import {
+  isMountableBuiltinSkill,
+  mountableBuiltinSkills,
+  officeCatalogFor,
+} from "./office-skills.prompt.js";
+import { resolveOrgSkillIds } from "./org-skills.prompt.js";
 import {
   isEnterpriseAdmin,
   isEnterpriseStandardEvolutionEnabled,
@@ -19,7 +24,7 @@ import {
   platformSkills,
 } from "./platform-default-skills.js";
 import { privatePosition } from "./public-position.js";
-import type { SkillContext, SlotSummary } from "./skill-projection.js";
+import type { SkillBinding, SkillContext, SlotSummary } from "./skill-projection.js";
 import {
   computeSlotSummary,
   hasLocalSkillCode,
@@ -127,10 +132,14 @@ function isSwapCommand(cmd: Command): cmd is SwapCommand {
 const stream = (s: Scope) => `shared-skills:${s.botId}`;
 const builtinStream = (s: Scope) => `builtin-skills:${s.botId}`;
 const args = (s: Scope) => [s.orgId, s.userId, s.spaceId, s.botId];
+// The historical QA and plan recipes remain available to existing bindings and role defaults.
+// New mounts come exclusively from the visible catalog.
+const bindingCatalog = officeCatalogFor().filter(
+  (item) => resolveSkillGovernanceMeta(item.id).mountPolicy === "free_select",
+);
+const supportsBinding = (id: string) => bindingCatalog.some((item) => item.id === id);
 async function builtinMounts(db: DB, s: Scope) {
-  const catalog = mountableBuiltinSkills().filter(
-    (item) => resolveSkillGovernanceMeta(item.id).mountPolicy !== "org_skill",
-  );
+  const catalog = bindingCatalog;
   const rows = (
     await db.query<{ skill: string; version: string; detail: string; revision: string }>(
       `SELECT DISTINCT ON(object_ref) object_ref skill,digest version,detail_ref detail,rev_after::text revision
@@ -394,6 +403,120 @@ export async function equipped(db: DB, s: Scope) {
     ).values(),
   ];
 }
+/** The caller binds the owner and space before reading. Only live, native seats participate. */
+export async function loadOrgSkills(db: DB, s: Scope, teamId: string) {
+  const row = (
+    await db.query<{
+      kind: string;
+      leader: string;
+      seats: string[];
+      template: string | null;
+      overrides: { skill: string; detail: string }[];
+    }>(
+      `SELECT a.kind,a.leader,
+    ARRAY(SELECT m.bot FROM torchling_governance.ai_org_members m
+      JOIN public.bots b ON b.id=m.bot AND b."spaceId"=a.space_id AND b."userId"=a.owner_id
+      WHERE m.ai_org=a.id AND m.link_space_id IS NULL AND b."archivedAt" IS NULL ORDER BY m.created_at,b."createdAt",m.bot) AS seats,
+    (SELECT CASE WHEN l.template_ref->>'kind'='platform' AND l.template_ref->>'family'='ai-org-templates'
+       THEN l.template_ref->>'id' END FROM torchling_governance.public_library_bindings l
+       WHERE l.org=a.org AND l.space=a.space_id AND l.owner_id=a.owner_id AND l.object_kind='team'
+         AND l.object_id=a.id::text AND l.slot='blueprint' ORDER BY l.revision DESC LIMIT 1) AS template,
+    (SELECT coalesce(jsonb_agg(latest),'[]'::jsonb) FROM (
+       SELECT DISTINCT ON(e.object_ref) e.object_ref AS skill,e.detail_ref AS detail
+       FROM torchling_governance.a_event e WHERE e.org=a.org AND e.actor=a.owner_id AND e.space_id=a.space_id
+         AND e.stream_id='org-skills:'||a.id::text AND e.kind='org-skill'
+       ORDER BY e.object_ref,e.seq DESC) latest) AS overrides
+ FROM torchling_governance.ai_organizations a
+ JOIN public.spaces p ON p.id=a.space_id AND p."organizationId"=a.org AND p."pausedAt" IS NULL AND p."deletingAt" IS NULL
+ JOIN public.space_members sm ON sm."spaceId"=a.space_id AND sm."userId"=a.owner_id AND sm."organizationId"=a.org AND sm.role='owner'
+ WHERE a.org=$1 AND a.owner_id=$2 AND a.space_id=$3 AND a.id=$4::uuid
+   AND a.service_scope='internal' AND a.paused_at IS NULL AND a.archived_at IS NULL
+   AND NOT EXISTS(SELECT 1 FROM public.space_members other WHERE other."spaceId"=a.space_id AND other."userId"<>a.owner_id)`,
+      [s.orgId, s.userId, s.spaceId, teamId],
+    )
+  ).rows[0];
+  if (!row || row.seats.length < 2) return;
+  return {
+    kind: row.kind,
+    leader: row.leader,
+    seats: row.seats,
+    template: row.template,
+    ids: resolveOrgSkillIds(row.kind, row.template, row.overrides),
+  };
+}
+
+async function seatContext(
+  db: DB,
+  s: Scope,
+  teamId: string,
+  roleId?: string,
+): Promise<SkillContext> {
+  const group = await loadOrgSkills(db, s, teamId);
+  if (!group?.seats.includes(s.botId)) return {};
+  const peers = group.seats.filter((id) => id !== group.leader);
+  const orgSeatRole =
+    roleId === "ROLE-012"
+      ? "Reviewer"
+      : roleId === "ROLE-011"
+        ? "Producer"
+        : s.botId === group.leader
+          ? "Lead"
+          : peers.length > 1 && s.botId === peers.at(-1)
+            ? "Reviewer"
+            : "Producer";
+  return { orgSkillIds: group.ids, orgKind: group.kind, orgSeatRole };
+}
+
+// The existing native adapter forwards a flat array of bindings and reads only active + governance.
+// Carry verified organization grants through that in-process call only, never via JSON or a bot mount.
+const orgGrant = Symbol("orgGrant");
+export async function loadRuntimePosition(...args: Parameters<typeof loadEffectivePositionSix>) {
+  const [db, s, options] = args;
+  const position = await loadEffectivePositionSix(...args);
+  const post = position.post;
+  if (
+    !options?.runtime ||
+    options.confirmation ||
+    s.channel !== "native" ||
+    !post ||
+    post.disabled ||
+    post.membership_kind !== "native"
+  )
+    return position;
+  const roleId = position.evolutionSkillRole ?? position.role;
+  const seat = await seatContext(db, s, post.team, roleId);
+  const grants = projectSkills(
+    { ...s, spaceKind: "organization", roleId, ...seat },
+    [],
+  ).orgSkills.map((pack) => ({
+    ...pack,
+    orgId: s.orgId,
+    spaceId: s.spaceId,
+    ownerId: s.userId,
+    botId: s.botId,
+    [orgGrant]: seat,
+  }));
+  return grants.length ? { ...position, skills: [...position.skills, ...grants] } : position;
+}
+
+export function projectAdapterSkills(
+  context: SkillContext,
+  bindings: readonly (SkillBinding & { [orgGrant]?: SkillContext })[],
+) {
+  const grant = bindings.find(
+    (row) =>
+      row[orgGrant] &&
+      row.orgId === context.orgId &&
+      row.spaceId === context.spaceId &&
+      row.botId === context.botId &&
+      row.ownerId === context.userId,
+  )?.[orgGrant];
+  const projection = projectSkills(grant ? { ...context, ...grant } : context, bindings);
+  return grant && projection.orgSkills.length
+    ? { ...projection, governance: [...projection.governance, ...projection.orgSkills] }
+    : projection;
+}
+
 /** Re-read appointment and bindings inside the existing authorized transaction.
  * memberFacts reads team.id only. A NULL team with attach restricts it to an
  * unassigned, owned Bot. Never use an input name or client supplied role. */
@@ -452,7 +575,7 @@ async function liveSkillProjectionWithMeta(
           (item) =>
             item.state === "paused" &&
             item.active &&
-            isMountableBuiltinSkill(item.skill) &&
+            supportsBinding(item.skill) &&
             !isPlatformSkill(item.skill, item.sourceKind),
         )
         .map((item) => item.skill)
@@ -468,10 +591,9 @@ async function liveSkillProjectionWithMeta(
     spaceKind,
     ...(inactiveIds.length ? { inactiveIds } : {}),
   };
-  // Keep the two evolution seats' internal recipes. A legacy J18 default must not grant an organization pack.
+  if (teamId && actor && !context.disabled)
+    Object.assign(context, await seatContext(db, s, teamId, roleId));
   const roleDefaults = roleDefaultSkillIds(context);
-  const packs = roleDefaults.filter((id) => ORG_SKILL_PACKS.some((pack) => pack.id === id));
-  if (packs.length) context.inactiveIds = [...inactiveIds, ...packs];
   return {
     projection: projectSkills(context, mounted),
     readable: readableProjection({ ...context, governanceIntent: true }, mounted),
@@ -558,7 +680,7 @@ async function applySingleStep(
     return cmd.action === "pause" ? "paused" : "enabled";
   }
   const isBuiltinTarget = /^builtin:/i.test(trimmedSkill);
-  if (isBuiltinTarget && !isMountableBuiltinSkill(trimmedSkill))
+  if (isBuiltinTarget && !supportsBinding(trimmedSkill))
     return { code: "SKILL_UNAVAILABLE", error: "岗位默认技能暂不支持持久化变更。" };
 
   if (isBuiltinTarget) {
@@ -860,7 +982,10 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
         }),
     });
     if (denied) return denied;
-    if (isBuiltin && !isMountableBuiltinSkill(skill))
+    if (
+      isBuiltin &&
+      !(action === "mount" ? isMountableBuiltinSkill(skill) : supportsBinding(skill))
+    )
       return { code: "MOUNT_POLICY_DENIED", error: "此内置技能不支持手动挂载或修改。" };
   }
   for (const ref of refs) {
@@ -935,7 +1060,7 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
         ...rest,
         kind: isDefault ? "role_optional" : "direct",
         role: isDefault ? "岗位默认" : "单 Bot 挂载",
-        canToggle: canManageBuiltins && isMountableBuiltinSkill(item.skill),
+        canToggle: canManageBuiltins && supportsBinding(item.skill),
       });
     }
     if (canManageBuiltins) {
@@ -947,7 +1072,7 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
       for (const defaultId of roleDefaults) {
         if (
           baseAndExtraIds.has(defaultId) ||
-          !isMountableBuiltinSkill(defaultId) ||
+          !supportsBinding(defaultId) ||
           isPlatformSkill(defaultId)
         )
           continue;
@@ -980,7 +1105,7 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
         item.canToggle === true &&
         !isPlatform &&
         !assertBotSkillMountAllowed(item, "pause", privateIds) &&
-        (!isBuiltin || (canManageBuiltins && isMountableBuiltinSkill(item.skill)));
+        (!isBuiltin || (canManageBuiltins && supportsBinding(item.skill)));
       const canEvict =
         lifecycleState === "active" && canToggle && roleId !== "ROLE-012" && projection.limit !== 3;
       return {
@@ -1005,6 +1130,11 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
         active: projection.active.map(summary),
         suspended: projection.suspended.map((x) => ({ ...summary(x), reason: x.reason })),
         governance: projection.governance.map(summary),
+        orgSkills: projection.orgSkills.map((row) => ({
+          ...summary(row),
+          consumesSlot: false,
+          orgSeatRole: row.orgSeatRole,
+        })),
         limit: projection.limit,
         reason: projection.reason,
       },
@@ -1020,7 +1150,7 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
           .filter((c) => !extra.items.some((i) => i.skill === c.skill))
           .map(({ skill, version, name }) => ({ skill, version, name, sourceKind: "custom" })),
         ...(canManageBuiltins
-          ? builtinExtra.catalog
+          ? mountableBuiltinSkills()
               .filter((c) => !existingSkills.has(c.id))
               .map(({ id, version, name }) => ({
                 skill: id,

@@ -1,8 +1,13 @@
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import type { SecretStore } from "@rakazo/adapter-kit";
 import { createDb, createPool, runAsTenant } from "@rakazo/db";
+import { bindScope, liveSkillProjection } from "@rakazo/db/stage-a";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  runtimeBot,
+  runtimePosition,
+} from "../../../../../packages/adapters/src/stage-a/composition/runtime-defaults.js";
 import type { Docs } from "../torchling-documents/acl-and-tickets.js";
 import { install } from "../torchling-documents/acl-and-tickets.js";
 import { mountFileSpaces } from "../torchling-file-spaces/index.js";
@@ -113,8 +118,18 @@ describe.runIf(port)("Wave 4D tenant routes", () => {
       req.headers.has("x-test-anon")
         ? null
         : req.headers.has("x-test-reader")
-          ? { actor: { ...actor, userId: other, spaceId: reader.space }, sessionId: other }
-          : { actor, sessionId: sid };
+          ? {
+              actor: {
+                ...actor,
+                userId: other,
+                spaceId: req.headers.get("x-rakazo-space-id") ?? reader.space,
+              },
+              sessionId: other,
+            }
+          : {
+              actor: { ...actor, spaceId: req.headers.get("x-rakazo-space-id") ?? home },
+              sessionId: sid,
+            };
     mountAiOrganizations(app, runtime.prisma, origin, session, runtime.pool);
     mountFileSpaces(app, org, origin, runtime.prisma, {} as SecretStore, session);
   });
@@ -154,6 +169,134 @@ describe.runIf(port)("Wave 4D tenant routes", () => {
     ).map((s) => s.bot);
     return { input, team, seats };
   };
+  it("scopes organization packs to the owner, live seats and team space", async () => {
+    const { team, seats } = await create(3);
+    const solo = await create(1);
+    const path = "ai-organizations";
+    const deck = "builtin:org:ppt-outline-deck";
+    const review = "builtin:torchling:dual-bot-red-blue-review";
+    const set = (
+      skillIds: string[],
+      target = team,
+      space = target.space_id,
+      reader = false,
+      expectedSkillIds?: string[],
+    ) => {
+      const principal = reader
+        ? { ...actor, userId: other, spaceId: space }
+        : { ...actor, spaceId: space };
+      return runAsTenant(principal, () =>
+        app.request("/api/v1/torchling/" + path, {
+          method: "POST",
+          headers: {
+            origin,
+            "content-type": "application/json",
+            "x-rakazo-space-id": space,
+            ...(reader ? { "x-test-reader": "1" } : {}),
+          },
+          body: JSON.stringify({
+            action: "set_org_skills",
+            id: target.id,
+            skillIds,
+            expectedSkillIds,
+          }),
+        }),
+      );
+    };
+    expect((await set([deck], solo.team)).status).toBe(403);
+    expect((await set([deck], team, home)).status).toBe(403);
+    expect((await set([deck], team, team.space_id, true)).status).toBe(403);
+    for (const invalid of [
+      "builtin:org:unknown",
+      "builtin:org:evolution-regression-loop",
+      "builtin:office:live-meeting",
+      "builtin:evolution:independent-eval",
+      deck,
+    ]) {
+      expect((await set([deck, invalid])).status, invalid).toBe(403);
+    }
+    const events = () =>
+      q(
+        "SELECT object_ref,detail_ref FROM torchling_governance.a_event WHERE org=$1 AND space_id=$2 AND stream_id=$3 AND kind='org-skill' ORDER BY seq",
+        org,
+        team.space_id,
+        "org-skills:" + team.id,
+      );
+    expect(await events()).toHaveLength(0);
+    const saved = await set([deck, review]);
+    const data = await saved.json();
+    expect(saved.status, JSON.stringify(data)).toBe(200);
+    expect(data.orgSkillIds).toEqual([review, deck]);
+    expect((await set([deck, review])).status).toBe(200);
+    expect(await events()).toHaveLength(2);
+    expect((await set([], team, team.space_id, false, [])).status).toBe(409);
+    const res = await runAsTenant(actor, () => app.request("/api/v1/torchling/" + path));
+    const listing = await res.json();
+    expect(res.status, JSON.stringify(listing)).toBe(200);
+    expect(listing.items.find((row: { id: string }) => row.id === team.id).orgSkillIds).toEqual([
+      review,
+      deck,
+    ]);
+    const live = async () => {
+      const tx = await runtime.pool.connect();
+      try {
+        await tx.query("BEGIN");
+        const scope = {
+          orgId: org,
+          spaceId: team.space_id,
+          userId: uid,
+          botId: seats[0],
+          threadId: team.id,
+          channel: "native" as const,
+        };
+        await bindScope(tx, scope);
+        const projection = await liveSkillProjection(tx, scope);
+        const runtimeSkills = (await runtimePosition(tx, scope, await runtimeBot(tx, scope)))
+          .skills;
+        for (const pack of projection.projection.orgSkills) {
+          expect(
+            runtimeSkills.some((x) => x.skill === pack.skill && x.version === pack.version),
+          ).toBe(true);
+        }
+        expect(runtimeSkills.filter((x) => x.skill === review || x.skill === deck)).toHaveLength(
+          projection.projection.orgSkills.filter((x) => x.skill === review || x.skill === deck)
+            .length,
+        );
+        return projection;
+      } finally {
+        await tx.query("ROLLBACK");
+        tx.release();
+      }
+    };
+    const loaded = await live();
+    expect(loaded.projection.orgSkills.map((x) => x.skill)).toEqual([review, deck]);
+    expect(loaded.readable.some((x) => x.skill === deck)).toBe(true);
+    expect((await set([])).status).toBe(200);
+    expect((await events()).slice(2).map((x) => JSON.parse(x.detail_ref).state)).toEqual([
+      "disabled",
+      "disabled",
+    ]);
+    expect((await live()).projection.orgSkills).toEqual([]);
+    // A new blueprint supplies defaults, but earlier explicit opt-outs still win.
+    await q(
+      `INSERT INTO torchling_governance.public_library_bindings
+      (org,space,owner_id,object_kind,object_id,slot,revision,request_id,source_space,template_ref,payload_snapshot,snapshot_digest,effective_state)
+      VALUES($1,$2,$3,'team',$4,'blueprint',1,$5,$6,$7::jsonb,'{}'::jsonb,$8,'active')`,
+      org,
+      team.space_id,
+      uid,
+      team.id,
+      randomUUID(),
+      home,
+      JSON.stringify({ kind: "platform", family: "ai-org-templates", id: "O08" }),
+      "a".repeat(64),
+    );
+    expect((await live()).projection.orgSkills.map((x) => x.skill)).toEqual([
+      "builtin:org:multi-seat-handoff-acceptance",
+    ]);
+    expect((await set([])).status).toBe(200);
+    expect((await live()).projection.orgSkills).toEqual([]);
+  });
   it.each([
     [3, 4],
     [4, 5],
