@@ -24,23 +24,23 @@ Torchling 炬灵面向希望建设自有 AI 组织的个人与企业。系统以
 
 | 支柱 | 核心能力说明 |
 | --- | --- |
-| **统一组织** | 同事与多角色 AI 成员在私人空间、项目空间、公共服务空间与 AI 进化组织四类隔离空间内分工协作，统一管理任务、工作流、原生邮件、日程、AI 会议与双轨实时协同文档。 |
-| **组织能力** | 建立四维在线治理体系（D1 企业规范、D2 岗位职责、D3 Bot 人设、D4 四栏技能体系：官方 / 企业 / 自建 / Bot 自训练），配套本地中文向量检索（`bge-small-zh-v1.5`）、MCP 能力接入与加密保管库。 |
-| **组织进化** | 支持「教它做任务」示教、不可篡改运行回执、红蓝双轨进化组织（进化官与独立进化评测官分离审查）及用户自主暂停、解散控制权。 |
-| **开放执行** | 提供容器化**托管云电脑**（闲置自动休眠释放资源）与**本机电脑受控节点（CLI）**双轨执行环境，并开放基于 Ed25519 签名的对外公共 AI 组织集成接口。 |
+| **统一组织** | 建立「我的私人空间 / 项目公共空间 / 企业公共空间」三大实线硬隔离舱与私人 AI 组织虚线共享子区，落实三类 Bot 身份管理基线与「群与视频会议同构」多人房间，支持真物理多会话工作台、LiveKit AI 在线会议室、原生邮件、日程与双轨实时协同文档。 |
+| **组织能力** | 落地人机统一纯净五要素（岗位职责 × 目标 × 任务 × 工作流 × 技能）与三标签任务中心，搭配「官方 / 企业 / 自建 / Bot 自训练」四栏四层技能治理与 0 槽开箱基础联网搜索（`web_search`）、本地中文向量检索（`bge-small-zh-v1.5`）、MCP 接入与加密保管库。 |
+| **组织进化** | 坚持第一阶段「只评 Bot 不评人」原则，进化提案集成六维评价摘要与合规/权限/安全独立一票否决红绿灯（等待人类决策公平免责不扣分），配合红蓝双轨进化组织 6 步复测、主动互动三道防骚扰刹车与用户暂停/解散主权。 |
+| **开放执行** | 提供容器化**托管云电脑**（闲置自动休眠）、**本机电脑受控节点（CLI）**与**纯聊天安全保险箱表单（`request_secret`）**，并开放基于 Ed25519 签名的对外公共 AI 组织与项目公共 Bot 物理隔离集成接口。 |
 
 ---
 
 ## 已上线核心能力
 
-- **四类隔离空间与严格权限边界**：区分私人空间、项目空间、公共服务空间与 AI 进化组织，结合细粒度 RBAC 与 PostgreSQL 行级安全策略（`FORCE RLS`）实现数据隔离。
-- **四维在线治理体系（D1–D4）**：每家企业预置 1 份默认企业规范，管理员可通过专属「企业规范设计技能」以对话方式调整并支持版本回滚；配套六栏岗位职责、统一 Bot 档案与全类型头像名称自定义，以及「官方技能 / 企业技能 / 自建技能 / Bot 自训练」四栏技能管理与 5 槽按需挂载。
-- **双轨实时协同文档与七路安全轻预览**：支持原生 `.torchdoc` 实时协同编辑（TipTap + Yjs，断网保活重连自动合并）与独立文档域原版 ONLYOFFICE Docs CE 10.0.0（`.docx` / `.xlsx` / `.pptx` 多人共编落盘），同时内置 `.dxf` CAD、`.obj`/`.glb` 3D 模型、`.eml` 邮件、PDF、表格与文档的轻量在线预览。
-- **托管云电脑、本机绑定与加密保管库**：为个人 AI 助手分配独立容器化托管云电脑（闲置自动休眠），或通过 Torchling CLI（Windows x64，支持 Codex / 小米 MiMo / DSH / Cursor）连接本机工作站；内置加密保管库支持网站凭证安全盲填、TOTP 验证码与「只读旁观 ↔ 接管控制 ↔ 交还助手」人机切换。
-- **企业统一云模型池与成本管控**：集中接入主流云模型渠道并设置月度人民币（RMB）预算硬顶与用量对账；中文向量检索与语音 STT/TTS 全程本地运行，知识数据不出企业。
-- **原生工作台与日常协作工具**：支持 `/` 四类快捷指令（压缩上下文、目标、教它做任务、计划）、长对话智能上下文压缩、划词「添加到聊天（`Ctrl+L`）」、原生邮件与日程管理及结构化 AI 会议。
-- **TorchLink 炬联**：开源（Apache-2.0）的企业 Bot 身份与邮件平台，覆盖邮件、日历、联系人与「我的 Bot」。可在 [https://link.torchling.com/](https://link.torchling.com/) 独立运行，经 [GitHub 公开仓](https://github.com/wintonxia-ai/TorchLink) 私有化自部署，或通过 `@torchlink/torchling-mount` 以纯 React 方式嵌入炬灵。详见 [docs/public/torchlink.md](./docs/public/torchlink.md)。
-- **红蓝双轨 AI 进化组织**：由进化官提出改进方案、独立进化评测官执行审查，全程留存不可篡改审计日志，用户掌握暂停与解散主权。
+- **三大实线硬隔离舱 × 私人 AI 组织虚线子区**：在 `/w/space` 落地我的私人空间、项目公共空间、企业公共空间三大实线硬隔离舱（应用层细粒度 RBAC + PostgreSQL `FORCE RLS` 双重防护，项目微盘严格阻断非成员访问）；私人 AI 组织（含个人进化组织）以虚线协作子区与用户私人空间共享文档与信息流，并保留微盘、看板、知识库记忆与预算四页签。
+- **三类 Bot 身份管理基线与同构多人房间**：严格执行「一人一个对外 AI 身份，企业独立拥有公共 AI 身份，内部 AI 执行者按需配置」原则（个人唯一对外身份限 1 名并支持「先解绑再绑定」轻入口，企业/项目公共 Bot 归属企业且离职可换责任人，内部私人 Bot 默认无独立邮箱且通讯录不可见），通讯录与建群白名单零泄露普通私人副 Bot 与内部组织席位；消息页净化默认空群，「群与视频会议同构」多人房间与按需「圆桌讨论」全面上线。
+- **真物理多会话工作台与纯净五要素任务中心**：支持 `Home 主聊天 + 任意并行专题标签页`（覆盖个人主 Bot、AI 组织席位与项目助手，跨账号 403/404 隔离）；零散备忘与正式任务合二为一、取消繁重手填表单，任务中心收口为「任务列表 / 目标 / 会议」三标签页，个人轻量任务一键勾选直结，工作台右侧栏支持「在途任务」原地展开核对，配套可视化工作流编辑器、`/` 快捷指令、长对话压缩与 `Ctrl+L` 划词引用。
+- **四栏四层技能体系、去串行组织拓扑与 0 槽开箱联网搜索**：实行「官方 / 企业 / 自建 / Bot 自训练」四栏来源 × 四层挂载治理（5 项核心多 Bot 组织技能 0 槽成套加载、22 项内置单助手自由选配 5 槽内原子换装）；AI 组织完成去串行拓扑重组并内置主助手建组反膨胀分诊；**工具能力开关已正式移出方法论 5 槽**，内置国内免配密钥基础联网搜索（`web_search`）与 LiveKit 在线会议室开箱可用、不占 5 槽。
+- **第一阶段 Bot 六维评价进化与主动互动三道防骚扰刹车**：严格遵循「只评 Bot 不评人」，进化提案集成岗位履职、目标达成、任务质量、主动性、协作能力、资源效率六维摘要及合规/权限/安全独立一票否决红绿灯（「等待人类决策公平免责不扣分」），经进化组织 6 步复测并由人类拍板生效。主动提醒实行三道硬刹车（夜间 `22:00–08:00` 与周末静默勿扰、单 Bot 每日主动触达日限 2 次 + 月预算闸、跨 Bot 互发 `MAX_HOPS=10`），支持 `08:30 / 18:30` 单出口早晚报与 `/w/settings` 控制面，仅私人自有 Bot 可按需开启每日巡检（公共/项目 Bot API 与界面双重锁死）。
+- **LiveKit AI 在线会议室与双轨实时协同办公**：正式上线基于开源 LiveKit 的实时 AI 在线会议室；同步提供原生 `.torchdoc`（TipTap + Yjs，断网重连合并）与独立文档域原版 ONLYOFFICE Docs CE 10.0.0（`.docx` / `.xlsx` / `.pptx` 多人共编）、七路安全轻预览（`.dxf` CAD、`.obj`/`.glb` 3D、`.eml`、PDF、表格与文档）。
+- **托管云电脑、本机节点与纯聊天安全保险箱表单**：容器化托管云电脑支持闲置自动休眠，本机通过 Torchling CLI（Windows x64，支持 Codex / 小米 MiMo / DSH / Cursor）受控接入；对话需录入凭证时支持**纯聊天直弹中文安全保险箱表单（`request_secret`）**，明文永不进聊天记录且项目 Bot 100% 禁挂，结合加密保管库盲填、TOTP 与人机接管护航高敏操作。
+- **企业统一云模型池、本地检索语音与 TorchLink 炬联**：集中接入主流云模型渠道并设置月度人民币（RMB）预算硬顶与透明对账；中文向量检索（`bge-small-zh-v1.5`）与语音 STT/TTS 全程本地运行不出企业。开源（Apache-2.0）企业 Bot 身份与邮件平台 **TorchLink 炬联** 支持独立运行（[https://link.torchling.com/](https://link.torchling.com/)）、经 [GitHub 公开仓](https://github.com/wintonxia-ai/TorchLink) 私有部署，或通过 `@torchlink/torchling-mount` 纯 React 嵌入炬灵。详见 [docs/public/torchlink.md](./docs/public/torchlink.md)。
 
 ---
 
@@ -157,7 +157,7 @@ pnpm dev
 | 企业与开发者常见问题（FAQ） | [docs/public/faq.md](./docs/public/faq.md) |
 | 开源许可、上游致谢与数据隐私边界 | [docs/public/attribution-and-privacy.md](./docs/public/attribution-and-privacy.md) |
 | TorchLink 炬联：企业 Bot 身份与邮件平台 | [docs/public/torchlink.md](./docs/public/torchlink.md) |
-| 能力与模板体系总览：五层治理、四栏来源与四层挂载规则 | [docs/public/capabilities-overview.md](./docs/public/capabilities-overview.md) |
+| 能力与模板体系总览：人机统一五要素、Bot 六维评价、主动互动与四层挂载 | [docs/public/capabilities-overview.md](./docs/public/capabilities-overview.md) |
 | 技能中心目录（四栏来源 × 四层挂载治理：5 项组织技能 + 22 项自由选配） | [docs/public/skills-library.md](./docs/public/skills-library.md) |
 | 标准岗位模板库（20 个开箱即用标准岗位） | [docs/public/position-templates.md](./docs/public/position-templates.md) |
 | AI 组织模板与五项核心组织技能（9 套开箱团队） | [docs/public/org-templates.md](./docs/public/org-templates.md) |
@@ -183,7 +183,7 @@ pnpm dev
 - **前端应用**：TypeScript、React 19、Vite、Tailwind CSS、TipTap + Yjs
 - **后端服务**：Hono、oRPC、Better Auth、Graphile Worker
 - **数据与隔离**：PostgreSQL 15（全表 `FORCE RLS`）、Prisma
-- **本地智能与执行**：本地 `bge-small-zh-v1.5` 中文向量检索、本地 STT/TTS、Docker 托管云电脑、Torchling Local Runtime CLI、MCP 与 OpenAPI 工具接入
+- **本地智能与执行**：本地 `bge-small-zh-v1.5` 中文向量检索、本地 STT/TTS、开箱免配密钥基础联网搜索（`web_search`）、LiveKit 实时 AI 在线会议室、Docker 托管云电脑、Torchling Local Runtime CLI、MCP 与 OpenAPI 工具接入
 - **协同文档引擎**：原生 `.torchdoc`（Yjs）+ 独立域原版 ONLYOFFICE Docs Community Edition 10.0.0
 
 ---
