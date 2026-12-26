@@ -33,6 +33,7 @@ import {
   useEvolutionAccess,
   usePersonalEvolutionAccess,
 } from "../../../shell-v3/enterprise-access";
+import { useKeepAliveActive, useKeepAliveRouteSnapshot } from "../../../shell-v3/KeepAliveHost";
 
 const MeetingsDialog = lazy(() => import("../meetings/meetings-dialog"));
 
@@ -391,19 +392,23 @@ export function ChatHeader({
 
 function MeetingsControl({ botId }: { botId: string }) {
   const { t } = useLingui();
-  const { botId: routeBotId } = useParams();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const slotActive = useKeepAliveActive();
+  const snapshot = useKeepAliveRouteSnapshot();
+  const livePath = useParams();
+  const routeBotId = slotActive ? livePath.botId : snapshot.pathParams.botId;
+  const [liveParams, setLiveSearchParams] = useSearchParams();
+  const searchParams = slotActive ? liveParams : snapshot.params;
   const returningToCalendar =
     routeBotId === botId && searchParams.get(MEETING_CALENDAR_RETURN_PARAM) === "1";
   const [view, setView] = useState<"closed" | "meetings" | "calendar">(
     returningToCalendar ? "calendar" : "closed",
   );
   useEffect(() => {
-    if (!returningToCalendar) return;
+    if (!slotActive || !returningToCalendar) return;
     const next = new URLSearchParams(searchParams);
     next.delete(MEETING_CALENDAR_RETURN_PARAM);
-    setSearchParams(next, { replace: true });
-  }, [returningToCalendar, searchParams, setSearchParams]);
+    setLiveSearchParams(next, { replace: true });
+  }, [returningToCalendar, searchParams, setLiveSearchParams, slotActive]);
   return (
     <>
       <IconTooltip label={t`外派参会助手`}>

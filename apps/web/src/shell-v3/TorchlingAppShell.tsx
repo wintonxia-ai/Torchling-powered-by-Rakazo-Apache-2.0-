@@ -28,6 +28,7 @@ import { ActiveMeetingBanner } from "../pages/torchling/live-meetings/ActiveMeet
 import { useLiveMeetingsEnabled } from "../pages/torchling/live-meetings/client";
 import { TitleBar } from "../stage-a/runtime/TitleBar";
 import { Forbidden } from "./Forbidden";
+import { KeepAliveHost } from "./KeepAliveHost";
 import { MailKeepAlive } from "./MailKeepAlive";
 import { useNavigationAccess } from "./navigation-cache";
 import { navigation } from "./registry";
@@ -346,17 +347,19 @@ function Frame() {
               <Forbidden />
             ) : (
               <ActiveSpace key={data.uid}>
-                <ErrorBoundary resetKey={route} fallback={<SectionLoadFailed />}>
-                  <Suspense
-                    fallback={
-                      <PageLoading screen={section === "workbench" ? "workbench" : undefined} />
-                    }
-                  >
-                    <MeetingSlot.Provider value={slot}>
-                      <Outlet />
-                    </MeetingSlot.Provider>
-                  </Suspense>
-                </ErrorBoundary>
+                <KeepAliveHost>
+                  <ErrorBoundary resetKey={route} fallback={<SectionLoadFailed />}>
+                    <Suspense
+                      fallback={
+                        <PageLoading screen={section === "workbench" ? "workbench" : undefined} />
+                      }
+                    >
+                      <MeetingSlot.Provider value={slot}>
+                        <Outlet />
+                      </MeetingSlot.Provider>
+                    </Suspense>
+                  </ErrorBoundary>
+                </KeepAliveHost>
               </ActiveSpace>
             )}
           </MailKeepAlive>

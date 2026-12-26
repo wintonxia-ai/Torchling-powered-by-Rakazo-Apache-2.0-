@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { replaceComposerDraft, writeComposerRetryNonce } from "../../lib/composer/composer-draft";
 import { useEventListener } from "../../lib/use-event-listener";
+import { useKeepAliveActive } from "../KeepAliveHost";
 import { readWorkbench } from "./target";
 import { useInsight } from "./use-insight";
 
@@ -164,6 +165,7 @@ export function useTopicBoundaryStartSeq({
   botId: string | undefined;
   threadId: string | undefined;
 }): number {
+  const slotActive = useKeepAliveActive();
   const scope =
     enabled && uid && spaceId && botId && threadId ? { uid, spaceId, botId, threadId } : null;
   const scopeKey = scope
@@ -181,7 +183,7 @@ export function useTopicBoundaryStartSeq({
   });
 
   useEventListener(
-    typeof window !== "undefined" ? (window as EventTarget) : null,
+    slotActive && typeof window !== "undefined" ? (window as EventTarget) : null,
     TOPIC_RESET_EVENT,
     (event) => {
       if (!scope || !scopeKey) return;

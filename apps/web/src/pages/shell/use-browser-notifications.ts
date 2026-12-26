@@ -18,6 +18,7 @@ import {
   organizationsChanged,
   organizationUnreadMayHaveChanged,
 } from "../../lib/spaces/organizations";
+import { useKeepAliveActive } from "../../shell-v3/KeepAliveHost";
 
 type PendingBrowserNotification = {
   event: Pick<ProductEvent, "id" | "type" | "threadId" | "botId" | "payload">;
@@ -114,7 +115,9 @@ export function useBrowserNotifications(
   const rosterRef = useRef(roster);
   rosterRef.current = roster;
   const shown = useRef(new Set<Notification>());
+  const slotActive = useKeepAliveActive();
   useEffect(() => {
+    if (!slotActive) return;
     const show = (alert: ChatAlert) => {
       if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
       // A team-chat conversation's thread is never the chat on screen.
@@ -170,7 +173,7 @@ export function useBrowserNotifications(
       stop();
       for (const notification of shown.current) notification.close();
     };
-  }, [rpc]);
+  }, [rpc, slotActive]);
   const notifiedBrowserEvents = useRef(new Set<string>());
   const pendingBrowserNotifications = useRef(new Map<string, PendingBrowserNotification>());
   // A permission answer can arrive after the shell has gone; its held notifications go with it.

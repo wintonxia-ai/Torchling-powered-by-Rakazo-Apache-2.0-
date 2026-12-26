@@ -13,7 +13,7 @@ import {
   Plus,
   ShieldCheck,
 } from "lucide-react";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { TorchlingModal } from "../components/TorchlingModal";
 import { useSave } from "../lib/query/query";
@@ -44,6 +44,8 @@ import { useLiveRefresh } from "../stage-a/live/transport";
 import { ConversationRow } from "./ConversationRow";
 import type { Space } from "./directory";
 import { SpaceSwitcher } from "./Embedded";
+import { useKeepAliveActive, useKeepAliveRouteSnapshot } from "./KeepAliveHost";
+import { authorizedList, keepScopedData } from "./navigation-cache";
 import { historyReason, useAccountHistory, useServiceStatus } from "./service-status";
 import { Divider, directoryStyle, PaneLayout } from "./workbench/columns";
 import { ServiceContext } from "./workbench/insight-panels";
@@ -75,12 +77,13 @@ const groupHint = "暂无可用的协作空间，加入项目或 AI 组织后可
 // The workspace search hook inherits the last selected space. Account-only
 // searches must never inherit a workbench header or change its selection.
 function useAccountSearch(uid: string, query: string, contacts: Contact[]) {
+  const slotActive = useKeepAliveActive();
   const [term, update] = useState("");
   const [hidden, hide] = useState(document.hidden);
   useEventListener(document, "visibilitychange", () => hide(document.hidden));
   useTimeout(() => update(query), query === term ? null : 300, query);
   const bots = contacts.filter((c) => c.kind === "bot").map((c) => c.id);
-  const enabled = !!term && term === query && !hidden;
+  const enabled = !!term && term === query && !hidden && slotActive;
   const result = useQuery({
     queryKey: ["torchling", "search", uid, null, term, bots],
     enabled,
@@ -137,14 +140,21 @@ export function groupSpace(spaces: readonly Space[], active: string | null) {
 }
 
 export function Messages() {
-  const { data, activeSpaceId: workspaceId, messageSpaces } = useWorkspace();
+  const slotActive = useKeepAliveActive();
+  const snapshot = useKeepAliveRouteSnapshot();
+  const { data, activeSpaceId: liveWorkspaceId, messageSpaces } = useWorkspace();
+  const workspaceId = slotActive ? liveWorkspaceId : snapshot.activeSpaceId;
   // A member's shared group route does not authorize unrelated space RPCs.
   const boundSpace = data.spaces.find((s) => s.id === workspaceId);
   const activeSpaceId = boundSpace?.kind === "shared" && !boundSpace.manager ? null : workspaceId;
   const meetingsEnabled = useLiveMeetingsEnabled(activeSpaceId ?? "");
   const { uid } = data;
   const client = useQueryClient();
-  const [params, set] = useSearchParams();
+  const [liveParams, setLive] = useSearchParams();
+  const params = slotActive ? liveParams : snapshot.params;
+  const set: typeof setLive = (next, opts) => {
+    if (slotActive) setLive(next, opts);
+  };
   const [filter, choose] = useState<MessageFilter>(params.has("project") ? "bot" : "all");
   const [query, search] = useState("");
   const [expanded, expand] = useState(false);
@@ -201,13 +211,14 @@ export function Messages() {
   const space = data.spaces.find((s) => s.id === activeSpaceId);
   const project = space?.kind === "project";
   useLayoutEffect(() => {
+    if (!slotActive) return;
     setActiveSpaceId(createSpaceId ?? groupSpaceId);
     return () => setActiveSpaceId(null);
-  }, [createSpaceId, groupSpaceId]);
+  }, [createSpaceId, groupSpaceId, slotActive]);
   const recent = useQuery({
     queryKey: ["torchling", "recent", uid, activeSpaceId],
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
+    placeholderData: keepScopedData(uid, activeSpaceId),
     queryFn: async ({ signal }): Promise<{ items: Person[]; prefs?: Preference[] }> => {
       const r = await fetch("/api/v1/torchling/dialogues", {
         cache: "no-store",
@@ -226,8 +237,8 @@ export function Messages() {
     enabled: !!groupSpaceId && (!createSpaceId || createSpaceId === groupSpaceId),
     queryFn: listGroups,
     refetchOnWindowFocus: "always",
-    retry: false,
-    gcTime: 0,
+    ...authorizedList,
+    placeholderData: keepScopedData(uid, groupSpaceId),
   });
   const groupList =
     groupSpaceId &&
@@ -248,9 +259,9 @@ export function Messages() {
   const projects = useQuery({
     queryKey: ["torchling", "project-bots", uid, activeSpaceId],
     enabled: project,
-    retry: false,
-    gcTime: 0,
     refetchOnWindowFocus: "always",
+    ...authorizedList,
+    placeholderData: keepScopedData(uid, activeSpaceId),
     queryFn: async ({ signal }): Promise<PublicBot[]> => {
       const r = await fetch(
         "/api/v1/torchling/bot-access/projects/" +
@@ -299,6 +310,10 @@ export function Messages() {
     guide: PublicGuide | null;
     turns: Turn[];
   } | null>(null);
+  useEffect(() => {
+    compose(false);
+    setBotMeta(null);
+  }, [activeSpaceId]);
   const onBotMeta = useCallback(
     (meta: { bot: string; guide: PublicGuide | null; turns: Turn[] }) => {
       setBotMeta(meta);
@@ -451,7 +466,7 @@ export function Messages() {
     search("");
     compose(false);
   };
-  if (group && groupSpaceId && params.get("spaceId") !== groupSpaceId)
+  if (slotActive && group && groupSpaceId && params.get("spaceId") !== groupSpaceId)
     return (
       <Navigate
         replace
@@ -460,7 +475,7 @@ export function Messages() {
         }}
       />
     );
-  if (automatic && active)
+  if (slotActive && automatic && active)
     return <Navigate replace to={{ search: new URLSearchParams(target(active)).toString() }} />;
   const actions = (
     <>
@@ -488,7 +503,7 @@ export function Messages() {
       >
         <div className="flex gap-2">
           <Input
-            aria-label="搜索会话"
+            aria-label={slotActive ? "搜索会话" : undefined}
             value={query}
             placeholder="搜会话或消息正文"
             maxLength={120}

@@ -10,6 +10,7 @@ import { mainBotKey } from "../../lib/query/main-bot";
 import { spaceQueries } from "../../lib/query/query";
 import { rpcForSpace } from "../../lib/query/rpc";
 import { useEventListener } from "../../lib/use-event-listener";
+import { useKeepAliveActive } from "../../shell-v3/KeepAliveHost";
 import { usePersonalBotKind } from "../../shell-v3/workspace-context";
 import type { Bot } from "./harness-schemas";
 
@@ -76,12 +77,13 @@ export function ManagedDesktop({
         directory.bots?.some((item) => item.id === botId && item.isMain === true) === true) ||
       cachedMainBotId === botId);
   const [open, show] = useState(false);
+  const slotActive = useKeepAliveActive();
   const status = useQuery({
     queryKey: ["managed-desktop", uid, spaceId, botId],
     queryFn: ({ signal }) => api.computer.status({ botId }, { signal }),
     retry: false,
     gcTime: 0,
-    refetchInterval: (q) => (q.state.data?.managedDesktop?.enabled ? 15000 : false),
+    refetchInterval: (q) => (slotActive && q.state.data?.managedDesktop?.enabled ? 15000 : false),
   });
   // Mirror fresh top-bar status reads into the right-rail ComputerCard cache
   // so top-bar "查看实时桌面" and right-rail ComputerCard stay 100% single-source.

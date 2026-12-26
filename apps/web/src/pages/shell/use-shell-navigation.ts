@@ -4,6 +4,7 @@ import { chatSnoozed } from "@rakazo/core";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { NavigateFunction, NavigateOptions, To } from "react-router-dom";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { useKeepAliveActive, useKeepAliveRouteSnapshot } from "../../shell-v3/KeepAliveHost";
 import type { ShellOverlay } from "./shell-overlay-url";
 import {
   readShellOverlay,
@@ -15,6 +16,10 @@ import { guardShellNavigate } from "./space-switch";
 
 /** Router access for the shell: navigation stops once it unmounts, and overlays live in the URL. */
 export function useShellNavigation() {
+  const slotActive = useKeepAliveActive();
+  const snapshot = useKeepAliveRouteSnapshot();
+  const slotActiveRef = useRef(slotActive);
+  slotActiveRef.current = slotActive;
   const routerNavigate = useNavigate();
   const navigateRef = useRef(routerNavigate);
   navigateRef.current = routerNavigate;
@@ -31,18 +36,24 @@ export function useShellNavigation() {
     () =>
       guardShellNavigate(
         () => navigateRef.current,
-        () => alive.current,
+        () => alive.current && slotActiveRef.current,
       ),
     [],
   );
   const navigate = useMemo<NavigateFunction>(
     () => (to: To | number, options?: NavigateOptions) => {
+      if (!slotActiveRef.current) return;
       navigationRevision.current += 1;
       return typeof to === "number" ? guardedNavigate(to) : guardedNavigate(to, options);
     },
     [guardedNavigate],
   );
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [liveParams, setLiveSearchParams] = useSearchParams();
+  const searchParams = slotActive ? liveParams : snapshot.params;
+  const setSearchParams: typeof setLiveSearchParams = (next, opts) => {
+    if (!slotActiveRef.current) return;
+    setLiveSearchParams(next, opts);
+  };
   // Mirrors searchParams for effects that only need to read it once on run,
   // not re-run on every unrelated query-param change (e.g. the SSE subscribe
   // effect, which should only restart when the active bot changes).
@@ -50,16 +61,19 @@ export function useShellNavigation() {
   searchParamsRef.current = searchParams;
   /** Automatic route repair preserves overlays without counting as newer user navigation. */
   const redirectKeepingOverlay = useCallback(
-    (pathname: string) =>
-      guardedNavigate(
+    (pathname: string) => {
+      if (!slotActiveRef.current) return;
+      return guardedNavigate(
         { pathname, search: shellOverlaySearch(searchParamsRef.current) },
         { replace: true },
-      ),
+      );
+    },
     [guardedNavigate],
   );
   const overlay = readShellOverlay(searchParams);
   // Overlays replace the URL rather than adding history, so opening and closing never race a navigation.
   function setOverlay(next: ShellOverlay) {
+    if (!slotActiveRef.current) return;
     overlayRevision.current += 1;
     guardedNavigate(
       { search: searchString(withShellOverlay(searchParams, next)) },

@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { isDetachedRange, resolveQuoteSelection } from "../../../lib/chat/quote-selection";
 import { desktopBridge } from "../../../lib/platform/desktop";
 import { useEventListener } from "../../../lib/use-event-listener";
+import { useKeepAliveActive } from "../../../shell-v3/KeepAliveHost";
 import {
   isApplePlatform,
   isComposingKey,
@@ -109,6 +110,7 @@ export const QuoteSelectionOverlay = memo(function QuoteSelectionOverlay({
   contentVersion?: unknown;
   onQuote: (quote: { messageId: string; text: string }) => void;
 }) {
+  const slotActive = useKeepAliveActive();
   const [draft, setDraft] = useState<GenericQuoteDraft | null>(null);
   const selectingWithMouse = useRef(false);
 
@@ -190,10 +192,10 @@ export const QuoteSelectionOverlay = memo(function QuoteSelectionOverlay({
     },
     true,
   );
-  useEventListener(document, "selectionchange", () => {
+  useEventListener(slotActive ? document : null, "selectionchange", () => {
     if (!selectingWithMouse.current) evaluateSelection();
   });
-  useEventListener(window, "keydown", (event) => {
+  useEventListener(slotActive ? window : null, "keydown", (event) => {
     if (event.defaultPrevented || isComposingKey(event)) return;
     if (event.key === "Escape") {
       setDraft(null);

@@ -3,6 +3,7 @@ import { isDesktopMenuCommand } from "@rakazo/contracts";
 import { useEffect, useEffectEvent } from "react";
 import { desktopBridge } from "../../lib/platform/desktop";
 import { useEventListener } from "../../lib/use-event-listener";
+import { useKeepAliveActive } from "../../shell-v3/KeepAliveHost";
 
 export type ShellShortcut =
   | { type: DesktopMenuCommand }
@@ -194,8 +195,9 @@ export function useShellShortcuts({
   run: (shortcut: ShellShortcut) => boolean;
   onTyping: () => void;
 }) {
+  const slotActive = useKeepAliveActive();
   const runLatest = useEffectEvent(run);
-  useEventListener(window, "keydown", (event) => {
+  useEventListener(slotActive ? window : null, "keydown", (event) => {
     if (event.defaultPrevented) return;
     const host: ShortcutHost = { desktop: Boolean(desktopBridge()), apple: isApplePlatform() };
     const shortcut = shellShortcut(event, host);
@@ -205,11 +207,10 @@ export function useShellShortcuts({
       onTyping();
     }
   });
-  useEffect(
-    () =>
-      desktopBridge()?.menu?.onCommand((command) => {
-        if (isDesktopMenuCommand(command)) runLatest({ type: command });
-      }),
-    [],
-  );
+  useEffect(() => {
+    if (!slotActive) return;
+    return desktopBridge()?.menu?.onCommand((command) => {
+      if (isDesktopMenuCommand(command)) runLatest({ type: command });
+    });
+  }, [slotActive]);
 }

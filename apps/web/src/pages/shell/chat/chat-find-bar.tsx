@@ -5,6 +5,7 @@ import { ChevronDown, ChevronUp, X } from "lucide-react";
 import type { RefObject } from "react";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { useEventListener } from "../../../lib/use-event-listener";
+import { useKeepAliveActive } from "../../../shell-v3/KeepAliveHost";
 import { isComposingKey } from "../shell-shortcuts";
 import { findTextRanges, sameStart } from "./chat-find";
 
@@ -63,6 +64,7 @@ export function ChatFindBar({
   onClose: () => void;
 }) {
   const { t } = useLingui();
+  const slotActive = useKeepAliveActive();
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<{ ranges: Range[]; index: number }>({ ranges: [], index: 0 });
   const { ranges } = found;
@@ -138,7 +140,7 @@ export function ChatFindBar({
   // On window, bubbling, so a menu or dialog that consumes Escape first keeps the bar open, and
   // the key closes it from anywhere in the chat, not only from inside the bar. Escape first
   // cancels a half-typed IME word; only a plain Escape closes the bar.
-  useEventListener(window, "keydown", (event) => {
+  useEventListener(slotActive ? window : null, "keydown", (event) => {
     if (event.key !== "Escape" || event.defaultPrevented || isComposingKey(event)) return;
     event.preventDefault();
     onClose();

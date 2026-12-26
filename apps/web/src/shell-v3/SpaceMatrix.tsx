@@ -46,6 +46,7 @@ import {
 import { DirectoryBreadcrumb } from "./file-spaces/DirectoryBreadcrumb";
 import { FilePane, SpaceGuide } from "./file-spaces/FilePane";
 import { MissingTarget } from "./file-spaces/MissingTarget";
+import { useKeepAliveActive, useKeepAliveRouteSnapshot } from "./KeepAliveHost";
 import {
   authorizedList,
   navigationAccess,
@@ -377,8 +378,14 @@ function Navigation({
   );
 }
 function Browser({ scope, uid }: { scope: string; uid: string }) {
-  const { route, data: workspace, activeSpaceId } = useWorkspace();
-  const [params] = useSearchParams();
+  const slotActive = useKeepAliveActive();
+  const snapshot = useKeepAliveRouteSnapshot();
+  const liveWorkspace = useWorkspace();
+  const route = slotActive ? liveWorkspace.route : snapshot.route;
+  const workspace = liveWorkspace.data;
+  const activeSpaceId = slotActive ? liveWorkspace.activeSpaceId : snapshot.activeSpaceId;
+  const [liveParams] = useSearchParams();
+  const params = slotActive ? liveParams : snapshot.params;
   const disk = params.get("disk"),
     native = route.split("/")[2];
   const parent = params.get("folder");
@@ -420,7 +427,7 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
     bump((i) => i + 1);
   }, [uid]);
   const navigate = useNavigate();
-  useEventListener(document, "visibilitychange", () => {
+  useEventListener(slotActive ? document : null, "visibilitychange", () => {
     if (!modal && document.visibilityState === "visible") refresh();
   });
   useEffect(() => {
@@ -457,7 +464,7 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
             : s.kind === (scope === "all" || view ? "private" : scope),
       );
       if (view && disk !== null && (!disk || !active)) {
-        navigate("/w/space/board", { replace: true });
+        if (slotActive) navigate("/w/space/board", { replace: true });
         return;
       }
       setCatalog(data);
@@ -538,6 +545,7 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
     target,
     workspace.spaces,
     navigate,
+    slotActive,
   ]);
   const data = catalog ?? { uid, org: "", spaces: [], createCompany: false };
   const unconfigured =
@@ -803,8 +811,11 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
   );
 }
 export function SpaceMatrix({ scope }: { scope: string }) {
+  const slotActive = useKeepAliveActive();
+  const snapshot = useKeepAliveRouteSnapshot();
   const { data } = useWorkspace();
-  const { artifactId } = useParams();
+  const livePath = useParams();
+  const artifactId = slotActive ? livePath.artifactId : snapshot.pathParams.artifactId;
   if (artifactId && scope === "all")
     return (
       <Embedded surface="embedded">

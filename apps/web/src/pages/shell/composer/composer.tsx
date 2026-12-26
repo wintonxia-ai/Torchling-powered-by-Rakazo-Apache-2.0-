@@ -52,6 +52,7 @@ import { isFilePaste } from "../../../lib/composer/pending-attachments";
 import { usePageSession } from "../../../lib/pages/pages";
 import { hasOpenDialog } from "../../../lib/platform/has-open-dialog";
 import { useEventListener } from "../../../lib/use-event-listener";
+import { useKeepAliveActive } from "../../../shell-v3/KeepAliveHost";
 import { MAIL_MENTION_ID, MAIL_MENTION_NAME } from "../../../shell-v3/workbench/MailReference";
 import { ComposerReplyPreview } from "../chat/chat-context";
 import { previewMessageText } from "../chat/chat-shared";
@@ -137,6 +138,7 @@ const ComposerBody = memo(function Composer({
   docked?: boolean;
 }) {
   const { t } = useLingui();
+  const slotActive = useKeepAliveActive();
   const [composition, setComposition] = useState(() => ({
     text: readComposerDraft(draftKey),
     bindings: readComposerDraftBindings(draftKey),
@@ -405,7 +407,7 @@ const ComposerBody = memo(function Composer({
     talk,
     available: Boolean(phoneCallsEnabled) && !disabled && !onCall,
   };
-  useEventListener(window, "keydown", (event) => {
+  useEventListener(slotActive ? window : null, "keydown", (event) => {
     if (event.repeat || event.altKey || event.shiftKey || event.key?.toLowerCase() !== "d") return;
     if (!primaryModifier(event, isApplePlatform())) return;
     const { talk, available } = dictateKey.current;

@@ -25,6 +25,7 @@ import type { Turn } from "../../pages/shell/chat/private-chat/history";
 import { AiOrgInternalWorkflowPanel } from "../../pages/torchling/workflows/AiOrgInternalWorkflowPanel";
 import { useLiveRefresh } from "../../stage-a/live/transport";
 import type { PublicBot } from "../directory";
+import { useKeepAliveActive, useKeepAliveRouteSnapshot } from "../KeepAliveHost";
 import { navigationAccess, pageMemory, usePageScroll, verifyAccess } from "../navigation-cache";
 import { useServiceStatus } from "../service-status";
 import { deniedAssignments } from "../space-selection";
@@ -293,15 +294,28 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
   const { data, activeSpaceId, rememberedBot, rememberedAssignment, assignmentUnavailable } =
     useWorkspace();
   const { uid, spaces } = data;
-  const { assignmentId: explicitAssignment, botId, groupId } = useParams();
+  const slotActive = useKeepAliveActive();
+  const snapshot = useKeepAliveRouteSnapshot();
+  const livePath = useParams();
+  const {
+    assignmentId: explicitAssignment,
+    botId,
+    groupId,
+  } = slotActive ? livePath : snapshot.pathParams;
   const assignmentId = explicitAssignment ?? rememberedAssignment;
-  const [params, setSearchParams] = useSearchParams();
+  const [liveParams, setLiveSearchParams] = useSearchParams();
+  const params = slotActive ? liveParams : snapshot.params;
+  const setSearchParams: typeof setLiveSearchParams = (next, opts) => {
+    if (slotActive) setLiveSearchParams(next, opts);
+  };
   const location = useLocation();
+  const pathname = slotActive ? location.pathname : snapshot.pathname;
+  const search = slotActive ? location.search : snapshot.search;
   const [open, setOpen] = useState(false);
   useEffect(() => {
     setOpen(false);
-  }, [location.pathname, location.search, location.key]);
-  useEventListener(window, "popstate", () => setOpen(false));
+  }, [pathname, search, location.key]);
+  useEventListener(slotActive ? window : null, "popstate", () => setOpen(false));
   const [drafts] = useState(() => new Map<string, string>());
   const client = useQueryClient();
   const rosterKey = ["torchling", "workbench", uid];
@@ -404,6 +418,7 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
   );
   useEffect(() => {
     if (
+      !slotActive ||
       !requestedPublicBotId ||
       selectedPublicBot ||
       !roster ||
@@ -415,6 +430,7 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
     next.delete("publicBot");
     setSearchParams(next, { replace: true });
   }, [
+    slotActive,
     requestedPublicBotId,
     selectedPublicBot,
     roster,
@@ -432,9 +448,7 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
     [setSearchParams],
   );
   const onSelectPublicBot =
-    location.pathname === "/w/workbench" || location.pathname === "/w/workbench/"
-      ? selectPublicBot
-      : undefined;
+    pathname === "/w/workbench" || pathname === "/w/workbench/" ? selectPublicBot : undefined;
   const creation = usePrivateBotCreation(roster?.personal[0]?.avatarSet, () => setOpen(false));
   const card =
     roster && !assignmentUnavailable && !waitingPublicBot

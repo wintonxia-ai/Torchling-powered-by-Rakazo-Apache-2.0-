@@ -61,6 +61,7 @@ import { desktopBridge } from "../../../lib/platform/desktop";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
 import type { DirectRunReceipt } from "../../../lib/query/thread-events";
 import { useEventListener } from "../../../lib/use-event-listener";
+import { useKeepAliveActive } from "../../../shell-v3/KeepAliveHost";
 import { highlightMessage } from "../../torchling/history-jump";
 import type { ImportSetupTarget } from "../bots/import-setup-card";
 import {
@@ -205,6 +206,7 @@ export const Transcript = memo(function Transcript({
   rpc: ReturnType<typeof createSpaceRpc>;
 }) {
   const { t } = useLingui();
+  const slotActive = useKeepAliveActive();
   const readingHistory = useRef(false);
   const [atEnd, setAtEnd] = useState(true);
   const following = useRef(true);
@@ -478,11 +480,11 @@ export const Transcript = memo(function Transcript({
     },
     true,
   );
-  useEventListener(document, "selectionchange", () => {
+  useEventListener(slotActive ? document : null, "selectionchange", () => {
     if (!selectingWithMouse.current) evaluateSelection();
   });
   // On window, so a handler on document (the phone drawer closing) consumes the key first.
-  useEventListener(window, "keydown", (event) => {
+  useEventListener(slotActive ? window : null, "keydown", (event) => {
     if (event.defaultPrevented || isComposingKey(event)) return;
     if (event.key === "Escape") {
       setQuoteDraft(null);

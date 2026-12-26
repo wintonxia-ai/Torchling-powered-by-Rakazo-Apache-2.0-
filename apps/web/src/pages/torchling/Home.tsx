@@ -4,6 +4,7 @@ import { createContext, useContext, useLayoutEffect } from "react";
 import { Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { lazyComponent } from "../../lib/platform/preload-recovery";
 import { Forbidden } from "../../shell-v3/Forbidden";
+import { useKeepAliveTakeover } from "../../shell-v3/KeepAliveHost";
 import { botConversation, retiredSpaceTarget } from "../../shell-v3/registry";
 import { sectionLoaders, spaceModules } from "../../shell-v3/section-loaders";
 import { settingsPage } from "../../shell-v3/settings-registry";
@@ -48,6 +49,7 @@ const SettingsRoute = lazyComponent(() =>
 );
 
 export function TorchlingHome() {
+  const takeover = useKeepAliveTakeover();
   const { route, data, activeSpaceId, debugView } = useWorkspace();
   const { pathname, search } = useLocation();
   const { botId, groupId, publicId, projectId, assignmentId } = useParams();
@@ -78,9 +80,13 @@ export function TorchlingHome() {
       );
     }
     case "messages":
-      return publicId ? <Navigate replace to={botConversation(publicId)} /> : <Messages />;
+      return publicId ? (
+        <Navigate replace to={botConversation(publicId)} />
+      ) : takeover ? null : (
+        <Messages />
+      );
     case "workbench": {
-      if (assignmentId) return <Workbench embedded />;
+      if (assignmentId) return takeover ? null : <Workbench embedded />;
       const space = data.spaces.find((s) => s.id === activeSpaceId);
       const selected = params.get("privateBot");
       const selectedPublic = params.get("publicBot");
@@ -107,10 +113,10 @@ export function TorchlingHome() {
       if (groupId)
         return pathname.startsWith("/w/") ? (
           <Navigate replace to={`/app/g/${encodeURIComponent(groupId)}${search}`} />
-        ) : (
+        ) : takeover ? null : (
           <Workbench embedded />
         );
-      return <Workbench embedded />;
+      return takeover ? null : <Workbench embedded />;
     }
     case "org":
       return <Organization tab={tab} />;
@@ -120,7 +126,7 @@ export function TorchlingHome() {
     case "space":
       if (tab && ["board", "artifacts", "knowledge", "usage"].includes(tab))
         return <SpaceModules tab={tab} />;
-      return <SpaceMatrix scope={tab ?? "all"} />;
+      return takeover ? null : <SpaceMatrix scope={tab ?? "all"} />;
     case "mail":
     case "calendar":
       return <Connected key={section} section={section} />;

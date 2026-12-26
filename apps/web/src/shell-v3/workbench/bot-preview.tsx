@@ -3,6 +3,7 @@ import { BotAvatar } from "@rakazo/ui-web";
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useEventListener } from "../../lib/use-event-listener";
+import { useKeepAliveActive } from "../KeepAliveHost";
 import { previewText } from "./service-previews";
 import type { Card } from "./target";
 
@@ -27,6 +28,7 @@ export function BotPreview({
   keyboard: boolean;
   dismiss: () => void;
 }) {
+  const slotActive = useKeepAliveActive();
   const [hovered, setHovered] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useTimeout(() => setHovered(true), keyboard ? null : 120);
@@ -56,10 +58,10 @@ export function BotPreview({
     observer.observe(popup);
     return () => observer.disconnect();
   }, [anchor, visible]);
-  useEventListener(window, "resize", position);
-  useEventListener(window, "scroll", position, true);
-  useEventListener(window, "blur", dismiss);
-  useEventListener(window, "keydown", (e) => {
+  useEventListener(slotActive ? window : null, "resize", position);
+  useEventListener(slotActive ? window : null, "scroll", position, true);
+  useEventListener(slotActive ? window : null, "blur", dismiss);
+  useEventListener(slotActive ? window : null, "keydown", (e) => {
     if (e.key === "Escape") dismiss();
   });
   if (!visible) return null;

@@ -23,6 +23,7 @@ import { chatAlertRoute } from "../../pages/shell/use-shell-navigation";
 import { useShellSettings } from "../../pages/shell/use-shell-settings";
 import { useShellShortcutActions } from "../../pages/shell/use-shell-shortcut-actions";
 import { useOpenSpaceChat } from "../../pages/shell/use-space-switch";
+import { useKeepAliveActive } from "../KeepAliveHost";
 import { DeskContext } from "./target";
 import type { WorkbenchSession } from "./use-workbench-session";
 
@@ -110,7 +111,8 @@ export function useWorkbenchConversation(sessionState: WorkbenchSession) {
   );
   const computerState = useComputerState({ rpc, panel, activeId: active?.id, activeBotId });
   const { computerOpen, setComputerOpen, commitComputer } = computerState;
-  useReportedUiLocale(rpc, bootstrapMe?.locale);
+  const slotActive = useKeepAliveActive();
+  useReportedUiLocale(rpc, slotActive ? bootstrapMe?.locale : undefined);
   const dialogs = useShellDialogs();
   const openSpaceChatRef = useRef<(spaceId: string, path: string) => void>(() => {});
   const rosterSignals = useSpaceBootstrap({

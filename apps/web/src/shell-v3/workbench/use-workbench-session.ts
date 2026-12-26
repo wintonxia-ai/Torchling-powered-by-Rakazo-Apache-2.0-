@@ -25,6 +25,7 @@ import type { RightPanel } from "../../pages/shell/use-right-panel";
 import { useRightPanel } from "../../pages/shell/use-right-panel";
 import { useShellNavigation } from "../../pages/shell/use-shell-navigation";
 import { useShellStatus } from "../../pages/shell/use-shell-status";
+import { useKeepAliveActive, useKeepAliveRouteSnapshot } from "../KeepAliveHost";
 import { DeskContext } from "./target";
 
 type Navigation = ReturnType<typeof useShellNavigation>;
@@ -97,7 +98,10 @@ type SessionSync = Pick<
 export type WorkbenchSession = { state: SessionState; sync: SessionSync };
 
 export function useWorkbenchSession(): WorkbenchSession {
-  const { botId: routeBot, groupId } = useParams();
+  const slotActive = useKeepAliveActive();
+  const routeSnapshot = useKeepAliveRouteSnapshot();
+  const livePath = useParams();
+  const { botId: routeBot, groupId } = slotActive ? livePath : routeSnapshot.pathParams;
   const desk = useContext(DeskContext);
   const botId = desk?.card?.botId ?? routeBot;
   const shellSpaceId = desk?.spaceId ?? selectedSpaceId();

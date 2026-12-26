@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
 import { runsOnUserMachine } from "../../lib/computers/computer-sandbox";
 import { rpcForSpace } from "../../lib/query/rpc";
+import { useKeepAliveActive } from "../../shell-v3/KeepAliveHost";
 import { DesktopScreen } from "../../stage-a/runtime/ManagedDesktop";
 
 export type WorkbenchComputerRpc = Pick<
@@ -69,9 +70,10 @@ export function WorkbenchComputerCard({
   const inRouter = useInRouterContext();
   const queryClient = useQueryClient();
   const hidden = useDocumentHidden();
+  const slotActive = useKeepAliveActive();
   const [screenOpen, setScreenOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const pollActive = active && !hidden && !supervision;
+  const pollActive = active && !hidden && !supervision && slotActive;
 
   const fallbackSpaceRpc = rpcForSpace(spaceId);
   const fallbackRpc = fallbackSpaceRpc.computer;
