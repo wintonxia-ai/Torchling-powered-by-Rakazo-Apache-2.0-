@@ -457,6 +457,24 @@ export function botsRoutes(ctx: RouterContext) {
       }),
       update: authed.bots.update.handler(async ({ context, input }) => {
         // checkCompanyRpc has already verified the specific project or team Bot and edit fields.
+        if (input.dailyCheckIns === true) {
+          const org = companyWorkspaceOrg();
+          if (org) {
+            // The registries in 54/56 are FORCE RLS. Use their tenant-bound
+            // readers. A disabled external identity never overrides ownership.
+            const [scope] = await deps.prisma.$queryRaw<{ allowed: boolean }[]>`
+              SELECT NOT EXISTS (SELECT FROM torchling_governance.public_bot_catalog c
+                        WHERE c.org=${org} AND c.bot=b.id)
+                AND NOT (b.id=ANY(torchling_governance.enterprise_owned_bot_ids(${context.actor.userId})))
+                AND torchling_governance.external_bot_class(s."organizationId",s.id,${context.actor.userId},b.id)
+                  NOT IN ('enterprise_public','project_public') AS allowed
+              FROM public.bots b JOIN public.spaces s ON b."spaceId"=s.id
+              WHERE s."organizationId"=${org} AND s.id=${context.actor.spaceId}
+                AND b.id=${input.botId} AND b."userId"=${context.actor.userId}
+                AND b."archivedAt" IS NULL`;
+            if (scope?.allowed !== true) throw new ORPCError("FORBIDDEN");
+          }
+        }
         let color = input.color;
         if (color !== undefined) {
           const sanitized = await sanitizeBotAvatarColor(color);

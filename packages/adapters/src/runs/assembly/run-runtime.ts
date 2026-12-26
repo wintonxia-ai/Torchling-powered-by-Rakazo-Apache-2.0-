@@ -75,6 +75,7 @@ import { createPageRevisions } from "../../pages/page-revision.js";
 import { reconcilePurchases } from "../../payments/purchase-poll.js";
 import { pruneExpiredNativeCalendarRequests } from "../../personal-calendar/native-calendar.js";
 import { createWorkerBriefingReconciler } from "../../proactive/briefing-digest.js";
+import { reconcileWave5Deadlines } from "../../proactive/wave5-deadline-sweeper.js";
 import { T3CodeConnections } from "../../providers/cloud-agent/t3code/t3code-connections.js";
 import type { ComposioProvider } from "../../providers/integration/composio/composio-connector.js";
 import {
@@ -551,6 +552,8 @@ export function createRunReconciler(
   const { prisma, jobs, cloudAgent, paymentWallet, mediaGeneration } = deps;
   const { messagingDelivery, teamChat } = chat;
   const chatHistoryDays = chatHistoryRetentionDays();
+  const proactiveOrg = resolveDefaultOrgId();
+  let nextDeadlineScan = 0;
   const reconcileBriefingDigests = createWorkerBriefingReconciler(prisma, (tx, card) =>
     persistHomeCard(deps, tx, card, "completion"),
   );
@@ -572,8 +575,19 @@ export function createRunReconciler(
       lookup: deploymentModelUsageLookup(),
       lookupForOffering: (offering) => modelCreditUsageLookup(prisma, deps.secretStore, offering),
     }),
-    reconcileBriefingDigests: resolveDefaultOrgId()
+    reconcileBriefingDigests: proactiveOrg
       ? async () => {
+          const now = Date.now();
+          if (now >= nextDeadlineScan) {
+            nextDeadlineScan = now + 30 * 60_000;
+            await Promise.all([
+              reconcileBriefingDigests(),
+              reconcileWave5Deadlines(prisma, proactiveOrg, (tx, card) =>
+                persistHomeCard(deps, tx, card, "help"),
+              ),
+            ]);
+            return;
+          }
           await reconcileBriefingDigests();
         }
       : undefined,
