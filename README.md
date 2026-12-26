@@ -150,6 +150,7 @@ For full single-host private deployment, row-level security isolation, local emb
 
 | Topic | Document |
 | --- | --- |
+| Selection Guide: Single Assistant + Skills vs. AI Organization | [docs/public/single-bot-vs-ai-org.md](./docs/public/single-bot-vs-ai-org.md) |
 | Product Capabilities Overview | [docs/public/features.md](./docs/public/features.md) |
 | Quick Start & Local CLI Setup | [docs/public/quickstart.md](./docs/public/quickstart.md) |
 | Self-Hosting, Isolation & Security | [docs/public/self-hosting-security.md](./docs/public/self-hosting-security.md) |
