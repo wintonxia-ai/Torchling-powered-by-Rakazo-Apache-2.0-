@@ -33,13 +33,17 @@ export const drift = () =>
 export const consent = () =>
   new EvolutionError(403, "OWNER_CONSENT_REQUIRED", "仅本人可以调整私人技能或岗位。");
 const ids = z.array(z.string().min(1)).min(1);
-const signed = z.object({
+// Signing a recommendation never adds it to the executable evolutionKinds.
+export const signedEvolutionPolicy = z.object({
   evolutionRollout: z.strictObject({
     mode: z.enum(["allowlist", "org_owned_teams"]).default("allowlist"),
     orgIds: ids,
     spaceIds: ids.optional(),
     aiOrgIds: ids.optional(),
-    allowedKinds: z.array(z.enum(evolutionKinds)).min(1).optional(),
+    allowedKinds: z
+      .array(z.enum([...evolutionKinds, "knowledge_patch", "policy_model_hint"]))
+      .min(1)
+      .optional(),
     personalSpaceIds: ids.optional(),
     personalAllowedKinds: z
       .array(z.enum(["create_ai_org", "org_charter", "enterprise_standard"]))
@@ -50,7 +54,7 @@ const signed = z.object({
 // Without review rules only the separately confirmed personal creation path is eligible.
 // Validate the whole signed section before narrowing it. Never discard unknown constraints.
 export function personalCreationRollout(org: string, policies: unknown) {
-  const rollout = signed.safeParse(policies).data?.evolutionRollout;
+  const rollout = signedEvolutionPolicy.safeParse(policies).data?.evolutionRollout;
   if (
     !rollout?.orgIds.includes(org) ||
     !rollout.personalSpaceIds ||
@@ -84,7 +88,7 @@ export async function evolutionRollout(
   teamId: string | null,
   policies: unknown,
 ) {
-  const parsed = signed.safeParse(policies);
+  const parsed = signedEvolutionPolicy.safeParse(policies);
   if (process.env.TORCHLING_AI_ORG_EVOLUTION_PROPOSALS !== "1" || !parsed.success) return [];
   const upper = parsed.data.evolutionRollout;
   if (!upper.orgIds.includes(s.orgId)) return [];

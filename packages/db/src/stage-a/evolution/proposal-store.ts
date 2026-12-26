@@ -6,6 +6,7 @@ import { z } from "zod";
 import { isPlatformSkill, platformReadonly } from "../composition/platform-default-skills.js";
 import { append } from "../live/ledger.js";
 import { consumeCreation, issueCreation } from "./creation-ledger.js";
+import { evaluateBots, requireEvalRollout } from "./eval-store.js";
 import {
   adminRequired,
   governanceInputs,
@@ -125,12 +126,29 @@ const proposeBotPositionUpdateInput = z.strictObject({
 });
 export const proposalInputs = {
   ...governanceInputs,
+  knowledge_patch: z.strictObject({
+    documentId: text(180),
+    baseRevision: z.int().positive(),
+    replacement: text(4000),
+    rationale: text(600),
+    idempotencyKey: idempotencyKeyInput.optional(),
+  }),
+  policy_model_hint: z.strictObject({
+    targetBotId: text(180),
+    change: z.union([
+      z.strictObject({ modelConnectionId: text(180) }),
+      z.strictObject({ dailyCheckIns: z.boolean() }),
+    ]),
+    rationale: text(600),
+    idempotencyKey: idempotencyKeyInput.optional(),
+  }),
   workflow: proposeOrgWorkflowInput,
   skill: proposeSkillDraftInput,
   member_bot: proposeOrgMemberBotInput,
   position: proposeBotPositionUpdateInput,
 };
-export type ProposalInput<K extends EvolutionKind> = z.infer<(typeof proposalInputs)[K]>;
+type ProposalKind = keyof typeof proposalInputs;
+export type ProposalInput<K extends ProposalKind> = z.infer<(typeof proposalInputs)[K]>;
 export type ProposalContext = {
   db: EvolutionDB;
   s: Scope;
@@ -164,7 +182,9 @@ export function proposalKey(runId: string, name: string, target: string, digest:
   b[8] = (b[8]! & 63) | 128;
   return b.toString("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.+)$/, "$1-$2-$3-$4-$5");
 }
-export function proposalTarget(kind: EvolutionKind, input: unknown) {
+export function proposalTarget(kind: ProposalKind, input: unknown) {
+  if (kind === "knowledge_patch")
+    return `knowledge_patch:${proposalInputs.knowledge_patch.parse(input).documentId}`;
   if (kind === "create_ai_org")
     return (
       "ai_org:new:" + hash(norm(governanceInputs.create_ai_org.parse(input).name)).slice(0, 16)
@@ -489,7 +509,13 @@ async function plan(c: ProposalContext, kind: EvolutionKind, payload: unknown) {
   }
 }
 export async function evolutionPlan(c: ProposalContext, kind: EvolutionKind, payload: unknown) {
-  const result = await plan(c, kind, payload);
+  return withDigests(c, await plan(c, kind, payload), payload);
+}
+function withDigests<T extends { revision: number; base: unknown; diff: unknown }>(
+  c: ProposalContext,
+  result: T,
+  payload: unknown,
+) {
   const baseRevision = String(result.revision),
     baseDigest = evolutionDigest([
       c.team.id,
@@ -555,9 +581,72 @@ export async function inspectEvolution(c: ProposalContext) {
     templates,
   };
 }
+// These two recommendations use the same pending ledger and replay fence.
+// They never mutate a live memory, policy or model on submission.
+async function evalDraft(
+  c: ProposalContext,
+  kind: Exclude<ProposalKind, EvolutionKind>,
+  payload: unknown,
+) {
+  const { db, s, team } = c;
+  if (
+    team.revoked ||
+    s.botId !== team.leader ||
+    s.threadId !== team.thread ||
+    s.channel !== "native"
+  )
+    throw accessDenied();
+  if (kind === "policy_model_hint") {
+    const p = proposalInputs.policy_model_hint.parse(payload);
+    const target = await db.query<{ allowed: boolean }>(
+      "SELECT torchling_governance.bot_eval_private_target($1::uuid,$2) AS allowed",
+      [team.id, p.targetBotId],
+    );
+    if (target.rows[0]?.allowed !== true)
+      throw new EvolutionError(
+        403,
+        "PRIVATE_MODEL_ONLY",
+        "企业公共 Bot 和项目公共 Bot 永久禁止改模型，仅可为本人组织内的私人 Bot 提出建议。",
+      );
+    await requireEvalRollout({ db, s, teamId: team.id }, c.policies, kind);
+    if ("modelConnectionId" in p.change) {
+      const pool = await db.query(
+        'SELECT 1 FROM torchling_governance.platform_reply_models WHERE "organizationId"=$1 AND id=$2',
+        [s.orgId, p.change.modelConnectionId],
+      );
+      if (pool.rowCount !== 1) throw accessDenied();
+    }
+    return withDigests(
+      c,
+      { revision: team.revision, base: p.targetBotId, diff: { kind, ...p } },
+      payload,
+    );
+  }
+  await requireEvalRollout({ db, s, teamId: team.id }, c.policies, kind);
+  const p = proposalInputs.knowledge_patch.parse(payload);
+  const before = (
+    await db.query<{ revision: number; digest: string }>(
+      `SELECT revision,encode(sha256(convert_to(content,'UTF8')),'hex') AS digest
+      FROM public.memory_documents WHERE id=$1 AND "spaceId"=$2 AND "userId"=$3`,
+      [p.documentId, s.spaceId, s.userId],
+    )
+  ).rows[0];
+  if (!before) throw accessDenied();
+  if (before.revision !== p.baseRevision) throw drift();
+  if (before.digest === hash(p.replacement)) invalid("EMPTY_CHANGE", "请实际修订一条知识内容。");
+  return withDigests(
+    c,
+    {
+      revision: before.revision,
+      base: before.digest,
+      diff: { kind, ...p, beforeDigest: before.digest },
+    },
+    payload,
+  );
+}
 export async function submitEvolution(
   c: ProposalContext,
-  kind: EvolutionKind,
+  kind: ProposalKind,
   input: unknown,
   runId: string,
   toolName: string,
@@ -593,6 +682,10 @@ export async function submitEvolution(
   if (kind === "enterprise_standard") {
     Object.assign(payload, await normalizeEnterpriseStandardPayload(c, payload));
   }
+  const draft =
+    kind === "knowledge_patch" || kind === "policy_model_hint"
+      ? await evalDraft(c, kind, payload)
+      : undefined;
   const target = proposalTarget(kind, payload),
     digest = evolutionDigest(payload),
     key = idempotencyKey
@@ -643,7 +736,10 @@ export async function submitEvolution(
       "本轮最多四项，同类最多两项。",
       "请在下一轮继续",
     );
-  const { result, baseRevision, baseDigest, diffDigest } = await evolutionPlan(c, kind, payload);
+  const { result, baseRevision, baseDigest, diffDigest } =
+    kind === "knowledge_patch" || kind === "policy_model_hint"
+      ? draft!
+      : await evolutionPlan(c, kind, payload);
   const id = randomUUID();
   const row = (
     await db.query(
@@ -702,3 +798,4 @@ export { lineChanges };
 
 submitEvolution.issueCreation = issueCreation;
 submitEvolution.consumeCreation = consumeCreation;
+submitEvolution.evaluateBots = evaluateBots;

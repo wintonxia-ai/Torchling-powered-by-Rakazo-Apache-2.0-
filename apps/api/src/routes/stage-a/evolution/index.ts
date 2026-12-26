@@ -12,6 +12,7 @@ import {
   disabled,
   drift,
   EvolutionError,
+  evolutionKinds,
   evolutionPersonalHome,
   evolutionRollout,
   evolutionTeam,
@@ -24,6 +25,8 @@ import { transact } from "../../../torchling/stage-a-composition/status.js";
 import type { Facts } from "./audit.js";
 import { capture, facts, verifyPublished, versionFields } from "./audit.js";
 import { prepareCharter } from "./charter-apply.js";
+import type { EvalResource } from "./eval.js";
+import { evalBodyLimit, evalResponse } from "./eval.js";
 import { prepareMember } from "./member-apply.js";
 import { metaContext, metaPreview } from "./meta-confirm.js";
 import { prepareOrganization } from "./org-create-apply.js";
@@ -243,7 +246,7 @@ async function readOnly(
           [z.uuid().parse(c.req.param("id"))],
         )
       ).rows[0];
-      if (!row)
+      if (!row || !evolutionKinds.includes(row.kind))
         throw personal && t.epoch !== "1"
           ? revokedAdmin()
           : personal && !t.admin
@@ -282,7 +285,7 @@ async function readOnly(
     )
       throw new EvolutionError(400, "INVALID_SCOPE", "请指定目标组织或主会话。");
     const kinds = history
-      ? []
+      ? evolutionKinds
       : (await evolutionRollout(db, scope, personal ? null : t.id, policies)).filter(
           (k) => k !== "enterprise_standard" || t.admin,
         );
@@ -293,13 +296,13 @@ async function readOnly(
         (t.admin ? "" : " AND kind<>'enterprise_standard'")
       : "scope_kind='ai_org' AND ai_org_id=$1::uuid";
     const where = ` FROM torchling_governance.a_evolution_proposals p WHERE ${match} AND proposer_bot_id=$2 AND thread_id=$3 AND
- (($4::boolean AND state<>'pending') OR (NOT $4 AND state='pending' AND expires_at>clock_timestamp() AND kind=ANY($5::text[])))`;
+ kind = ANY($5::text[]) AND (($4::boolean AND state<>'pending') OR (NOT $4 AND state='pending' AND expires_at>clock_timestamp()))`;
     const total = Number((await db.query("SELECT count(*) AS total" + where, keys)).rows[0]?.total);
     const page = (
       await db.query<Stored>(
         "SELECT p.*" +
           where +
-          ` AND ($6::uuid IS NULL OR (created_at,id)<(SELECT created_at,id FROM torchling_governance.a_evolution_proposals WHERE id=$6::uuid AND ${match}))
+          ` AND ($6::uuid IS NULL OR (created_at,id)<(SELECT created_at,id FROM torchling_governance.a_evolution_proposals WHERE id=$6::uuid AND ${match} AND kind = ANY($5::text[])))
  ORDER BY created_at DESC,id DESC LIMIT $7`,
         [...keys, q.cursor ?? null, q.limit + 1],
       )
@@ -626,7 +629,7 @@ async function locked(
 async function respond(
   c: Context,
   config: Options,
-  action: "preview" | "confirm" | "reject" | "history" | "record" | "list",
+  action: "preview" | "confirm" | "reject" | "history" | "record" | "list" | EvalResource,
 ) {
   c.header("Cache-Control", "private, no-store");
   const req = c.req.raw;
@@ -656,6 +659,8 @@ async function respond(
       botId: "evolution",
       channel: "native",
     };
+    if (action === "cases" || action === "runs" || action === "summary")
+      return await evalResponse(c, config.pool, scope, session.sessionId, config.policies, action);
     if (action === "record" || action === "list" || action === "history")
       return c.json(await readOnly(c, config, session, scope, action));
     const id = z.uuid().parse(c.req.param("id"));
@@ -706,6 +711,11 @@ export const evolutionBase = "/api/v1/torchling/stage-a/evolution-proposals";
 export function mountEvolutionProposals(app: Hono, config: Options) {
   registerEnterprisePool(config.org, config.evolutionPool);
   const base = evolutionBase;
+  for (const resource of ["cases", "runs", "summary"] as const) {
+    const path = `${base}/eval/${resource}`;
+    app.get(path, (c) => respond(c, config, resource));
+    if (resource !== "summary") app.post(path, evalBodyLimit, (c) => respond(c, config, resource));
+  }
   app.get(base, (c) => respond(c, config, "list"));
   app.get(base + "/history", (c) => respond(c, config, "history"));
   for (const action of ["record", "preview"] as const)

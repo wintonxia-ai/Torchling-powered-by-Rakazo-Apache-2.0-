@@ -4,6 +4,7 @@ import { enterpriseNormDesigner, governanceSkillCatalog } from "@rakazo/contract
 import { buildSkillMd } from "@rakazo/core";
 import type { EvolutionDB } from "../evolution/rollout.js";
 import { evolutionRollout } from "../evolution/rollout.js";
+import type { SkillBinding } from "./skill-projection.js";
 
 export const platformReadonly = Object.freeze({
   ok: false,
@@ -18,8 +19,13 @@ export function isPlatformSkill(id: unknown, source?: unknown) {
     normalized === enterpriseNormDesigner.id
   );
 }
-export function governanceSkill(skill: string, name: string, shortPurpose: string, guide: string) {
-  if (!guide.trim()) throw Error("平台技能正文不能为空");
+export function governanceSkill(
+  skill: string,
+  name: string,
+  shortPurpose: string | undefined,
+  guide: string,
+) {
+  if (!shortPurpose?.trim() || !guide.trim()) throw Error("平台技能用途和正文不能为空");
   const body = buildSkillMd({ name, description: shortPurpose, body: guide });
   return Object.freeze({
     skill,
@@ -31,7 +37,10 @@ export function governanceSkill(skill: string, name: string, shortPurpose: strin
     version: createHash("sha256").update(body, "utf8").digest("hex"),
   });
 }
-export const PLATFORM_DEFAULT_GOVERNANCE_SKILLS = Object.freeze(
+// Readable projections mix these guides with ordinary business skills.
+export const PLATFORM_DEFAULT_GOVERNANCE_SKILLS: readonly Readonly<
+  SkillBinding & { shortPurpose?: string }
+>[] = Object.freeze(
   governanceSkillCatalog.map(({ skill, name, shortPurpose, canonicalGuide }) =>
     governanceSkill(skill, name, shortPurpose, canonicalGuide),
   ),
@@ -83,10 +92,17 @@ export async function isEnterpriseStandardEvolutionEnabled(
   return rows[0]?.allowed_kinds?.includes("enterprise_standard") === true;
 }
 
+export const specialistHandoff =
+  "专业助手遇越权造物、建组或改规范请求，只输出《建组/治理建议草案》，列出目标、分工和所需权限。经内部协作单向移交主助手，生成一键跳转至主助手的确认卡，禁止循环转交。污点会话（tainted）禁止自动落库，须主人在干净会话重新核对并确认。";
+const governanceTriage =
+  "主助手建组前核验三条红线，是否需要红蓝对抗、物理权限隔离或超大上下文并行。均未命中时建议单助手挂 1–2 个业务技能，不把专业技能都装进主助手。命中时说明分席理由，交主人确认。\n" +
+  specialistHandoff;
+
 /** Index only. It never replaces a versioned document in the read ledger. */
 export const governanceRouter = governanceSkill(
   "platform:gov:router",
   "治理导航",
-  "用户明确提出治理请求后按需读取对应原件，变更须本人在确认卡核准。",
-  "仅按授权读取组织创建、成员、岗位六栏、章程、内部工作流或技能编写指南。提交变更须本人确认，工作单决策只走专用工具。",
+  "建组先分诊，专业助手越权请求移交主助手。按需读取原件，变更须本人在确认卡核准。",
+  "仅按授权读取组织创建、成员、岗位六栏、章程、内部工作流或技能编写指南。提交变更须本人确认，工作单决策只走专用工具。\n" +
+    governanceTriage,
 );
