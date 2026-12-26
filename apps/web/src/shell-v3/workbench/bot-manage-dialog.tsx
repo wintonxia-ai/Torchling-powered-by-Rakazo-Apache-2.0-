@@ -25,6 +25,7 @@ import { InstructionSettings } from "../../pages/shell/bots/instruction-settings
 import { HarnessControls } from "../../pages/torchling/permissions/GrokOrgPermissionsPanel";
 import { EvolutionProposalInbox } from "../../stage-a/evolution/EvolutionProposalInbox";
 import { usePersonalEvolutionAccess } from "../enterprise-access";
+import { BotDriveAccess } from "../file-spaces/BotDriveAccess";
 import { useKeepAliveActive } from "../KeepAliveHost";
 import { useWorkspace } from "../workspace-context";
 import type { BotMemoryRpc } from "./BotMemoryListCard";
@@ -480,6 +481,14 @@ export function BotSettingsDialog({
                 <BotSkillControlPanel space={bot.spaceId} botId={bot.id} hideOrgLink />
                 <BotApps bot={bot} />
                 <HarnessControls botId={bot.id} />
+                {bot.id && bot.spaceId ? (
+                  <BotDriveAccess
+                    botId={bot.id}
+                    spaceId={bot.spaceId}
+                    botName={bot.name}
+                    editable={editable}
+                  />
+                ) : null}
                 <details className="rounded-xl border bg-card/70 p-4">
                   <summary className="cursor-pointer text-body-sm font-medium">
                     工具级审批规则

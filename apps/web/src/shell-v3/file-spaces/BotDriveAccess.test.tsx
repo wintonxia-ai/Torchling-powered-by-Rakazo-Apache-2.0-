@@ -59,3 +59,30 @@ it("keeps local grants disabled until the two bots with the same name have verif
   expect(controls()[0]?.getAttribute("aria-label")).toContain("研发部");
   expect(request.mock.calls).toEqual([["members", { space: "local" }]]);
 });
+
+it("pins SpaceMembers to one bot and keeps the manage-file grant select", async () => {
+  overview.mockResolvedValue(roster("main"));
+  const request = vi.fn().mockResolvedValue({
+    targets: [
+      { id: "main", kind: "bot", name: "私人主助手", role: null },
+      { id: "other", kind: "bot", name: "其它助手", role: "access" },
+    ],
+  });
+  await act(async () =>
+    root.render(
+      <SpaceMembers
+        space={{ id: "local", kind: "private" } as Space}
+        request={request}
+        focusBotId="main"
+        focusBotName="私人主助手"
+      />,
+    ),
+  );
+  expect(dom.textContent).toContain("私人主助手");
+  expect(dom.textContent).not.toContain("其它助手");
+  expect(dom.querySelector('input[aria-label="查找私人 Bot"]')).toBeNull();
+  const control = dom.querySelector<HTMLButtonElement>('button[aria-label$="权限"]');
+  expect(control).toBeTruthy();
+  expect(dom.textContent).not.toContain("确认授予只读权限");
+  expect(request.mock.calls).toEqual([["members", { space: "local" }]]);
+});

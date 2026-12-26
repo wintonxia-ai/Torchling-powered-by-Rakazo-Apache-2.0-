@@ -1,9 +1,9 @@
-import { Button, Input, OptionSelect } from "@rakazo/ui-web";
+import { Button, Input, OptionSelect, SectionHeading } from "@rakazo/ui-web";
 import { useEffect, useState } from "react";
 import { useWorkspaceRoster } from "../../pages/auth/WorkspaceOverview";
 import { useWorkspace } from "../workspace-context";
-import type { Member, RequestFiles, Space } from "./client";
-import { failure } from "./client";
+import type { Directory, Member, RequestFiles, Space } from "./client";
+import { client, failure } from "./client";
 import { botLabels } from "./labels";
 
 const roles = [
@@ -11,7 +11,17 @@ const roles = [
   { value: "access", label: "只读" },
   { value: "manage", label: "管理文件" },
 ];
-export function SpaceMembers({ space, request }: { space: Space; request: RequestFiles }) {
+export function SpaceMembers({
+  space,
+  request,
+  focusBotId,
+  focusBotName,
+}: {
+  space: Space;
+  request: RequestFiles;
+  focusBotId?: string;
+  focusBotName?: string;
+}) {
   const roster = useWorkspaceRoster(useWorkspace().data.uid, "workspaces");
   const [targets, set] = useState<Member[]>([]);
   const [error, fail] = useState("");
@@ -20,14 +30,34 @@ export function SpaceMembers({ space, request }: { space: Space; request: Reques
     roster.spaces,
   );
   const params = new URLSearchParams(window.location.search);
-  const grantBot = params.get("disk") === space.id ? params.get("grantBot") : null;
+  const grantBot = focusBotId
+    ? null
+    : params.get("disk") === space.id
+      ? params.get("grantBot")
+      : null;
   const [q, search] = useState("");
   const [tick, refresh] = useState(0);
   useEffect(() => {
     void request<{ targets: Member[] }>("members", { space: space.id })
-      .then((r) => set(r.targets))
+      .then((r) => {
+        const rows = r.targets ?? [];
+        if (focusBotId && !rows.some((m) => m.kind === "bot" && m.id === focusBotId)) {
+          set([
+            ...rows,
+            {
+              id: focusBotId,
+              name: focusBotName?.trim() || "当前助手",
+              role: null,
+              kind: "bot",
+              officer: false,
+            },
+          ]);
+          return;
+        }
+        set(rows);
+      })
       .catch((e) => fail(failure(e)));
-  }, [request, space, tick]);
+  }, [request, space, tick, focusBotId, focusBotName]);
   const save = async (m: Member, role: string) => {
     try {
       fail("");
@@ -42,12 +72,14 @@ export function SpaceMembers({ space, request }: { space: Space; request: Reques
       {space.kind === "private" && (
         <p>仅本人可用。可逐台授权私人 Bot，从新对话回合生效，撤销后立即停止访问。</p>
       )}
-      <Input
-        aria-label={space.kind === "private" ? "查找私人 Bot" : "查找同事、部门和 Bot"}
-        placeholder={space.kind === "private" ? "查找私人 Bot" : "查找同事、部门和 Bot"}
-        value={q}
-        onChange={(e) => search(e.target.value)}
-      />
+      {!focusBotId && (
+        <Input
+          aria-label={space.kind === "private" ? "查找私人 Bot" : "查找同事、部门和 Bot"}
+          placeholder={space.kind === "private" ? "查找私人 Bot" : "查找同事、部门和 Bot"}
+          value={q}
+          onChange={(e) => search(e.target.value)}
+        />
+      )}
       {error && <p role="alert">{error}</p>}
       <div className="max-h-96 overflow-auto">
         {roster.error && (
@@ -56,9 +88,10 @@ export function SpaceMembers({ space, request }: { space: Space; request: Reques
           </Button>
         )}
         {targets
-          .filter(
-            (m) => m.name.includes(q) && (!grantBot || (m.kind === "bot" && m.id === grantBot)),
-          )
+          .filter((m) => {
+            if (focusBotId) return m.kind === "bot" && m.id === focusBotId;
+            return m.name.includes(q) && (!grantBot || (m.kind === "bot" && m.id === grantBot));
+          })
           .map((m) => (
             <div key={m.kind + m.id} className="flex items-center gap-2 border-b py-2">
               <span className="text-label text-muted-foreground">
@@ -102,5 +135,70 @@ export function SpaceMembers({ space, request }: { space: Space; request: Reques
           ))}
       </div>
     </div>
+  );
+}
+
+export function BotDriveAccess({
+  botId,
+  spaceId,
+  botName,
+  editable,
+}: {
+  botId: string;
+  spaceId: string;
+  botName: string;
+  editable: boolean;
+}) {
+  const [disk, setDisk] = useState<Space>();
+  const [request, setRequest] = useState<RequestFiles>();
+  const [error, fail] = useState("");
+  const [ready, setReady] = useState(false);
+  const allowed = Boolean(editable && botId.trim() && spaceId.trim());
+  useEffect(() => {
+    if (!allowed) return;
+    const abort = new AbortController();
+    const send = client(abort.signal, spaceId);
+    fail("");
+    setDisk(undefined);
+    setRequest(undefined);
+    setReady(false);
+    void send<Directory>("catalog")
+      .then((data) => {
+        abort.signal.throwIfAborted();
+        const found = data.spaces.find(
+          (space) => space.kind === "private" && space.native === spaceId && space.authority,
+        );
+        if (!found) {
+          fail("当前没有可管理的私人微盘。");
+          return;
+        }
+        setDisk(found);
+        setRequest(() => send);
+      })
+      .catch((e) => {
+        if (!abort.signal.aborted) fail(failure(e));
+      })
+      .finally(() => {
+        if (!abort.signal.aborted) setReady(true);
+      });
+    return () => abort.abort();
+  }, [allowed, spaceId]);
+  if (!allowed) return null;
+  return (
+    <section
+      aria-label="空间微盘访问权限"
+      data-testid="bot-drive-access"
+      className="space-y-3 rounded-xl border bg-card/70 p-4"
+    >
+      <SectionHeading variant="label">空间微盘访问权限</SectionHeading>
+      <p className="text-caption text-muted-foreground">
+        勾选「管理文件」后，该助手可在新对话回合写入本人私人微盘。撤销后立即停止访问。
+      </p>
+      {error && <p role="alert">{error}</p>}
+      {!ready && !error ? <p role="status">正在读取空间微盘权限…</p> : null}
+      {disk && request ? (
+        <SpaceMembers space={disk} request={request} focusBotId={botId} focusBotName={botName} />
+      ) : null}
+    </section>
   );
 }
