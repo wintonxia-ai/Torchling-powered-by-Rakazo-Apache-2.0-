@@ -561,7 +561,9 @@ it.each([
           ? "登录状态已失效"
           : "该共享文件或岗位已不可用",
     );
-    expect(host.textContent).not.toContain("重试");
+    expect(
+      [...host.querySelectorAll("button")].some((button) => button.textContent?.trim() === "重试"),
+    ).toBe(false);
     expect(host.textContent).not.toContain("模拟资料.pdf");
   });
   expect(request.mock.calls[2]?.[1]?.method).toBe(method);
@@ -1060,6 +1062,35 @@ it("aborts the consent backoff as soon as the selected bot changes", async () =>
   expect(signal?.aborted).toBe(true);
   expect(request.mock.calls.filter(([url]) => String(url).endsWith("/consent"))).toHaveLength(1);
   expect(toast.error).not.toHaveBeenCalled();
+});
+it("labels a project assistant and keeps the read-only guide without public files tabs", async () => {
+  request.mockResolvedValueOnce(
+    Response.json({
+      ...allowed,
+      representative: false,
+      project: true,
+      guide: {
+        description: "协助推进本项目交付",
+        color: "blue",
+        avatarSet: "rakazo",
+        responsibilities: "查询本项目微盘并创建任务",
+        collaboration: "",
+        example: "",
+        revision: 0,
+        canEdit: false,
+        canManageReaders: false,
+      },
+    }),
+  );
+  await show("proj-bot", "member", true, "qa-proj", "qa-proj");
+  expect(host.textContent).toContain("项目助手");
+  expect(host.textContent).not.toContain("私聊");
+  expect(host.querySelector('[data-slot="badge"]')?.textContent ?? host.textContent).toContain(
+    "项目助手",
+  );
+  expect(host.textContent).toContain("岗位介绍");
+  expect(host.textContent).not.toContain("共享文件");
+  expect(host.querySelector("img,svg")).toBeTruthy();
 });
 it("shows a specific reason and regeneration for every authorized failed turn", async () => {
   const reasons = {

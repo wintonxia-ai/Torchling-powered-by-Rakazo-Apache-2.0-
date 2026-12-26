@@ -1,5 +1,5 @@
 import { BotAvatar, Button } from "@rakazo/ui-web";
-import { Building2, ChevronDown, ChevronRight, ExternalLink, Plus, Star } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, Plus, Star } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { BotPreview } from "./bot-preview";
@@ -13,6 +13,7 @@ function groupId(c: Card, publicBotIds?: ReadonlySet<string>) {
   if (c.mode === "public" || publicBotIds?.has(c.botId)) return PUBLIC_BOTS_GROUP_ID;
   if (c.teamId) return `team/${c.teamId}`;
   if (c.mode === "private") return "personal";
+  if (c.mode === "project") return `work/${c.spaceId}`;
   return `work/${c.business ?? c.spaceId}`;
 }
 
@@ -47,6 +48,14 @@ export function directoryGroups(roster: Roster, term: string) {
     group.cards.push(c);
     groups.set(id, group);
   }
+  const projectBots = roster.projectBots ?? [];
+  for (const c of projectBots) {
+    if (mergedPublicBotIds.has(c.botId) || supervisionByBotId.has(c.botId)) continue;
+    const id = `work/${c.spaceId}`;
+    const group = groups.get(id) ?? { id, name: c.workspace ?? "项目空间", cards: [] };
+    group.cards.push(c);
+    groups.set(id, group);
+  }
   groups.set("personal", {
     id: "personal",
     name: roster.personal[0]?.workspace ?? "私人空间",
@@ -56,7 +65,7 @@ export function directoryGroups(roster: Roster, term: string) {
     const id = `team/${team.teamId}`;
     groups.set(id, {
       id,
-      name: team.bots[0]?.workspace ?? `${team.name.replace(/^我的/u, "")}的工作空间`,
+      name: team.bots[0]?.workspace ?? team.name.replace(/^我的/u, ""),
       cards: team.bots,
     });
   }
@@ -176,9 +185,6 @@ export function AvatarGrid({
                   toggle(folded ? hidden.filter((key) => key !== id) : [...hidden, id])
                 }
               >
-                {isPublicGroup && (
-                  <Building2 aria-hidden="true" className="size-3.5 shrink-0 text-tone-gold" />
-                )}
                 <span className="truncate font-medium" title={name}>
                   {highlight(name, term)}
                 </span>

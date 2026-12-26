@@ -47,12 +47,14 @@ function PublicBotWorkbenchView({
   bot,
   goalContext,
   openMenu,
+  badge,
 }: {
   uid: string;
   admin: boolean;
   bot: PublicBot;
   goalContext: boolean;
   openMenu: () => void;
+  badge?: string;
 }) {
   const [drawer, setDrawer] = useState(false);
   const [blocked, setBlocked] = useState(false);
@@ -93,7 +95,7 @@ function PublicBotWorkbenchView({
               {bot.name}
             </p>
             <div className="flex flex-wrap items-center gap-1.5">
-              <Badge variant="violet">公共 Bot</Badge>
+              <Badge variant="violet">{badge ?? (bot.projectId ? "项目助手" : "公共 Bot")}</Badge>
               <span className="inline-flex items-center gap-1 text-caption text-muted-foreground">
                 <span aria-hidden className="size-2 rounded-full bg-tone-jade" />
                 在线
@@ -392,8 +394,11 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
     });
     return {
       ...fresh,
-      supervision: fresh.supervision.filter((card) => states.get(card.botId) === "active"),
+      supervision: fresh.supervision
+        .filter((card) => states.get(card.botId) === "active")
+        .map(rename),
       publicBots: activePublicBots.map(publicBotCard),
+      projectBots: (fresh.projectBots ?? []).map(rename),
       personal: fresh.personal.map(rename),
       organizations: fresh.organizations.map((t) => ({ ...t, bots: t.bots.map(rename) })),
     };
@@ -406,6 +411,16 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
     states,
     activePublicBots,
   ]);
+  const requestedProjectBotId = params.get("projectBot")?.trim() || undefined;
+  const requestedProjectSpaceId = params.get("spaceId")?.trim() || undefined;
+  const selectedProjectBot = useMemo(() => {
+    if (!requestedProjectBotId || !roster) return undefined;
+    return (roster.projectBots ?? []).find(
+      (card) =>
+        card.botId === requestedProjectBotId &&
+        (!requestedProjectSpaceId || card.spaceId === requestedProjectSpaceId),
+    );
+  }, [requestedProjectBotId, requestedProjectSpaceId, roster]);
   const requestedPublicBotId = params.get("publicBot")?.trim() || undefined;
   const selectedPublicBot = useMemo(
     () =>
@@ -452,18 +467,24 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
     pathname === "/w/workbench" || pathname === "/w/workbench/" ? selectPublicBot : undefined;
   const creation = usePrivateBotCreation(roster?.personal[0]?.avatarSet, () => setOpen(false));
   const card =
-    roster && !assignmentUnavailable && !waitingPublicBot
+    roster && !assignmentUnavailable && !waitingPublicBot && !selectedProjectBot
       ? selectCard(
           roster,
           activeSpaceId,
           botId ?? params.get("privateBot") ?? rememberedBot,
           assignmentId,
           selectedPublicBot?.id,
+          requestedProjectBotId,
         )
-      : undefined;
+      : selectedProjectBot;
   const spaceId = card?.spaceId || activeSpaceId;
   const rpc = useMemo(() => createSpaceRpc(spaceId), [spaceId]);
-  const target = selectedPublicBot?.id ?? card?.assignmentId ?? card?.botId ?? groupId;
+  const target =
+    selectedProjectBot?.botId ??
+    selectedPublicBot?.id ??
+    card?.assignmentId ??
+    card?.botId ??
+    groupId;
   useEffect(() => {
     if (!roster) return;
     const available = new Set(
@@ -516,6 +537,7 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
                   ...roster.supervision,
                   ...roster.organizations.flatMap((t) => t.bots),
                   ...(roster.publicBots ?? []),
+                  ...(roster.projectBots ?? []),
                 ].reduce((n, b) => n + b.unread, 0)
               : 0
           }
@@ -544,12 +566,33 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
             <AiOrgInternalWorkflowPanel teamId={card.teamId} spaceId={card.spaceId} compact />
           )}
           <ErrorBoundary
-            key={JSON.stringify([uid, selectedPublicBot ? "public" : spaceId, target])}
+            key={JSON.stringify([
+              uid,
+              selectedProjectBot ? "project" : selectedPublicBot ? "public" : spaceId,
+              target,
+            ])}
             fallback={<SectionLoadFailed />}
           >
             <Suspense fallback={loading}>
               {waitingPublicBot ? (
                 loading
+              ) : selectedProjectBot ? (
+                <PublicBotWorkbenchView
+                  key={selectedProjectBot.botId}
+                  uid={uid}
+                  admin={data.admin === true}
+                  bot={{
+                    id: selectedProjectBot.botId,
+                    name: selectedProjectBot.name,
+                    projectId: selectedProjectBot.spaceId,
+                    color: selectedProjectBot.color,
+                    avatarSet: selectedProjectBot.avatarSet,
+                    summary: selectedProjectBot.preview,
+                  }}
+                  badge="项目助手"
+                  goalContext={params.has("goalId")}
+                  openMenu={openMenu}
+                />
               ) : selectedPublicBot ? (
                 <PublicBotWorkbenchView
                   key={selectedPublicBot.id}

@@ -19,6 +19,7 @@ import type { ReactNode } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { TorchlingModal } from "../../../../components/TorchlingModal";
 import { useEventListener } from "../../../../lib/use-event-listener";
+import { useWorkspace } from "../../../../shell-v3/workspace-context";
 import { labels } from "../Builder";
 import type { Inspect } from "./FlowCanvas";
 import { ink, paper } from "./FlowCanvas";
@@ -304,6 +305,7 @@ function NodeEditor({
   apply,
 }: Props & { current?: Node; design: Design }) {
   const { graph } = design;
+  const workspaceSpaces = useWorkspace().data.spaces;
   const [n, change] = useState<Node | undefined>(
     () =>
       current ??
@@ -343,6 +345,11 @@ function NodeEditor({
         ),
     );
   const isolated = !graph.edges.some((e) => e.fromNodeId === n.nodeId || e.toNodeId === n.nodeId);
+  const spacePrefix = (entry: Space) => {
+    if (entry.spaceKind === "ai_org") return "「AI 组织」";
+    const kind = workspaceSpaces.find((space) => space.id === entry.spaceId)?.kind;
+    return kind === "project" ? "「项目空间」" : "「共享空间」";
+  };
   return (
     <FieldGroup className="gap-5">
       <Labeled title="节点名称">
@@ -361,7 +368,7 @@ function NodeEditor({
             ...(!space ? [{ value: n.spaceId, label: spaceLabel(n) }] : []),
             ...spaces.map((s) => ({
               value: s.spaceId,
-              label: (s.spaceKind === "ai_org" ? "「AI 组织」" : "「共享空间」") + label(s.name),
+              label: spacePrefix(s) + label(s.name),
               disabled: forbidden(s.spaceId),
             })),
           ]}

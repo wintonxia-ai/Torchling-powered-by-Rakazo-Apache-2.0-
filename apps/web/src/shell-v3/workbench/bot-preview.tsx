@@ -47,7 +47,8 @@ export function BotPreview({
     // Stay next to the tile while extending beyond even a fully widened directory.
     const left = Math.max(tile.right + 6, bounds.right + 64 - width);
     popup.style.left = `${clamp(left, window.innerWidth - width)}px`;
-    popup.style.top = `${clamp(tile.top + (tile.height - height) / 2, window.innerHeight - height)}px`;
+    const maxTop = Math.max(8, window.innerHeight - height - 104);
+    popup.style.top = `${Math.max(8, Math.min(tile.top + (tile.height - height) / 2, maxTop))}px`;
   };
   useLayoutEffect(() => {
     const popup = ref.current;
@@ -59,7 +60,8 @@ export function BotPreview({
     return () => observer.disconnect();
   }, [anchor, visible]);
   useEventListener(slotActive ? window : null, "resize", position);
-  useEventListener(slotActive ? window : null, "scroll", position, true);
+  useEventListener(slotActive ? window : null, "scroll", dismiss, true);
+  useEventListener(slotActive ? window : null, "pointerdown", dismiss);
   useEventListener(slotActive ? window : null, "blur", dismiss);
   useEventListener(slotActive ? window : null, "keydown", (e) => {
     if (e.key === "Escape") dismiss();

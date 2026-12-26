@@ -61,6 +61,22 @@ it("keeps a long selected label in a shrinkable block with ellipsis", async () =
   }
 });
 
+it("opens as a non-modal menu above dialog stacking", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<Harness />));
+    await act(async () => document.querySelector<HTMLElement>('[role="combobox"]')?.click());
+    const popup = document.querySelector('[data-slot="select-content"]');
+    expect(popup?.className).toContain("z-[80]");
+    expect(popup?.closest("[data-slot='select-content']")).toBeTruthy();
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});
+
 it("shows and picks an option whose value is empty", async () => {
   const container = document.createElement("div");
   document.body.append(container);

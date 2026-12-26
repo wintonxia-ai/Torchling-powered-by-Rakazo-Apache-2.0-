@@ -44,12 +44,18 @@ vi.mock("../../pages/shell/chat/CompanyPrivateChat", () => ({
     bot,
     name,
     headerActions,
+    projectId,
   }: {
     bot: string;
     name: string;
     headerActions?: React.ReactNode;
+    projectId?: string;
   }) => (
-    <div data-testid="mock-company-private-chat" data-bot-id={bot}>
+    <div
+      data-testid="mock-company-private-chat"
+      data-bot-id={bot}
+      data-project-id={projectId ?? ""}
+    >
       <span>{name}</span>
       {headerActions}
     </div>
@@ -451,5 +457,65 @@ describe("Workbench collapsible enterprise public bots", () => {
     expect(
       el.querySelector('[data-testid="mock-company-private-chat"]')?.getAttribute("data-bot-id"),
     ).toBe("pub-1");
+  });
+
+  it("shows member project assistants after public bots and opens the project workbench view", async () => {
+    workspaceState.data = {
+      uid: "yi",
+      admin: false,
+      spaces: [
+        { id: "home", kind: "private", name: "私人空间" },
+        { id: "qa-proj", kind: "project", name: "[QA-PROJ] 储能交付" },
+      ],
+      people: [],
+      bots: [{ id: "priv-1", name: "Torchling · yi", isMain: true }],
+      publicBots: [{ id: "pub-1", name: "综合副驾" }],
+      posts: [],
+    };
+    serviceStatusState.states = new Map([["pub-1", "active"]]);
+    await mount({
+      uid: "yi",
+      personal: [makeCard({ botId: "priv-1", name: "Torchling · yi" })],
+      supervision: [],
+      organizations: [],
+      projectBots: [
+        makeCard({
+          mode: "project",
+          botId: "proj-1",
+          name: "储能交付项目助手",
+          spaceId: "qa-proj",
+          workspace: "[QA-PROJ] 储能交付的工作空间",
+          label: "项目助手",
+          leader: false,
+        }),
+      ],
+    });
+    await act(async () =>
+      vi.waitFor(() => expect(el.querySelector('[data-bot="proj-1"]')).toBeTruthy()),
+    );
+    const headings = [...el.querySelectorAll("section[aria-label]")].map((node) =>
+      node.getAttribute("aria-label"),
+    );
+    expect(headings.indexOf("企业公共 Bot")).toBeLessThan(headings.indexOf("[QA-PROJ] 储能交付"));
+    expect(headings.indexOf("[QA-PROJ] 储能交付")).toBeLessThan(headings.indexOf("私人空间"));
+    expect(el.textContent).not.toContain("的工作空间");
+    const link = el.querySelector<HTMLAnchorElement>('[data-bot="proj-1"]')!;
+    expect(link.getAttribute("href")).toBe("/w/workbench?projectBot=proj-1&spaceId=qa-proj");
+    await act(async () => link.click());
+    expect(el.querySelector('[data-testid="location-probe"]')?.textContent).toBe(
+      "/w/workbench?projectBot=proj-1&spaceId=qa-proj",
+    );
+    expect(
+      el.querySelector('[data-testid="mock-company-private-chat"]')?.getAttribute("data-bot-id"),
+    ).toBe("proj-1");
+    expect(
+      el
+        .querySelector('[data-testid="mock-company-private-chat"]')
+        ?.getAttribute("data-project-id"),
+    ).toBe("qa-proj");
+    expect(el.querySelector('[data-testid="public-bot-detail-name"]')?.textContent).toBe(
+      "储能交付项目助手",
+    );
+    expect(el.textContent).toContain("项目助手");
   });
 });

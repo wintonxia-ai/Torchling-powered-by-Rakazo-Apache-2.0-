@@ -90,20 +90,34 @@ export function TorchlingHome() {
       const space = data.spaces.find((s) => s.id === activeSpaceId);
       const selected = params.get("privateBot");
       const selectedPublic = params.get("publicBot");
+      const selectedProject = params.get("projectBot");
+      const legalProjectBot =
+        selectedProject !== null &&
+        params.getAll("projectBot").length === 1 &&
+        Boolean(selectedProject.trim()) &&
+        selectedPublic === null &&
+        selected === null &&
+        !botId &&
+        !groupId &&
+        !projectId &&
+        !["bot", "project", "publicId", "projectId"].some((key) => params.has(key));
       const target = botId ?? selected;
       if (
-        projectId ||
-        space?.kind === "project" ||
-        ["bot", "projectBot", "project", "publicId", "projectId"].some((key) => params.has(key)) ||
-        params.getAll("privateBot").length > 1 ||
-        params.getAll("publicBot").length > 1 ||
-        (selectedPublic !== null && Boolean(botId || selected || groupId)) ||
-        (botId && selected && selected !== botId) ||
-        (target && data.publicBots.some((b) => b.id === target)) ||
-        (space?.kind === "private" &&
-          target &&
-          target !== "main" &&
-          !data.bots.some((b) => b.id === target))
+        !legalProjectBot &&
+        (projectId ||
+          space?.kind === "project" ||
+          ["bot", "projectBot", "project", "publicId", "projectId"].some((key) =>
+            params.has(key),
+          ) ||
+          params.getAll("privateBot").length > 1 ||
+          params.getAll("publicBot").length > 1 ||
+          (selectedPublic !== null && Boolean(botId || selected || groupId)) ||
+          (botId && selected && selected !== botId) ||
+          (target && data.publicBots.some((b) => b.id === target)) ||
+          (space?.kind === "private" &&
+            target &&
+            target !== "main" &&
+            !data.bots.some((b) => b.id === target)))
       )
         return (
           <p role="status" className="m-auto p-6 text-body-sm">

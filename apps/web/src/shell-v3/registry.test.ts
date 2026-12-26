@@ -7,6 +7,7 @@ import {
   capabilities,
   files,
   legacyWorkspaceTarget,
+  retiredSpaceTarget,
   tasks,
   workspaceRoute,
 } from "./registry";
@@ -77,9 +78,18 @@ it.each([
   ["/w/docs", "space/docs"],
   ["/w/docs/nonexistent-qa-948", "space/docs"],
   ["/torchling/docs/nonexistent-qa-948", "space/docs"],
+  ["/w/spaces", "space/all"],
+  ["/w/spaces/", "space/all"],
+  ["/torchling/spaces", "space/all"],
 ])("resolves %s without adding another navigation root", (path, target) => {
   const url = new URL(path, "http://localhost");
   expect(workspaceRoute(url.pathname, url.searchParams)).toBe(target);
+});
+
+it("redirects the retired plural spaces path to the all-spaces matrix", () => {
+  expect(retiredSpaceTarget("/w/spaces")).toBe("/w/space/all");
+  expect(retiredSpaceTarget("/torchling/spaces/extra")).toBe("/w/space/all");
+  expect(retiredSpaceTarget("/w/space/drive")).toBe("/w/space/board");
 });
 
 it("retains the Phase 0 embedded entry groups and settings boundary", () => {
@@ -90,7 +100,7 @@ it("retains the Phase 0 embedded entry groups and settings boundary", () => {
     "AI 组织模板",
   ]);
   expect(files.map((item) => item[1])).toEqual(["全部文件", "我创建的"]);
-  expect(tasks.map((item) => item[1])).toEqual(["任务", "目标管理", "工作流", "会议与决议"]);
+  expect(tasks.map((item) => item[1])).toEqual(["任务", "目标管理", "工作流", "决议与评审"]);
   expect(capabilities.map((item) => item[1])).toEqual([
     "技能中心",
     "应用中心",

@@ -9,7 +9,7 @@ import {
   toast,
 } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 type Person = { name: string; id: string };
@@ -76,6 +76,10 @@ export function QuickForm({
     })) ?? [];
   const allowed = options.data?.bots.filter((b) => b.executable) ?? [];
   const advisory = options.data?.bots.filter((b) => !b.executable) ?? [];
+  useEffect(() => {
+    if (!options.isSuccess) return;
+    if (bot && !allowed.some((entry) => entry.id === bot)) setBot("");
+  }, [allowed, bot, options.isSuccess]);
   const selected = allowed.find((b) => b.id === bot);
   const save = useSave({
     save: () =>

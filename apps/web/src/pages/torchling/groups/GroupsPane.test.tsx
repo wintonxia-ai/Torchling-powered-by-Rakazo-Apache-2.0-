@@ -65,7 +65,7 @@ vi.mock("@rakazo/ui-web", () => ({
   toast: { error: vi.fn() },
 }));
 
-import { GroupsPane } from "./GroupsPane";
+import { CreateGroupDialog, GroupsPane } from "./GroupsPane";
 import { refreshHead } from "./live";
 
 const request = vi.fn<typeof fetch>();
@@ -823,3 +823,57 @@ it.each([
     expect(field.value.includes("@岗位3")).toBe(!disabled);
   },
 );
+
+it("keeps three columns in a project space and pins the project assistant first", async () => {
+  request.mockResolvedValueOnce(
+    Response.json({
+      spaceKind: "project",
+      humans: [{ id: "u3", name: "王芳" }],
+      bots: [
+        { id: "proj", name: "本项目助手甲", botKind: "project" },
+        { id: "pub", name: "公共岗乙", botKind: "public" },
+        { id: "priv", name: "私人丙", botKind: "private" },
+      ],
+    }),
+  );
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <CreateGroupDialog uid="u1" spaceId="qa-proj" onClose={() => {}} onCreated={() => {}} />
+      </QueryClientProvider>,
+    ),
+  );
+  await flush();
+  expect(container.textContent).toContain("项目助手与公共岗");
+  expect(container.textContent).not.toContain("本组织 Bot");
+  const middle = [...container.querySelectorAll("h3")].find((node) =>
+    node.textContent?.includes("项目助手与公共岗"),
+  )?.parentElement;
+  const labels = [...(middle?.querySelectorAll("button") ?? [])].map((node) => node.textContent);
+  expect(labels[0]).toContain("本项目助手甲");
+  expect(labels[0]).toContain("本项目助手");
+  expect(labels[1]).toContain("公共岗乙");
+  expect(container.textContent).toContain("同事");
+  expect(container.textContent).toContain("我的私人 Bot");
+});
+
+it("keeps the single-column AI organization seat list", async () => {
+  request.mockResolvedValueOnce(
+    Response.json({
+      spaceKind: "ai-organization",
+      humans: [],
+      bots: [{ id: "seat", name: "组织席位", botKind: "project" }],
+    }),
+  );
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <CreateGroupDialog uid="u1" spaceId="ai" onClose={() => {}} onCreated={() => {}} />
+      </QueryClientProvider>,
+    ),
+  );
+  await flush();
+  expect(container.textContent).toContain("本组织 Bot");
+  expect(container.textContent).toContain("组织席位");
+  expect(container.textContent).not.toContain("项目助手与公共岗");
+});

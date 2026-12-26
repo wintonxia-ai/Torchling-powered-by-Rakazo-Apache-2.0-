@@ -421,11 +421,13 @@ function ChatHeader({
   headerActions,
   guide,
   representative,
+  projectId,
   children,
   tabs,
 }: ChatProps & {
   guide?: PublicGuide | null;
   representative?: boolean;
+  projectId?: string;
   children?: ReactNode;
   tabs?: ReactNode;
 }) {
@@ -435,14 +437,19 @@ function ChatHeader({
         <Button className="md:hidden" variant="ghost" size="sm" onClick={openMenu}>
           空间
         </Button>
-        {guide && (
-          <BotAvatar color={guide.color} avatarSet={guide.avatarSet} identity={bot} size={32} />
+        {(guide || projectId) && (
+          <BotAvatar
+            color={guide?.color ?? "teal"}
+            avatarSet={guide?.avatarSet ?? "rakazo"}
+            identity={bot}
+            size={32}
+          />
         )}
         <SectionHeading as="h2" variant="title" className="min-w-0 break-words">
           {name}
         </SectionHeading>
         <Badge variant="violet" className="me-auto">
-          {representative ? "岗位对话" : "私聊"}
+          {projectId ? "项目助手" : representative ? "岗位对话" : "私聊"}
         </Badge>
         {children}
         {headerActions}
@@ -787,8 +794,10 @@ function ActiveChat({
         headerActions={headerActions}
         guide={guide}
         representative={representative}
+        projectId={projectId}
         tabs={
-          guide && (
+          guide &&
+          !projectId && (
             <nav
               aria-label="岗位工作区"
               className="mx-auto flex max-w-4xl gap-1 overflow-x-auto px-4 pb-2"

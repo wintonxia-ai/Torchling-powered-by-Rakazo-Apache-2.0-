@@ -9,7 +9,7 @@ export type Card = {
   workspace?: string;
   business?: string;
   canInspect?: boolean;
-  mode: "private" | "supervision" | "organization" | "public";
+  mode: "private" | "supervision" | "organization" | "public" | "project";
   botId: string;
   name: string;
   spaceId: string;
@@ -31,6 +31,7 @@ export type Roster = {
   personal: Card[];
   supervision: Card[];
   publicBots?: Card[];
+  projectBots?: Card[];
   organizations: { teamId: string; name: string; spaceId: string; bots: Card[] }[];
 };
 export const DeskContext = createContext<{
@@ -45,6 +46,9 @@ export const DeskContext = createContext<{
 } | null>(null);
 export function publicBotDestination(botId: string) {
   return `/w/workbench?${new URLSearchParams({ publicBot: botId })}`;
+}
+export function projectBotDestination(botId: string, spaceId: string) {
+  return `/w/workbench?${new URLSearchParams({ projectBot: botId, spaceId })}`;
 }
 export function publicBotCard(bot: PublicBot): Card {
   return {
@@ -70,6 +74,7 @@ export function publicBotCard(bot: PublicBot): Card {
 export function destination(c: Card) {
   if (c.assignmentId) return `/w/workbench/supervision/${encodeURIComponent(c.assignmentId)}`;
   if (c.mode === "public") return publicBotDestination(c.botId);
+  if (c.mode === "project") return projectBotDestination(c.botId, c.spaceId);
   return `/app/${encodeURIComponent(c.botId)}?${new URLSearchParams({ spaceId: c.spaceId })}`;
 }
 export function selectCard(
@@ -78,11 +83,13 @@ export function selectCard(
   bot?: string,
   assignment?: string,
   publicBot?: string,
+  projectBot?: string,
 ) {
   if (assignment)
     return [...list.supervision, ...list.organizations.flatMap((t) => t.bots)].find(
       (c) => c.assignmentId === assignment,
     );
+  if (projectBot) return list.projectBots?.find((c) => c.botId === projectBot);
   if (publicBot) {
     const matchedPublic = list.publicBots?.find((c) => c.botId === publicBot);
     if (matchedPublic) return matchedPublic;

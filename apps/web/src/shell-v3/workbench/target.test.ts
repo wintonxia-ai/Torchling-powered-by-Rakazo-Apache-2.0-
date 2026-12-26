@@ -3,6 +3,7 @@ import type { Card, Roster } from "./target";
 import {
   AccessLost,
   destination,
+  projectBotDestination,
   publicBotCard,
   publicBotDestination,
   readWorkbench,
@@ -98,6 +99,28 @@ describe("persistent workbench", () => {
     const withPublic: Roster = { ...roster, publicBots: [pub] };
     expect(selectCard(withPublic, "home", undefined, undefined, "pub/1")).toBe(pub);
     expect(selectCard(withPublic, "home", undefined, undefined, "missing")).toBe(main);
+  });
+  it("opens a project assistant from a space-qualified projectBot destination", () => {
+    const project: Card = {
+      ...main,
+      mode: "project",
+      botId: "proj-1",
+      name: "储能交付项目助手",
+      spaceId: "qa-proj",
+      label: "项目助手",
+      leader: false,
+    };
+    expect(projectBotDestination("proj-1", "qa-proj")).toBe(
+      "/w/workbench?projectBot=proj-1&spaceId=qa-proj",
+    );
+    expect(destination(project)).toBe("/w/workbench?projectBot=proj-1&spaceId=qa-proj");
+    const withProject: Roster = { ...roster, projectBots: [project] };
+    expect(selectCard(withProject, "home", undefined, undefined, undefined, "proj-1")).toBe(
+      project,
+    );
+    expect(
+      selectCard(withProject, "home", undefined, undefined, undefined, "missing"),
+    ).toBeUndefined();
   });
   it("passes the request generation signal and disables HTTP cache", async () => {
     const f = vi.fn().mockResolvedValue(Response.json(roster));

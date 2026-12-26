@@ -273,6 +273,23 @@ it("keeps only the new office IDs under official free selection even with stale 
   );
 });
 
+it("finds the publication deck skill when searching PPT", () => {
+  const items = collectSkillCenterItems({
+    agents: [
+      {
+        id: "builtin:office:ppt-publication-deck",
+        name: "演示文稿与出版物级汇报页",
+        description: "编排汇报页，标明证据出处，配可编辑图表与逐页讲稿",
+        source: "builtin",
+        readOnly: true,
+      },
+    ],
+  });
+  expect(filterSkillCenterItems(items, "all", "all", "PPT").map((item) => item.id)).toEqual([
+    "builtin:office:ppt-publication-deck",
+  ]);
+});
+
 it("moves the selected skill with arrow keys and swaps the inspector in place", async () => {
   await renderCenter();
   const first = host.querySelector('[data-testid="skill-center-inspector"] h2')?.textContent;

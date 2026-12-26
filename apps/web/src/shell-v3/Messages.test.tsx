@@ -229,6 +229,26 @@ beforeEach(() => {
         reviewer: false,
         representative: false,
       });
+    if (path === "company-bots/pm/private-chat")
+      return Response.json({
+        canSend: true,
+        canUpload: true,
+        turns: [turn],
+        project: true,
+        guide: {
+          description: "协助推进本项目交付",
+          color: "blue",
+          avatarSet: "rakazo",
+          responsibilities: "查询本项目微盘",
+          collaboration: "",
+          example: "",
+          revision: 0,
+          canEdit: false,
+          canManageReaders: false,
+        },
+        reviewer: false,
+        representative: false,
+      });
     if (path.endsWith("private-chat"))
       return Response.json({
         canSend: false,
@@ -416,6 +436,22 @@ it.each(["team", null])(
         expect(new Headers(options?.headers).has("x-rakazo-space-id")).toBe(false);
   },
 );
+it("opens a project assistant with BotAvatar and the 项目助手 badge", async () => {
+  await start();
+  await ready("在岗助手");
+  await click("公共/项目 Bot");
+  await ready("项目在岗");
+  await click("项目在岗");
+  await ready("项目助手");
+  const badges = [...host.querySelectorAll('[data-slot="badge"]')].map((node) => node.textContent);
+  expect(badges).toContain("项目助手");
+  expect(badges).not.toContain("私聊");
+  expect(host.querySelector('[data-testid="session-detail-name"]')?.textContent).toBe("项目在岗");
+  const detail = host.querySelector('[aria-label="会话名片"]');
+  expect(detail?.querySelector("img,svg")).toBeTruthy();
+  expect(host.textContent).toContain("岗位介绍");
+  expect(host.textContent).not.toContain("共享文件");
+});
 it("renders no archive row for pins and empty conversations alone", async () => {
   hasHistory = false;
   await start();

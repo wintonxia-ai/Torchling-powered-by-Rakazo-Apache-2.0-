@@ -170,11 +170,33 @@ export function skillMountedScope(item: SkillCenterItem, detail?: TorchSkillDeta
   return "尚未装配。可按治理层级启用或申请权限。";
 }
 
+const OFFICE_SEARCH_ALIASES: Record<string, string> = {
+  "ppt-publication-deck": "ppt pptx slides deck 幻灯片",
+  "email-draft": "email mail smtp inbox 邮件",
+  "meeting-minutes": "meeting minutes notes 纪要",
+  "status-report": "weekly monthly report 周报 月报",
+  "table-reconcile": "excel sheet spreadsheet csv 表格",
+};
+
+function officeSearchAliases(item: SkillCenterItem) {
+  const keys = [item.slug, item.id].filter(Boolean) as string[];
+  return keys
+    .flatMap((key) =>
+      Object.entries(OFFICE_SEARCH_ALIASES)
+        .filter(([slug]) => key === slug || key.endsWith(`:${slug}`) || key.includes(slug))
+        .map(([, aliases]) => aliases),
+    )
+    .join(" ");
+}
+
 function matchesQuery(item: SkillCenterItem, query: string) {
   if (!query) return true;
   return [
     item.name,
     item.description,
+    item.slug,
+    item.id,
+    officeSearchAliases(item),
     item.meta.tagLabel,
     item.meta.badge,
     item.meta.mountPolicyBadge,

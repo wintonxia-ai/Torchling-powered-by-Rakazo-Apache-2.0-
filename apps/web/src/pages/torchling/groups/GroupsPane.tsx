@@ -1007,7 +1007,10 @@ export function CreateGroupDialog({
     retry: false,
     gcTime: 0,
   });
+  const candidateKind = (choices.data as { spaceKind?: string } | undefined)?.spaceKind;
   const teamSeats = choices.data?.bots.filter((b) => b.botKind === "project");
+  const aiOrgSeats =
+    candidateKind === "ai-organization" || (!candidateKind && Boolean(teamSeats?.length));
   const [selected, select] = useState<InviteInput[]>([]);
   const toggle = (kind: InviteInput["kind"], targetId: string) =>
     select((prev) => {
@@ -1067,19 +1070,37 @@ export function CreateGroupDialog({
       </div>
       {choices.isError ? (
         <FieldError>成员列表加载失败，可先建群后邀请。</FieldError>
-      ) : teamSeats?.length ? (
+      ) : aiOrgSeats ? (
         <CandidateList
           label="本组织 Bot"
           memberIds={new Set()}
-          candidates={teamSeats}
+          candidates={teamSeats ?? []}
           selectedId={selected.map((x) => x.targetId)}
           onSelect={(id) => toggle("bot", id)}
           emptyText="暂无可选成员"
         />
       ) : (
         <div className="grid gap-3 sm:grid-cols-3">
-          {(["同事", "已批准公共岗", "我的私人 Bot"] as const).map((label, i) => {
+          {(
+            [
+              "同事",
+              candidateKind === "project" ? "项目助手与公共岗" : "已批准公共岗",
+              "我的私人 Bot",
+            ] as const
+          ).map((label, i) => {
             const kind = i === 0 ? "human" : "bot";
+            const bots = choices.data?.bots ?? [];
+            const middle =
+              candidateKind === "project"
+                ? [
+                    ...bots
+                      .filter((b) => b.botKind === "project")
+                      .map((b) => ({ ...b, sub: "本项目助手" })),
+                    ...bots
+                      .filter((b) => b.botKind === "public")
+                      .map((b) => ({ ...b, sub: "公共岗" })),
+                  ]
+                : bots.filter((b) => b.botKind === "public");
             return (
               <CandidateList
                 key={label}
@@ -1088,9 +1109,9 @@ export function CreateGroupDialog({
                 candidates={
                   (i === 0
                     ? choices.data?.humans
-                    : choices.data?.bots.filter(
-                        (b) => b.botKind === (i === 1 ? "public" : "private"),
-                      )) ?? []
+                    : i === 1
+                      ? middle
+                      : bots.filter((b) => b.botKind === "private")) ?? []
                 }
                 selectedId={selected.filter((x) => x.kind === kind).map((x) => x.targetId)}
                 onSelect={(id) => toggle(kind, id)}
@@ -1100,7 +1121,7 @@ export function CreateGroupDialog({
           })}
         </div>
       )}
-      {!teamSeats?.length && (
+      {!aiOrgSeats && (
         <p className="mt-3 text-caption text-muted-foreground">
           同事接受邀请后加入。选中的私人 Bot 将分享给本群，可随时收回。
         </p>

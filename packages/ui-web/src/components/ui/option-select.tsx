@@ -49,6 +49,7 @@ function OptionSelect<T extends string>({
 }) {
   return (
     <Select
+      modal={false}
       value={value}
       items={options}
       disabled={disabled}

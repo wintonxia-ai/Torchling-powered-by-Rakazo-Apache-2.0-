@@ -94,6 +94,7 @@ export interface Detail {
 }
 
 export interface Options {
+  spaceKind?: "ai-organization" | "project" | "shared";
   humans: Ref[];
   bots: Bot[];
   ownPrivateBots: Ref[];

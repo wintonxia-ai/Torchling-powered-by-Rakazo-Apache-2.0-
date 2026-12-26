@@ -886,12 +886,12 @@ export function Messages() {
                       >
                         <div className="flex items-start gap-3">
                           <div className="shrink-0">
-                            {active.kind === "bot" && activeGuide ? (
+                            {active.kind === "bot" && (activeGuide || active.projectId) ? (
                               <BotAvatar
                                 size={44}
                                 identity={active.id}
-                                color={activeGuide.color}
-                                avatarSet={activeGuide.avatarSet}
+                                color={activeGuide?.color ?? active.color ?? "teal"}
+                                avatarSet={activeGuide?.avatarSet ?? active.avatarSet ?? "rakazo"}
                               />
                             ) : (
                               <MemberAvatar name={active.name} image={active.image ?? null} />
@@ -909,7 +909,7 @@ export function Messages() {
                                 {active.kind === "human"
                                   ? "同事"
                                   : active.projectId
-                                    ? "项目 Bot"
+                                    ? "项目助手"
                                     : "公共 Bot"}
                               </Badge>
                               {active.kind === "bot" && (

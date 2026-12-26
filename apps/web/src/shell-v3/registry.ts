@@ -71,9 +71,10 @@ const legacyPanels = [
 ] as const;
 
 export function retiredSpaceTarget(pathname: string) {
-  return /^\/(?:w|torchling)\/space\/(?:drive|google-?drive|gdrive)\/*$/i.test(pathname)
-    ? "/w/space/board"
-    : undefined;
+  if (/^\/(?:w|torchling)\/space\/(?:drive|google-?drive|gdrive)\/*$/i.test(pathname))
+    return "/w/space/board";
+  if (/^\/(?:w|torchling)\/spaces(?:\/.*)?$/i.test(pathname)) return "/w/space/all";
+  return undefined;
 }
 
 export function legacyWorkspaceTarget(pathname: string, params: URLSearchParams) {
@@ -102,7 +103,9 @@ export function skillsRedirect(pathname: string) {
 }
 
 export function workspaceRoute(pathname: string, params: URLSearchParams) {
-  if (retiredSpaceTarget(pathname)) return "space/board";
+  const retired = retiredSpaceTarget(pathname);
+  if (retired === "/w/space/board") return "space/board";
+  if (retired === "/w/space/all") return "space/all";
   if (/^\/(?:w|torchling)\/drive(?:\/|$)/i.test(pathname)) return "space/drive";
   if (/^\/(?:w|torchling)\/docs(?:\/|$)/i.test(pathname)) return "space/docs";
   const [, base, leaf, part, id] = pathname.replace(/\/+$/, "").split("/");

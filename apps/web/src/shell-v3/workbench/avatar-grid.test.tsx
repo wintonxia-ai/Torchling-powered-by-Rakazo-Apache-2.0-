@@ -225,6 +225,66 @@ it("places collapsible enterprise public bots at the top and deduplicates overla
   expect(host.querySelectorAll('[data-bot="pub-only"]')).toHaveLength(1);
 });
 
+it("keeps public-bot titles on the same left edge and drops redundant workspace suffixes", async () => {
+  const data = {
+    ...roster,
+    publicBots: [
+      {
+        ...main,
+        mode: "public" as const,
+        botId: "pub-only",
+        name: "综合副驾",
+        workspace: "企业公共 Bot",
+        spaceId: "",
+        label: "公共 Bot",
+        leader: false,
+      },
+    ],
+    projectBots: [
+      {
+        ...main,
+        mode: "project" as const,
+        botId: "proj-1",
+        name: "储能交付项目助手",
+        workspace: "[QA-PROJ] 储能交付",
+        spaceId: "qa-proj",
+        label: "项目助手",
+        leader: false,
+      },
+    ],
+    organizations: [
+      {
+        teamId: "ai",
+        spaceId: "ai",
+        name: "我的组织",
+        bots: [{ ...main, teamId: "ai", workspace: undefined, spaceId: "ai" }],
+      },
+    ],
+  };
+  const groups = directoryGroups(data, "");
+  expect(groups.map((g) => g.id)).toEqual([
+    "public-bots",
+    "work/company",
+    "work/project",
+    "work/qa-proj",
+    "personal",
+    "team/ai",
+  ]);
+  expect(groups.find((g) => g.id === "work/qa-proj")?.name).toBe("[QA-PROJ] 储能交付");
+  expect(groups.find((g) => g.id === "team/ai")?.name).toBe("组织");
+  expect(groups.find((g) => g.id === "team/ai")?.name).not.toContain("的工作空间");
+  await render("", data, main);
+  const publicHeader = host.querySelector('[data-testid="public-bots-group"] button')!;
+  const personalHeader = host.querySelector('section[aria-label="小林的私人空间"] button')!;
+  expect(publicHeader.querySelectorAll("svg")).toHaveLength(
+    personalHeader.querySelectorAll("svg").length,
+  );
+  expect(publicHeader.textContent).toContain("企业公共 Bot");
+  expect(host.querySelector('[data-bot="proj-1"]')?.getAttribute("href")).toBe(
+    "/w/workbench?projectBot=proj-1&spaceId=qa-proj",
+  );
+});
+
 it("W4B-A-UX-01 renders enterprise public bots as a single-column row list with full role names while keeping grids for other groups", async () => {
   const longPublicBot: Card = {
     ...main,
