@@ -1,12 +1,15 @@
 import type { BotAvatarSet } from "@rakazo/contracts";
 import { createContext } from "react";
 import type { RpcClient } from "../../lib/query/rpc";
+import type { PublicBot } from "../directory";
+
+export const PUBLIC_BOTS_GROUP_ID = "public-bots";
 
 export type Card = {
   workspace?: string;
   business?: string;
   canInspect?: boolean;
-  mode: "private" | "supervision" | "organization";
+  mode: "private" | "supervision" | "organization" | "public";
   botId: string;
   name: string;
   spaceId: string;
@@ -27,6 +30,7 @@ export type Roster = {
   uid: string;
   personal: Card[];
   supervision: Card[];
+  publicBots?: Card[];
   organizations: { teamId: string; name: string; spaceId: string; bots: Card[] }[];
 };
 export const DeskContext = createContext<{
@@ -37,16 +41,50 @@ export const DeskContext = createContext<{
   open: () => void;
   openCreatedBot?: (id: string) => void;
 } | null>(null);
-export function destination(c: Card) {
-  return c.assignmentId
-    ? `/w/workbench/supervision/${encodeURIComponent(c.assignmentId)}`
-    : `/app/${encodeURIComponent(c.botId)}?${new URLSearchParams({ spaceId: c.spaceId })}`;
+export function publicBotDestination(botId: string) {
+  return `/w/workbench?${new URLSearchParams({ publicBot: botId })}`;
 }
-export function selectCard(list: Roster, space: string | null, bot?: string, assignment?: string) {
+export function publicBotCard(bot: PublicBot): Card {
+  return {
+    workspace: "企业公共 Bot",
+    mode: "public",
+    botId: bot.id,
+    name: bot.name,
+    spaceId: "",
+    serviceSpaceId: null,
+    assignmentId: null,
+    teamId: null,
+    label: "公共 Bot",
+    leader: false,
+    color: "teal",
+    avatarSet: "rakazo",
+    shape: null,
+    avatarUrl: bot.image ?? null,
+    lastVisibleActivityAt: bot.createdAt ?? null,
+    preview: bot.summary ?? "",
+    unread: bot.unread ?? 0,
+  };
+}
+export function destination(c: Card) {
+  if (c.assignmentId) return `/w/workbench/supervision/${encodeURIComponent(c.assignmentId)}`;
+  if (c.mode === "public") return publicBotDestination(c.botId);
+  return `/app/${encodeURIComponent(c.botId)}?${new URLSearchParams({ spaceId: c.spaceId })}`;
+}
+export function selectCard(
+  list: Roster,
+  space: string | null,
+  bot?: string,
+  assignment?: string,
+  publicBot?: string,
+) {
   if (assignment)
     return [...list.supervision, ...list.organizations.flatMap((t) => t.bots)].find(
       (c) => c.assignmentId === assignment,
     );
+  if (publicBot) {
+    const matchedPublic = list.publicBots?.find((c) => c.botId === publicBot);
+    if (matchedPublic) return matchedPublic;
+  }
   const choices = [...list.personal, ...list.organizations.flatMap((t) => t.bots)].filter(
     (c) => c.spaceId === space && !c.assignmentId,
   );

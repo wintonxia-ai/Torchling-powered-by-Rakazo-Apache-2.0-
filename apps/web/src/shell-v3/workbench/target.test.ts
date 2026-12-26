@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Card, Roster } from "./target";
-import { AccessLost, destination, readWorkbench, selectCard, withoutRevoked } from "./target";
+import {
+  AccessLost,
+  destination,
+  publicBotCard,
+  publicBotDestination,
+  readWorkbench,
+  selectCard,
+  withoutRevoked,
+} from "./target";
 
 const main: Card = {
   mode: "private",
@@ -82,6 +90,14 @@ describe("persistent workbench", () => {
   it.each([401, 403, 200])("fails closed on revoked or switched accounts: %i", async (status) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ uid: "peer" }, { status })));
     await expect(readWorkbench("me", "")).rejects.toBeInstanceOf(AccessLost);
+  });
+  it("supports in-place ?publicBot=<id> destinations and falls back when unavailable", () => {
+    const pub = publicBotCard({ id: "pub/1", name: "综合副驾" });
+    expect(publicBotDestination("pub/1")).toBe("/w/workbench?publicBot=pub%2F1");
+    expect(destination(pub)).toBe("/w/workbench?publicBot=pub%2F1");
+    const withPublic: Roster = { ...roster, publicBots: [pub] };
+    expect(selectCard(withPublic, "home", undefined, undefined, "pub/1")).toBe(pub);
+    expect(selectCard(withPublic, "home", undefined, undefined, "missing")).toBe(main);
   });
   it("passes the request generation signal and disables HTTP cache", async () => {
     const f = vi.fn().mockResolvedValue(Response.json(roster));

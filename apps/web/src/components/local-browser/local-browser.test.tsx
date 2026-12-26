@@ -401,7 +401,14 @@ describe("LocalBrowser Phase 1 Web E3", () => {
       )!;
       expect(connectBtn).toBeTruthy();
       expect(connectBtn.getAttribute("data-local-browser-state")).toBe("unavailable");
-      expect(connectBtn.textContent).toContain("连接本机 Chrome");
+      expect(connectBtn.textContent).toContain("本机 Chrome");
+      expect(connectBtn.getAttribute("aria-label")).toBe("连接本机 Chrome");
+      expect(connectBtn.getAttribute("title")).toBe("连接本机 Chrome");
+      expect(connectBtn.className).toContain("whitespace-nowrap");
+      expect(connectBtn.className).toContain("shrink-0");
+      expect(connectBtn.className).toContain("px-2");
+      expect(connectBtn.className).toContain("gap-1");
+      expect(connectBtn.className).toContain("text-label");
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(fetchMock).toHaveBeenCalledWith(LOCAL_BROWSER_STATUS_PATH, expect.anything());
       expect(consoleErrorSpy).not.toHaveBeenCalled();
@@ -461,6 +468,15 @@ describe("LocalBrowser Phase 1 Web E3", () => {
         '[data-testid="local-browser-status-trigger"]',
       )!;
       expect(statusTrigger.textContent).toContain("本机 Chrome");
+      expect(statusTrigger.getAttribute("aria-label")).toBe(
+        "本机 Chrome 已连接，点击查看授权与急停",
+      );
+      expect(statusTrigger.getAttribute("title")).toBe("本机 Chrome 已连接");
+      expect(statusTrigger.className).toContain("whitespace-nowrap");
+      expect(statusTrigger.className).toContain("shrink-0");
+      expect(statusTrigger.className).toContain("px-2");
+      expect(statusTrigger.className).toContain("gap-1");
+      expect(statusTrigger.className).toContain("text-label");
       expect(
         statusTrigger.querySelector('[data-testid="local-browser-connected-dot"]'),
       ).toBeTruthy();
@@ -501,6 +517,21 @@ describe("LocalBrowser Phase 1 Web E3", () => {
         );
         expect(host.querySelector('[data-testid="local-browser-connect-btn"]')).toBeTruthy();
       });
+    });
+
+    it("W4A-TOPBAR-OVERFLOW: keeps top bar compact with flex-1 min-w-0 title and uncapped right actions", () => {
+      const chatAreaSource = readFileSync(
+        path.resolve(import.meta.dirname, "../../shell-v3/workbench/chat-area.tsx"),
+        "utf8",
+      );
+      expect(chatAreaSource).toContain("[&_[data-testid=workbench-bot-identity]]:min-w-0");
+      expect(chatAreaSource).toContain("[&_[data-testid=workbench-bot-identity]]:flex-1");
+      expect(chatAreaSource).toContain("[&_[data-testid=workbench-bot-identity]+div]:max-w-none");
+      expect(chatAreaSource).toContain("[&_[data-testid=workbench-bot-identity]+div]:shrink-0");
+      expect(chatAreaSource).toContain("md:[&_[data-testid=chat-header]>div:first-child]:hidden");
+      expect(chatAreaSource).toContain(
+        "@max-2xl/workbench:[&_[data-testid=workbench-bot-identity]+div_[data-variant=floating]]:size-8",
+      );
     });
   });
 

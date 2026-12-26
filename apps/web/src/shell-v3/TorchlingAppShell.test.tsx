@@ -1144,6 +1144,16 @@ it.each(["/w/workbench?privateBot=part", "/w/workbench?bot=part", "/w/workbench/
   },
 );
 
+it("allows /w/workbench?publicBot=<id> to mount the embedded workbench in place", async () => {
+  await start("/w/workbench?publicBot=all");
+  await ready("[data-embedded]");
+  expect(host.querySelector("[data-embedded]")).toBeTruthy();
+  expect(host.textContent).not.toContain("请在消息");
+  expect(router.state.location.pathname + router.state.location.search).toBe(
+    "/w/workbench?publicBot=all",
+  );
+});
+
 it("shows a gentle Chinese empty state instead of falling back to messages for /w/docs/nonexistent-qa-948", async () => {
   await start("/w/docs/nonexistent-qa-948");
   await ready('a[href="/w/space/all"]', "找不到该文档，可能已被删除或您暂无访问权限");

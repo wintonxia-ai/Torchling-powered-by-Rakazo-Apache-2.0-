@@ -81,12 +81,12 @@ export const LocalBrowserTopBarControl = memo(function LocalBrowserTopBarControl
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
+                size="default"
                 data-testid="local-browser-status-trigger"
                 data-local-browser-state={stateAttr}
                 aria-label="本机 Chrome 已连接，点击查看授权与急停"
                 title="本机 Chrome 已连接"
-                className="app-no-drag shrink-0 border-tone-jade/40 bg-tone-jade/5 text-foreground hover:bg-tone-jade/10"
+                className="app-no-drag min-w-8 shrink-0 gap-1 whitespace-nowrap border-tone-jade/40 bg-tone-jade/5 px-2 text-label text-foreground hover:bg-tone-jade/10"
               />
             }
           >
@@ -95,7 +95,7 @@ export const LocalBrowserTopBarControl = memo(function LocalBrowserTopBarControl
               data-testid="local-browser-connected-dot"
               className="size-2 shrink-0 rounded-full bg-tone-jade"
             />
-            <span className="@max-lg/workbench:sr-only">本机 Chrome</span>
+            <span className="@max-lg/workbench:sr-only whitespace-nowrap">本机 Chrome</span>
           </PopoverTrigger>
           <PopoverContent
             align="end"
@@ -195,16 +195,16 @@ export const LocalBrowserTopBarControl = memo(function LocalBrowserTopBarControl
         <Button
           type="button"
           variant="outline"
-          size="sm"
+          size="default"
           data-testid="local-browser-connect-btn"
           data-local-browser-state={stateAttr}
           aria-label="连接本机 Chrome"
           title="连接本机 Chrome"
-          className="app-no-drag shrink-0"
+          className="app-no-drag min-w-8 shrink-0 gap-1 whitespace-nowrap px-2 text-label"
           onClick={() => setPairOpen(true)}
         >
-          <Globe aria-hidden className="size-4 shrink-0" />
-          <span className="@max-lg/workbench:sr-only">连接本机 Chrome</span>
+          <Globe aria-hidden className="size-3.5 shrink-0" />
+          <span className="@max-lg/workbench:sr-only whitespace-nowrap">本机 Chrome</span>
         </Button>
       )}
 

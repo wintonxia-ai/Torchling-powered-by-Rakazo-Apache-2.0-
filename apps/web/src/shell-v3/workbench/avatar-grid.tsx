@@ -1,15 +1,16 @@
 import { BotAvatar, Button } from "@rakazo/ui-web";
-import { ChevronDown, ChevronRight, Plus, Star } from "lucide-react";
+import { Building2, ChevronDown, ChevronRight, Plus, Star } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { BotPreview } from "./bot-preview";
 import type { Card, Roster } from "./target";
-import { destination } from "./target";
+import { destination, PUBLIC_BOTS_GROUP_ID } from "./target";
 
 type Group = { id: string; name: string; cards: Card[] };
 type Peek = { anchor: HTMLAnchorElement; path: string; keyboard: boolean };
 
-function groupId(c: Card) {
+function groupId(c: Card, publicBotIds?: ReadonlySet<string>) {
+  if (c.mode === "public" || publicBotIds?.has(c.botId)) return PUBLIC_BOTS_GROUP_ID;
   if (c.teamId) return `team/${c.teamId}`;
   if (c.mode === "private") return "personal";
   return `work/${c.business ?? c.spaceId}`;
@@ -17,7 +18,30 @@ function groupId(c: Card) {
 
 export function directoryGroups(roster: Roster, term: string) {
   const groups = new Map<string, Group>();
+  const publicList = roster.publicBots ?? [];
+  const supervisionByBotId = new Map<string, Card>();
   for (const c of roster.supervision) {
+    if (!supervisionByBotId.has(c.botId)) supervisionByBotId.set(c.botId, c);
+  }
+  const mergedPublicBotIds = new Set<string>();
+  if (publicList.length) {
+    const publicCards: Card[] = [];
+    for (const pub of publicList) {
+      if (mergedPublicBotIds.has(pub.botId)) continue;
+      mergedPublicBotIds.add(pub.botId);
+      const supervised = supervisionByBotId.get(pub.botId);
+      publicCards.push(supervised ?? pub);
+    }
+    if (publicCards.length) {
+      groups.set(PUBLIC_BOTS_GROUP_ID, {
+        id: PUBLIC_BOTS_GROUP_ID,
+        name: "企业公共 Bot",
+        cards: publicCards,
+      });
+    }
+  }
+  for (const c of roster.supervision) {
+    if (mergedPublicBotIds.has(c.botId)) continue;
     const id = groupId(c);
     const group = groups.get(id) ?? { id, name: c.workspace ?? "工作空间", cards: [] };
     group.cards.push(c);
@@ -36,8 +60,9 @@ export function directoryGroups(roster: Roster, term: string) {
       cards: team.bots,
     });
   }
-  // Public bots use a separate service resource. Project bots run in the business space.
+  // Public bots appear in the top collapsible group; project bots run in the business space.
   function rank(group: Group) {
+    if (group.id === PUBLIC_BOTS_GROUP_ID) return -1;
     if (group.id.startsWith("team/")) return 3;
     if (group.id === "personal") return 2;
     const c = group.cards[0];
@@ -49,7 +74,9 @@ export function directoryGroups(roster: Roster, term: string) {
     .flatMap((group) => {
       if (!term || group.name.toLowerCase().includes(term)) return [group];
       const cards = group.cards.filter((c) =>
-        [c.name, c.label].some((value) => value.toLowerCase().includes(term)),
+        [c.name, c.label, c.mode === "supervision" ? "监管" : ""].some((value) =>
+          value.toLowerCase().includes(term),
+        ),
       );
       return cards.length ? [{ ...group, cards }] : [];
     });
@@ -75,17 +102,23 @@ export function AvatarGrid({
   filter,
   close,
   createBot,
+  onSelectPublicBot,
 }: {
   roster: Roster;
   selected?: Card;
   filter: string;
   close: () => void;
   createBot?: () => void;
+  onSelectPublicBot?: (botId: string) => void;
 }) {
   const term = filter.trim().toLowerCase();
   const groups = useMemo(() => directoryGroups(roster, term), [roster, term]);
+  const publicBotIds = useMemo(
+    () => new Set((roster.publicBots ?? []).map((card) => card.botId)),
+    [roster.publicBots],
+  );
   const selectedPath = selected && destination(selected);
-  const active = selected && groupId(selected);
+  const active = selected && groupId(selected, publicBotIds);
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [hiddenMatches, setHiddenMatches] = useState<string[]>([]);
   const [peek, show] = useState<Peek>();
@@ -125,8 +158,14 @@ export function AvatarGrid({
       )}
       {groups.map(({ id, name, cards }) => {
         const folded = hidden.includes(id);
+        const isPublicGroup = id === PUBLIC_BOTS_GROUP_ID;
         return (
-          <section key={id} aria-label={name} className="flex flex-col">
+          <section
+            key={id}
+            aria-label={name}
+            data-testid={isPublicGroup ? "public-bots-group" : undefined}
+            className="flex flex-col"
+          >
             <div className="flex items-center gap-1">
               <Button
                 variant="ghost"
@@ -137,10 +176,18 @@ export function AvatarGrid({
                   toggle(folded ? hidden.filter((key) => key !== id) : [...hidden, id])
                 }
               >
+                {isPublicGroup && (
+                  <Building2 aria-hidden="true" className="size-3.5 shrink-0 text-tone-gold" />
+                )}
                 <span className="truncate font-medium" title={name}>
                   {highlight(name, term)}
                 </span>
-                <span className="ms-auto shrink-0 text-caption tabular-nums">{cards.length}</span>
+                <span
+                  data-testid={isPublicGroup ? "public-bots-count" : undefined}
+                  className="ms-auto shrink-0 text-caption tabular-nums"
+                >
+                  {cards.length}
+                </span>
                 {folded ? <ChevronRight /> : <ChevronDown />}
               </Button>
               {id === "personal" && create}
@@ -152,7 +199,11 @@ export function AvatarGrid({
                 <div className="grid grid-cols-3 gap-px @min-[244px]:grid-cols-4 @min-[320px]:grid-cols-5">
                   {cards.map((card) => {
                     const path = destination(card);
-                    const current = selectedPath === path;
+                    const current =
+                      selectedPath === path ||
+                      (isPublicGroup &&
+                        selected?.mode === "public" &&
+                        card.botId === selected.botId);
                     const preview =
                       peek?.path === path && peek.anchor.isConnected ? peek : undefined;
                     return (
@@ -180,9 +231,21 @@ export function AvatarGrid({
                         onBlur={() => {
                           if (preview) dismiss();
                         }}
-                        onClick={() => {
+                        onClick={(e) => {
                           dismiss();
                           close();
+                          if (
+                            card.mode === "public" &&
+                            onSelectPublicBot &&
+                            !e.metaKey &&
+                            !e.ctrlKey &&
+                            !e.shiftKey &&
+                            !e.altKey &&
+                            e.button === 0
+                          ) {
+                            e.preventDefault();
+                            onSelectPublicBot(card.botId);
+                          }
                         }}
                         className="flex min-w-0 flex-col items-center rounded-lg p-px text-center outline-none ring-inset transition-colors hover:bg-card/80 hover:ring-1 hover:ring-foreground/15 focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-tone-gold/15 aria-[current=page]:ring-1 aria-[current=page]:ring-tone-gold/40"
                       >
@@ -215,6 +278,14 @@ export function AvatarGrid({
                         <span className="w-full truncate text-label" title={card.name}>
                           {highlight(card.name, term)}
                         </span>
+                        {isPublicGroup && card.mode === "supervision" && (
+                          <span
+                            data-testid="supervision-badge"
+                            className="mt-0.5 rounded-full bg-tone-jade/15 px-1.5 py-px text-caption leading-tight font-medium text-tone-jade"
+                          >
+                            监管
+                          </span>
+                        )}
                         <span className="sr-only">
                           {card.workspace} {card.label}
                         </span>

@@ -76,6 +76,17 @@ it("keeps explicit module and conversation choices independent across remounts, 
       rememberedBot: "assistant",
       requested: "private",
     });
+    const publicState = await visit("/w/workbench?publicBot=pub-1", {
+      ...directory,
+      publicBots: [{ id: "pub-1", name: "公共助手" }],
+    });
+    expect(publicState.rememberedBot).toBeUndefined();
+    expect(publicState.rememberedAssignment).toBeUndefined();
+    expect(publicState.requested).toBeUndefined();
+    expect(await visit("/w/workbench")).toMatchObject({
+      rememberedBot: "assistant",
+      requested: "private",
+    });
     await visit("/w/workbench/supervision/active-id");
     await visit("/w/tasks/goals?spaceId=A");
     expect((await visit("/w/workbench")).rememberedAssignment).toBe("active-id");

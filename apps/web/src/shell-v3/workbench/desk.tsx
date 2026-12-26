@@ -1,6 +1,16 @@
-import { Button, Input } from "@rakazo/ui-web";
+import {
+  Badge,
+  BotAvatar,
+  Button,
+  Input,
+  SectionHeading,
+  Sheet,
+  SheetContent,
+  SheetTitle,
+  SheetTrigger,
+} from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, Menu, Search, X } from "lucide-react";
+import { Menu, PanelRight, Search, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
@@ -9,19 +19,164 @@ import { WorkbenchLoading } from "../../components/PageLoading";
 import { createSpaceRpc } from "../../lib/query/rpc";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
 import { useEventListener } from "../../lib/use-event-listener";
+import { CompanyPrivateChat } from "../../pages/shell/chat/CompanyPrivateChat";
+import type { PublicGuide } from "../../pages/shell/chat/PublicBotGuide";
+import type { Turn } from "../../pages/shell/chat/private-chat/history";
 import { AiOrgInternalWorkflowPanel } from "../../pages/torchling/workflows/AiOrgInternalWorkflowPanel";
 import { useLiveRefresh } from "../../stage-a/live/transport";
+import type { PublicBot } from "../directory";
 import { navigationAccess, pageMemory, usePageScroll, verifyAccess } from "../navigation-cache";
 import { useServiceStatus } from "../service-status";
 import { deniedAssignments } from "../space-selection";
 import { useWorkspace } from "../workspace-context";
 import { AvatarGrid } from "./avatar-grid";
-import { Divider, drawerDirectoryStyle, PaneLayout } from "./columns";
+import { Divider, detailStyle, drawerDirectoryStyle, PaneLayout } from "./columns";
+import { ServiceContext } from "./insight-panels";
 import { usePrivateBotCreation } from "./private-bot";
+import { PublicBotServiceSummary } from "./public-bot-details";
 import { SpaceTasks } from "./space-tasks";
 import { Supervision } from "./supervision";
 import type { Card, Roster } from "./target";
-import { DeskContext, readWorkbench, selectCard, withoutRevoked } from "./target";
+import { DeskContext, publicBotCard, readWorkbench, selectCard, withoutRevoked } from "./target";
+
+function PublicBotWorkbenchView({
+  uid,
+  admin,
+  bot,
+  goalContext,
+  openMenu,
+}: {
+  uid: string;
+  admin: boolean;
+  bot: PublicBot;
+  goalContext: boolean;
+  openMenu: () => void;
+}) {
+  const [drawer, setDrawer] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  const [botMeta, setBotMeta] = useState<{
+    bot: string;
+    guide: PublicGuide | null;
+    turns: Turn[];
+  } | null>(null);
+  const onAccess = useCallback(
+    (id: string, allowed: boolean) => {
+      if (id === bot.id) setBlocked(!allowed);
+    },
+    [bot.id],
+  );
+  const onMeta = useCallback((meta: { bot: string; guide: PublicGuide | null; turns: Turn[] }) => {
+    setBotMeta(meta);
+  }, []);
+  const activeGuide = botMeta?.bot === bot.id ? botMeta.guide : null;
+  const activeTurns = botMeta?.bot === bot.id ? botMeta.turns : undefined;
+  const detailContent = (
+    <div className="space-y-3">
+      <SectionHeading variant="title">服务详情</SectionHeading>
+      <section aria-label="岗位名片" className="torch-card-elevated space-y-3 rounded-2xl p-4">
+        <div className="flex items-start gap-3">
+          <div className="shrink-0">
+            <BotAvatar
+              size={44}
+              identity={bot.id}
+              color={activeGuide?.color ?? "teal"}
+              avatarSet={activeGuide?.avatarSet ?? "rakazo"}
+            />
+          </div>
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <p
+              data-testid="public-bot-detail-name"
+              className="break-words text-body-md font-semibold leading-snug"
+            >
+              {bot.name}
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant="violet">公共 Bot</Badge>
+              <span className="inline-flex items-center gap-1 text-caption text-muted-foreground">
+                <span aria-hidden className="size-2 rounded-full bg-tone-jade" />
+                在线
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+      {admin ? (
+        <ServiceContext
+          key={bot.id}
+          uid={uid}
+          bot={bot.id}
+          projectId={bot.projectId}
+          admin
+          guide={activeGuide}
+          turns={activeTurns}
+          summary={bot.summary}
+          onJump={() => setDrawer(false)}
+        />
+      ) : (
+        <PublicBotServiceSummary
+          key={bot.id}
+          bot={bot.id}
+          projectId={bot.projectId}
+          guide={activeGuide}
+          turns={activeTurns}
+          summary={bot.summary}
+        />
+      )}
+    </div>
+  );
+  const detailSheet = !blocked ? (
+    <Sheet open={drawer} onOpenChange={setDrawer}>
+      <SheetTrigger
+        render={
+          <Button
+            className="xl:hidden"
+            aria-label="打开工作台详情"
+            title="工作台详情"
+            variant="ghost"
+            size="icon"
+          />
+        }
+      >
+        <PanelRight />
+      </SheetTrigger>
+      <SheetContent className="overflow-y-auto p-4">
+        <SheetTitle>工作台详情</SheetTitle>
+        {drawer ? detailContent : null}
+      </SheetContent>
+    </Sheet>
+  ) : null;
+  return (
+    <div data-testid="workbench-public-bot-chat" className="flex min-h-0 min-w-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+        <CompanyPrivateChat
+          key={bot.id}
+          bot={bot.id}
+          hasPreview={Boolean(bot.summary)}
+          retired={false}
+          onAccess={onAccess}
+          onMeta={onMeta}
+          projectId={bot.projectId}
+          name={bot.name}
+          headerActions={detailSheet}
+          goalContext={goalContext}
+          openMenu={openMenu}
+        />
+      </div>
+      {!blocked && (
+        <>
+          <Divider side="right" />
+          <aside
+            aria-label="工作台详情"
+            data-testid="public-bot-workbench-detail"
+            className={detailStyle}
+          >
+            {detailContent}
+          </aside>
+        </>
+      )}
+    </div>
+  );
+}
 
 function Directory({
   roster,
@@ -31,6 +186,7 @@ function Directory({
   error,
   retry,
   createBot,
+  onSelectPublicBot,
 }: {
   roster?: Roster;
   selected?: Card;
@@ -39,6 +195,7 @@ function Directory({
   error: boolean;
   retry: () => void;
   createBot?: () => void;
+  onSelectPublicBot?: (botId: string) => void;
 }) {
   const { data, activeSpaceId } = useWorkspace();
   const memory = pageMemory(data.uid, activeSpaceId, "workbench");
@@ -87,14 +244,6 @@ function Directory({
             <X />
           </Button>
         </div>
-        <Link
-          to="/w/space/company"
-          onClick={close}
-          className="mx-2 mb-1 flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-body-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          <Building2 className="size-4 shrink-0" />
-          企业公共空间
-        </Link>
         <div
           ref={scroll}
           data-workbench-scroll=""
@@ -116,12 +265,13 @@ function Directory({
               selected={selected}
               filter={filter}
               close={close}
+              onSelectPublicBot={onSelectPublicBot}
             />
           ) : (
             !error && <p className="px-4 py-1.5 text-label text-muted-foreground">正在读取目录…</p>
           )}
         </div>
-        {selected && roster && (
+        {selected && selected.mode !== "public" && roster && (
           <SpaceTasks
             key={JSON.stringify([
               roster.uid,
@@ -145,7 +295,7 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
   const { uid, spaces } = data;
   const { assignmentId: explicitAssignment, botId, groupId } = useParams();
   const assignmentId = explicitAssignment ?? rememberedAssignment;
-  const [params] = useSearchParams();
+  const [params, setSearchParams] = useSearchParams();
   const location = useLocation();
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -193,9 +343,29 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
       return withoutRevoked(fresh, client.getQueryData<string[]>(deniedKey) ?? []);
     },
   });
-  const { states, overview } = useServiceStatus(
-    data,
-    query.data?.supervision.map((card) => card.botId) ?? [],
+  const candidatePublicBots = useMemo(
+    () =>
+      (data.publicBots ?? []).filter(
+        (b) =>
+          !b.projectId &&
+          (b.scope === undefined || b.scope === "public") &&
+          !(data.bots ?? []).some((p) => p.id === b.id),
+      ),
+    [data.publicBots, data.bots],
+  );
+  const serviceStatusIds = useMemo(
+    () => [
+      ...new Set([
+        ...(query.data?.supervision.map((card) => card.botId) ?? []),
+        ...candidatePublicBots.map((bot) => bot.id),
+      ]),
+    ],
+    [query.data?.supervision, candidatePublicBots],
+  );
+  const { states, overview } = useServiceStatus(data, serviceStatusIds);
+  const activePublicBots = useMemo(
+    () => candidatePublicBots.filter((bot) => states.get(bot.id) === "active"),
+    [candidatePublicBots, states],
   );
   const roster = useMemo(() => {
     if (!query.isFetchedAfterMount || query.isError || !query.data) return undefined;
@@ -208,23 +378,77 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
     return {
       ...fresh,
       supervision: fresh.supervision.filter((card) => states.get(card.botId) === "active"),
+      publicBots: activePublicBots.map(publicBotCard),
       personal: fresh.personal.map(rename),
       organizations: fresh.organizations.map((t) => ({ ...t, bots: t.bots.map(rename) })),
     };
-  }, [query.isFetchedAfterMount, query.isError, query.data, revoked, spaces, states]);
+  }, [
+    query.isFetchedAfterMount,
+    query.isError,
+    query.data,
+    revoked,
+    spaces,
+    states,
+    activePublicBots,
+  ]);
+  const requestedPublicBotId = params.get("publicBot")?.trim() || undefined;
+  const selectedPublicBot = useMemo(
+    () =>
+      requestedPublicBotId
+        ? activePublicBots.find((bot) => bot.id === requestedPublicBotId)
+        : undefined,
+    [activePublicBots, requestedPublicBotId],
+  );
+  const waitingPublicBot = Boolean(
+    requestedPublicBotId && !selectedPublicBot && (query.isPending || overview.isLoading),
+  );
+  useEffect(() => {
+    if (
+      !requestedPublicBotId ||
+      selectedPublicBot ||
+      !roster ||
+      overview.isLoading ||
+      overview.isError
+    )
+      return;
+    const next = new URLSearchParams(params);
+    next.delete("publicBot");
+    setSearchParams(next, { replace: true });
+  }, [
+    requestedPublicBotId,
+    selectedPublicBot,
+    roster,
+    overview.isLoading,
+    overview.isError,
+    params,
+    setSearchParams,
+  ]);
+  const selectPublicBot = useCallback(
+    (id: string) => {
+      const next = new URLSearchParams();
+      next.set("publicBot", id);
+      setSearchParams(next);
+    },
+    [setSearchParams],
+  );
+  const onSelectPublicBot =
+    location.pathname === "/w/workbench" || location.pathname === "/w/workbench/"
+      ? selectPublicBot
+      : undefined;
   const creation = usePrivateBotCreation(roster?.personal[0]?.avatarSet, () => setOpen(false));
   const card =
-    roster && !assignmentUnavailable
+    roster && !assignmentUnavailable && !waitingPublicBot
       ? selectCard(
           roster,
           activeSpaceId,
           botId ?? params.get("privateBot") ?? rememberedBot,
           assignmentId,
+          selectedPublicBot?.id,
         )
       : undefined;
-  const spaceId = card?.spaceId ?? activeSpaceId;
+  const spaceId = card?.spaceId || activeSpaceId;
   const rpc = useMemo(() => createSpaceRpc(spaceId), [spaceId]);
-  const target = card?.assignmentId ?? card?.botId ?? groupId;
+  const target = selectedPublicBot?.id ?? card?.assignmentId ?? card?.botId ?? groupId;
   useEffect(() => {
     if (!roster) return;
     const available = new Set(
@@ -270,24 +494,36 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
             if (overview.isError) void overview.refetch();
             void query.refetch();
           }}
+          onSelectPublicBot={onSelectPublicBot}
         />
         <div
           className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           data-testid="shell-root"
           data-target={target}
         >
-          {card?.teamId && (
+          {!selectedPublicBot && card?.teamId && (
             <AiOrgInternalWorkflowPanel teamId={card.teamId} spaceId={card.spaceId} compact />
           )}
           <ErrorBoundary
-            key={JSON.stringify([uid, spaceId, target])}
+            key={JSON.stringify([uid, selectedPublicBot ? "public" : spaceId, target])}
             fallback={<SectionLoadFailed />}
           >
             <Suspense fallback={loading}>
-              {spaceId &&
-              roster &&
-              (card || groupId) &&
-              (!assignmentId || !revoked.includes(assignmentId)) ? (
+              {waitingPublicBot ? (
+                loading
+              ) : selectedPublicBot ? (
+                <PublicBotWorkbenchView
+                  key={selectedPublicBot.id}
+                  uid={uid}
+                  admin={data.admin === true}
+                  bot={selectedPublicBot}
+                  goalContext={params.has("goalId")}
+                  openMenu={openMenu}
+                />
+              ) : spaceId &&
+                roster &&
+                (card || groupId) &&
+                (!assignmentId || !revoked.includes(assignmentId)) ? (
                 card?.assignmentId ? (
                   <Supervision
                     uid={uid}

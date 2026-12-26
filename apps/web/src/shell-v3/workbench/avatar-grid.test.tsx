@@ -164,3 +164,63 @@ it("orders enterprise, project, private and AI spaces, ignoring empty groups", (
     "team/ai",
   ]);
 });
+
+it("places collapsible enterprise public bots at the top and deduplicates overlapping supervision bots", async () => {
+  const pubOnly: Card = {
+    ...main,
+    mode: "public",
+    botId: "pub-only",
+    name: "资产包审核岗",
+    workspace: "企业公共 Bot",
+    spaceId: "",
+    label: "公共 Bot",
+    leader: false,
+    assignmentId: null,
+  };
+  const pubSupervised: Card = {
+    ...pubOnly,
+    botId: service.botId,
+    name: service.name,
+  };
+  const mergedRoster: Roster = {
+    ...roster,
+    publicBots: [pubSupervised, pubOnly],
+    supervision: [
+      service,
+      {
+        ...service,
+        name: "项目经理",
+        botId: "pm",
+        assignmentId: "p",
+        business: "pr",
+        spaceId: "pr",
+      },
+    ],
+  };
+
+  const groups = directoryGroups(mergedRoster, "");
+  expect(groups.map((g) => g.id)).toEqual(["public-bots", "work/pr", "personal"]);
+  expect(groups[0]?.cards.map((c) => `${c.botId}:${c.mode}`)).toEqual([
+    "doc:supervision",
+    "pub-only:public",
+  ]);
+
+  await render("", mergedRoster, main);
+  expect(host.querySelectorAll('[data-bot="doc"]')).toHaveLength(1);
+  expect(
+    host.querySelector('[data-bot="doc"] [data-testid="supervision-badge"]')?.textContent,
+  ).toBe("监管");
+  expect(host.querySelector('[data-bot="pub-only"]')?.getAttribute("href")).toBe(
+    "/w/workbench?publicBot=pub-only",
+  );
+
+  const pubHeader = host.querySelector(
+    '[data-testid="public-bots-group"] button',
+  ) as HTMLButtonElement;
+  expect(pubHeader.getAttribute("aria-expanded")).toBe("true");
+  await act(() => pubHeader.click());
+  expect(pubHeader.getAttribute("aria-expanded")).toBe("false");
+  expect(host.querySelector('[data-bot="pub-only"]')).toBeNull();
+  await render("资产包", mergedRoster, main);
+  expect(host.querySelectorAll('[data-bot="pub-only"]')).toHaveLength(1);
+});

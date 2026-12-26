@@ -1,58 +1,455 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { MemoryRouter } from "react-router-dom";
-import { expect, it, vi } from "vitest";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
+import type { Directory } from "../directory";
 import { Workbench } from "./desk";
+import type { Card, Roster } from "./target";
+
+const workspaceState = vi.hoisted(() => ({
+  data: {
+    uid: "employee",
+    admin: false,
+    spaces: [],
+    people: [],
+    bots: [],
+    publicBots: [],
+    posts: [],
+  } as Directory,
+  activeSpaceId: "home" as string | null,
+}));
+
+const serviceStatusState = vi.hoisted(() => ({
+  states: new Map<string, "active" | "retired" | "suspended" | "revoked">(),
+  overview: { isLoading: false, isError: false, isEnabled: false, refetch: vi.fn() },
+}));
 
 vi.mock("../workspace-context", () => ({
   useWorkspace: () => ({
-    data: { uid: "employee", spaces: [], publicBots: [] },
-    activeSpaceId: "home",
+    data: workspaceState.data,
+    activeSpaceId: workspaceState.activeSpaceId,
   }),
 }));
-vi.mock("../service-status", () => ({
-  useServiceStatus: () => ({ states: new Map(), overview: {} }),
-}));
-vi.mock("./avatar-grid", () => ({ AvatarGrid: () => null }));
 
-it("offers the company drive and a way to start collaborating without any public or private bot", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  );
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () =>
-      Response.json({ uid: "employee", personal: [], supervision: [], organizations: [] }),
-    ),
-  );
-  const el = document.body.appendChild(document.createElement("div"));
-  const root = createQueryRoot(el);
-  try {
+vi.mock("../service-status", () => ({
+  useServiceStatus: () => ({
+    states: serviceStatusState.states,
+    overview: serviceStatusState.overview,
+  }),
+}));
+
+vi.mock("../../pages/shell/chat/CompanyPrivateChat", () => ({
+  CompanyPrivateChat: ({
+    bot,
+    name,
+    headerActions,
+  }: {
+    bot: string;
+    name: string;
+    headerActions?: React.ReactNode;
+  }) => (
+    <div data-testid="mock-company-private-chat" data-bot-id={bot}>
+      <span>{name}</span>
+      {headerActions}
+    </div>
+  ),
+}));
+
+vi.mock("./public-bot-details", () => ({
+  PublicBotServiceSummary: ({ bot }: { bot: string }) => (
+    <div data-testid="mock-public-bot-summary" data-bot-id={bot}>
+      公共服务说明（只读）
+    </div>
+  ),
+}));
+
+vi.mock("./insight-panels", () => ({
+  ServiceContext: ({ bot, admin }: { bot: string; admin?: boolean }) => (
+    <div data-testid="mock-service-context" data-bot-id={bot} data-admin={String(Boolean(admin))}>
+      管理员服务说明
+    </div>
+  ),
+}));
+
+vi.mock("./space-tasks", () => ({
+  SpaceTasks: () => null,
+}));
+
+vi.mock("./supervision", () => ({
+  Supervision: ({ assignment, card }: { assignment: string; card: Card }) => (
+    <div data-testid="mock-supervision" data-assignment={assignment} data-bot-id={card.botId}>
+      {card.name}
+    </div>
+  ),
+}));
+
+function LocationProbe() {
+  const loc = useLocation();
+  return <output data-testid="location-probe">{loc.pathname + loc.search}</output>;
+}
+
+function makeCard(overrides: Partial<Card> & Pick<Card, "botId" | "name">): Card {
+  return {
+    mode: "private",
+    spaceId: "home",
+    serviceSpaceId: null,
+    assignmentId: null,
+    teamId: null,
+    label: "私人主 Bot",
+    workspace: "私人空间",
+    leader: true,
+    color: "blue",
+    avatarSet: "rakazo",
+    shape: null,
+    avatarUrl: null,
+    lastVisibleActivityAt: null,
+    preview: "",
+    unread: 0,
+    ...overrides,
+  };
+}
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  setter?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+describe("Workbench collapsible enterprise public bots", () => {
+  let el: HTMLDivElement;
+  let root: ReturnType<typeof createQueryRoot>;
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    workspaceState.data = {
+      uid: "employee",
+      admin: false,
+      spaces: [{ id: "home", kind: "private", name: "私人空间" }],
+      people: [],
+      bots: [],
+      publicBots: [],
+      posts: [],
+    };
+    workspaceState.activeSpaceId = "home";
+    serviceStatusState.states = new Map();
+    serviceStatusState.overview = {
+      isLoading: false,
+      isError: false,
+      isEnabled: false,
+      refetch: vi.fn(),
+    };
+    el = document.body.appendChild(document.createElement("div"));
+    root = createQueryRoot(el);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    root.queryClient.clear();
+    el.remove();
+    vi.unstubAllGlobals();
+  });
+
+  async function mount(roster: Roster, initialEntry = "/w/workbench") {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(roster)),
+    );
     await act(async () =>
       root.render(
-        <MemoryRouter>
-          <Workbench renderChat={() => null} />
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <LocationProbe />
+          <Workbench renderChat={() => <div data-testid="private-chat">私人对话</div>} />
         </MemoryRouter>,
       ),
     );
-    expect(el.querySelector('aside a[href="/w/space/company"]')?.textContent).toBe("企业公共空间");
+  }
+
+  it("removes the /w/space/company jump button, hides the public group when 0 active public bots exist, and shows fallback links", async () => {
+    await mount({ uid: "employee", personal: [], supervision: [], organizations: [] });
     await act(async () =>
       vi.waitFor(() =>
         expect(el.querySelector('a[href="/w/messages"]')?.textContent).toBe("加入团队协作"),
       ),
     );
+    expect(el.querySelector('aside a[href="/w/space/company"]')).toBeNull();
+    expect(el.querySelector('[data-testid="public-bots-group"]')).toBeNull();
     expect(el.querySelector('a[href="/w/tasks"]')?.textContent).toContain("选择空间");
     expect(el.querySelector('a[href*="mode=create"]')).toBeNull();
-  } finally {
+  });
+
+  it.each([
+    { role: "admin", admin: true, detailTestId: "mock-service-context" },
+    { role: "member", admin: false, detailTestId: "mock-public-bot-summary" },
+  ])(
+    "shows active public bots for $role when supervision is empty, filters out retired/suspended bots, toggles collapse in place, and opens CompanyPrivateChat in place",
+    async ({ admin, detailTestId }) => {
+      workspaceState.data = {
+        uid: "xwt",
+        admin,
+        spaces: [{ id: "home", kind: "private", name: "私人空间" }],
+        people: [],
+        bots: [{ id: "priv-1", name: "Torchling · xwt", isMain: true }],
+        publicBots: [
+          { id: "pub-1", name: "NexusOne 企业空间综合副驾" },
+          { id: "pub-2", name: "停车租赁审核岗" },
+          { id: "pub-retired", name: "[QA-TEST] 统筹参谋公共岗" },
+          { id: "pub-suspended", name: "已暂停公共岗" },
+        ],
+        posts: [],
+      };
+      serviceStatusState.states = new Map([
+        ["pub-1", "active"],
+        ["pub-2", "active"],
+        ["pub-retired", "retired"],
+        ["pub-suspended", "suspended"],
+      ]);
+      await mount({
+        uid: "xwt",
+        personal: [makeCard({ botId: "priv-1", name: "Torchling · xwt" })],
+        supervision: [],
+        organizations: [],
+      });
+
+      await act(async () =>
+        vi.waitFor(() =>
+          expect(el.querySelector('[data-testid="public-bots-group"]')).toBeTruthy(),
+        ),
+      );
+
+      expect(el.querySelector('aside a[href="/w/space/company"]')).toBeNull();
+      const group = el.querySelector<HTMLElement>('[data-testid="public-bots-group"]')!;
+      expect(group.querySelector('[data-testid="public-bots-count"]')?.textContent).toBe("2");
+      expect(group.textContent).toContain("NexusOne 企业空间综合副驾");
+      expect(group.textContent).toContain("停车租赁审核岗");
+      expect(group.textContent).not.toContain("[QA-TEST] 统筹参谋公共岗");
+      expect(group.textContent).not.toContain("已暂停公共岗");
+
+      const headerBtn = group.querySelector("button")!;
+      expect(headerBtn.getAttribute("aria-expanded")).toBe("true");
+      await act(async () => headerBtn.click());
+      expect(headerBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(group.querySelectorAll("[data-bot]")).toHaveLength(0);
+      expect(el.querySelector('[data-testid="location-probe"]')?.textContent).toBe("/w/workbench");
+
+      await act(async () => headerBtn.click());
+      expect(headerBtn.getAttribute("aria-expanded")).toBe("true");
+      expect(group.querySelectorAll("[data-bot]")).toHaveLength(2);
+
+      const botLink = group.querySelector<HTMLAnchorElement>('[data-bot="pub-1"]')!;
+      await act(async () => botLink.click());
+      expect(el.querySelector('[data-testid="location-probe"]')?.textContent).toBe(
+        "/w/workbench?publicBot=pub-1",
+      );
+      expect(
+        el.querySelector('[data-testid="mock-company-private-chat"]')?.getAttribute("data-bot-id"),
+      ).toBe("pub-1");
+      expect(el.querySelector(`[data-testid="${detailTestId}"]`)?.getAttribute("data-bot-id")).toBe(
+        "pub-1",
+      );
+      expect(el.querySelector('[data-testid="private-chat"]')).toBeNull();
+    },
+  );
+
+  it("deduplicates overlapping supervision and publicBots by botId while preserving the supervision badge and route", async () => {
+    workspaceState.data = {
+      uid: "ding",
+      admin: false,
+      spaces: [{ id: "home", kind: "private", name: "私人空间" }],
+      people: [],
+      bots: [],
+      publicBots: [
+        { id: "pub-1", name: "停车租赁审核岗" },
+        { id: "pub-2", name: "商用充电问答助手" },
+      ],
+      posts: [],
+    };
+    serviceStatusState.states = new Map([
+      ["pub-1", "active"],
+      ["pub-2", "active"],
+    ]);
+    await mount({
+      uid: "ding",
+      personal: [],
+      supervision: [
+        makeCard({
+          mode: "supervision",
+          botId: "pub-1",
+          name: "停车租赁审核岗",
+          assignmentId: "assign-pub-1",
+          spaceId: "res-1",
+          business: "shared-1",
+          workspace: "共享空间",
+          label: "公共岗",
+          leader: false,
+        }),
+      ],
+      organizations: [],
+    });
+
+    await act(async () =>
+      vi.waitFor(() => expect(el.querySelector('[data-testid="public-bots-group"]')).toBeTruthy()),
+    );
+
+    const pub1Links = el.querySelectorAll<HTMLAnchorElement>('aside [data-bot="pub-1"]');
+    expect(pub1Links).toHaveLength(1);
+    expect(pub1Links[0]?.getAttribute("href")).toBe("/w/workbench/supervision/assign-pub-1");
+    expect(pub1Links[0]?.querySelector('[data-testid="supervision-badge"]')?.textContent).toBe(
+      "监管",
+    );
+
+    const pub2Links = el.querySelectorAll<HTMLAnchorElement>('aside [data-bot="pub-2"]');
+    expect(pub2Links).toHaveLength(1);
+    expect(pub2Links[0]?.getAttribute("href")).toBe("/w/workbench?publicBot=pub-2");
+    expect(pub2Links[0]?.querySelector('[data-testid="supervision-badge"]')).toBeNull();
+  });
+
+  it("filters enterprise public bots, private space, and AI organization bots simultaneously via the top search input", async () => {
+    workspaceState.data = {
+      uid: "xwt",
+      admin: true,
+      spaces: [
+        { id: "home", kind: "private", name: "私人空间" },
+        { id: "org-1", kind: "ai-organization", name: "我的 AI 进化组织" },
+      ],
+      people: [],
+      bots: [{ id: "priv-1", name: "微网私人助手", isMain: true }],
+      publicBots: [
+        { id: "pub-1", name: "微网安全审核岗" },
+        { id: "pub-2", name: "停车租赁审核岗" },
+      ],
+      posts: [],
+    };
+    serviceStatusState.states = new Map([
+      ["pub-1", "active"],
+      ["pub-2", "active"],
+    ]);
+    await mount({
+      uid: "xwt",
+      personal: [makeCard({ botId: "priv-1", name: "微网私人助手" })],
+      supervision: [],
+      organizations: [
+        {
+          teamId: "evo",
+          name: "我的 AI 进化组织",
+          spaceId: "org-1",
+          bots: [
+            makeCard({
+              mode: "organization",
+              botId: "evo-1",
+              name: "微网进化官",
+              spaceId: "org-1",
+              teamId: "evo",
+              workspace: "我的 AI 进化组织",
+              label: "组织负责人",
+            }),
+            makeCard({
+              mode: "organization",
+              botId: "evo-2",
+              name: "进化评测官",
+              spaceId: "org-1",
+              teamId: "evo",
+              workspace: "我的 AI 进化组织",
+              label: "组织成员",
+              leader: false,
+            }),
+          ],
+        },
+      ],
+    });
+
+    await act(async () =>
+      vi.waitFor(() => expect(el.querySelectorAll("aside [data-bot]")).toHaveLength(5)),
+    );
+
+    const search = el.querySelector<HTMLInputElement>('input[aria-label="搜索工作台"]')!;
+    await act(async () => setInputValue(search, "微网"));
+
+    const visibleIds = [...el.querySelectorAll("aside [data-bot]")].map((node) =>
+      node.getAttribute("data-bot"),
+    );
+    expect(visibleIds).toEqual(["pub-1", "priv-1", "evo-1"]);
+  });
+
+  it("keeps ?publicBot=<id> active across reload and gently falls back to the default bot if the publicBot is unavailable", async () => {
+    workspaceState.data = {
+      uid: "xwt",
+      admin: false,
+      spaces: [{ id: "home", kind: "private", name: "私人空间" }],
+      people: [],
+      bots: [{ id: "priv-1", name: "Torchling · xwt", isMain: true }],
+      publicBots: [{ id: "pub-1", name: "资产包审核岗" }],
+      posts: [],
+    };
+    serviceStatusState.states = new Map([["pub-1", "active"]]);
+    const roster: Roster = {
+      uid: "xwt",
+      personal: [makeCard({ botId: "priv-1", name: "Torchling · xwt" })],
+      supervision: [],
+      organizations: [],
+    };
+
+    await mount(roster, "/w/workbench?publicBot=pub-1");
+    await act(async () =>
+      vi.waitFor(() =>
+        expect(
+          el
+            .querySelector('[data-testid="mock-company-private-chat"]')
+            ?.getAttribute("data-bot-id"),
+        ).toBe("pub-1"),
+      ),
+    );
+    expect(el.querySelector('[data-testid="location-probe"]')?.textContent).toBe(
+      "/w/workbench?publicBot=pub-1",
+    );
+
     await act(async () => root.unmount());
-    root.queryClient.clear();
-    el.remove();
-    vi.unstubAllGlobals();
-  }
+    root = createQueryRoot(el);
+    await mount(roster, "/w/workbench?publicBot=retired-missing");
+    await act(async () =>
+      vi.waitFor(() => expect(el.querySelector('[data-testid="private-chat"]')).toBeTruthy()),
+    );
+    expect(el.querySelector('[data-testid="mock-company-private-chat"]')).toBeNull();
+    expect(el.querySelector('[data-testid="location-probe"]')?.textContent).toBe("/w/workbench");
+  });
+
+  it("closes the mobile drawer when selecting a public bot from the collapsible group", async () => {
+    workspaceState.data = {
+      uid: "employee",
+      admin: false,
+      spaces: [],
+      people: [],
+      bots: [],
+      publicBots: [{ id: "pub-1", name: "商用充电问答助手" }],
+      posts: [],
+    };
+    serviceStatusState.states = new Map([["pub-1", "active"]]);
+    await mount({ uid: "employee", personal: [], supervision: [], organizations: [] });
+    await act(async () =>
+      vi.waitFor(() => expect(el.querySelector('[data-testid="public-bots-group"]')).toBeTruthy()),
+    );
+
+    const openBtn = [...el.querySelectorAll("button")].find((node) =>
+      node.textContent?.includes("选择会话"),
+    )!;
+    await act(async () => openBtn.click());
+    expect(el.querySelector('button[aria-label="收起会话目录"]')).toBeTruthy();
+
+    const botLink = el.querySelector<HTMLAnchorElement>('[data-bot="pub-1"]')!;
+    await act(async () => botLink.click());
+    expect(el.querySelector('button[aria-label="收起会话目录"]')).toBeNull();
+    expect(el.querySelector('[data-testid="location-probe"]')?.textContent).toBe(
+      "/w/workbench?publicBot=pub-1",
+    );
+    expect(
+      el.querySelector('[data-testid="mock-company-private-chat"]')?.getAttribute("data-bot-id"),
+    ).toBe("pub-1");
+  });
 });

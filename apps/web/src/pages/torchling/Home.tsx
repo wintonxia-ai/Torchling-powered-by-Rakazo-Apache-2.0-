@@ -54,14 +54,15 @@ export function TorchlingHome() {
       if (assignmentId) return <Workbench embedded />;
       const space = data.spaces.find((s) => s.id === activeSpaceId);
       const selected = params.get("privateBot");
+      const selectedPublic = params.get("publicBot");
       const target = botId ?? selected;
       if (
         projectId ||
         space?.kind === "project" ||
-        ["bot", "publicBot", "projectBot", "project", "publicId", "projectId"].some((key) =>
-          params.has(key),
-        ) ||
+        ["bot", "projectBot", "project", "publicId", "projectId"].some((key) => params.has(key)) ||
         params.getAll("privateBot").length > 1 ||
+        params.getAll("publicBot").length > 1 ||
+        (selectedPublic !== null && Boolean(botId || selected || groupId)) ||
         (botId && selected && selected !== botId) ||
         (target && data.publicBots.some((b) => b.id === target)) ||
         (space?.kind === "private" &&
