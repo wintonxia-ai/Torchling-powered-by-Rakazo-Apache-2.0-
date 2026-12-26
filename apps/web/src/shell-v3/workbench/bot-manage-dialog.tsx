@@ -1,5 +1,6 @@
 import type { Bot, MemoryDocument, VoiceStatus } from "@rakazo/contracts";
-import { defaultPosition } from "@rakazo/core";
+import { bindExternalBot, unbindExternalBot } from "@rakazo/contracts";
+import { defaultPosition, readBoundedJsonResponse } from "@rakazo/core";
 import {
   Badge,
   Button,
@@ -13,11 +14,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Briefcase, ChevronDown, ExternalLink } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ApprovalRulesSettings } from "../../components/settings/ApprovalRulesSettings";
 import { TorchlingModal } from "../../components/TorchlingModal";
 import type { BotVoicePatch, BotVoiceRpc } from "../../components/voice/BotVoiceCard";
 import { BotVoiceCard } from "../../components/voice/BotVoiceCard";
-import { useSave, useSpaceQueries } from "../../lib/query/query";
+import { useQueryUserId, useSave, useSpaceQueries } from "../../lib/query/query";
+import { withSpaceHeaders } from "../../lib/query/rpc";
 import { BotSkillControlPanel } from "../../pages/role-workbench/BotSkillControlPanel";
 import { BotApps } from "../../pages/role-workbench/capability-details";
 import { DescriptionGroup } from "../../pages/shell/bots/bot-settings-sections";
@@ -27,6 +30,7 @@ import { EvolutionProposalInbox } from "../../stage-a/evolution/EvolutionProposa
 import { usePersonalEvolutionAccess } from "../enterprise-access";
 import { BotDriveAccess } from "../file-spaces/BotDriveAccess";
 import { useKeepAliveActive } from "../KeepAliveHost";
+import { navigationKey, navigationSignal, reportNavigationStatus } from "../navigation-cache";
 import { useWorkspace } from "../workspace-context";
 import type { BotMemoryRpc } from "./BotMemoryListCard";
 import { BotMemoryListCard } from "./BotMemoryListCard";
@@ -291,6 +295,121 @@ function RuntimeNormsPanel({ focus, spaceId }: { focus?: Focus; spaceId: string 
   );
 }
 
+class IdentityDenied extends Error {}
+
+function ExternalIdentity({ bot }: { bot: Bot }) {
+  const { data, refreshDirectory } = useWorkspace();
+  const { uid } = data;
+  const user = useQueryUserId();
+  const scope = navigationKey(uid, bot.spaceId);
+  const self = data.people?.find((person) => person.id === uid);
+  const current = self?.externalBot;
+  const bound = current?.id === bot.id;
+  // A directory refresh must never retarget an open confirmation to a different Bot.
+  const [confirming, ask] = useState<string | null>();
+  const change = useSave({
+    save: async (previous: string | null) => {
+      const command = previous
+        ? unbindExternalBot.parse({ action: "unbindExternalBot", bot: previous })
+        : bindExternalBot.parse({ action: "bindExternalBot", bot: bot.id });
+      const signal = navigationSignal();
+      const response = await fetch("/api/v1/torchling/workspaces", {
+        method: "POST",
+        headers: withSpaceHeaders({ "content-type": "application/json" }, bot.spaceId),
+        signal,
+        cache: "no-store",
+        mode: "same-origin",
+        redirect: "error",
+        body: JSON.stringify(command),
+      });
+      signal?.throwIfAborted();
+      if (response.status === 401 || response.status === 403) {
+        if (response.status === 401) reportNavigationStatus(401, scope.sessionEpoch);
+        throw new IdentityDenied("当前账号无权更改对外身份，请重新核对权限。");
+      }
+      const result: { ok?: boolean; code?: string } | null =
+        response.status === 409 ? null : await readBoundedJsonResponse(response, 65536, signal);
+      if (response.status === 409 || result?.code === "P0409") {
+        throw Error(
+          previous
+            ? "对外身份已变更，请核对当前绑定后再解绑。"
+            : "已有对外身份 Bot，请先解绑再绑定。",
+        );
+      }
+      if (!response.ok || result?.ok !== true) throw Error("对外身份未更新，请稍后重试。");
+    },
+    stale: [
+      ["torchling", "directory", uid],
+      ["torchling", "groups-inbox", uid],
+    ],
+    failed: "对外身份未更新，请核对后重试。",
+    onSaved: () => ask(undefined),
+    onFailed: () => {
+      ask(undefined);
+      void refreshDirectory();
+    },
+  });
+  if (
+    !user ||
+    uid !== user ||
+    !self ||
+    bot.archivedAt ||
+    !data.spaces.some((s) => s.id === bot.spaceId && s.kind === "private") ||
+    !data.bots.some((b) => b.id === bot.id) ||
+    data.publicBots.some((b) => b.id === bot.id) ||
+    data.posts?.some((b) => b.id === bot.id) ||
+    (current &&
+      (current.identityClass !== "personal_external" ||
+        !data.bots.some((b) => b.id === current.id))) ||
+    change.error instanceof IdentityDenied
+  )
+    return null;
+  const previous = current?.id ?? null;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2 text-label">
+      <Badge variant={bound ? "jade" : "outline"}>{bound ? "个人对外身份 Bot" : "私人 Bot"}</Badge>
+      {current && !bound && (
+        <span className="min-w-0 truncate text-muted-foreground" title={current.name}>
+          当前对外身份为「{current.name}」
+        </span>
+      )}
+      <Button
+        type="button"
+        size="sm"
+        variant="secondary"
+        disabled={change.pending}
+        onClick={() => ask(previous)}
+      >
+        {bound ? "解绑对外身份" : current ? "换绑对外身份" : "绑定对外身份"}
+      </Button>
+      {confirming === previous && (
+        <ConfirmDialog
+          title={current ? "解绑当前对外身份？" : "绑定为个人对外身份？"}
+          description={
+            <span className="wrap-anywhere">
+              {current ? (
+                <>
+                  换绑需先解绑再绑定。解绑后「{current.name}」将退出群聊并停止对外通信。
+                  {bound
+                    ? "请在目标 Bot 的管理弹窗中重新绑定。"
+                    : `然后在此处绑定「${bot.name}」。`}
+                </>
+              ) : (
+                `同事将在通讯录中看到「${bot.name}」作为你的唯一对外身份 Bot。`
+              )}
+            </span>
+          }
+          confirmLabel={current ? "确认解绑" : "确认绑定"}
+          variant={current ? "destructive" : "default"}
+          busy={change.pending}
+          onCancel={() => ask(undefined)}
+          onConfirm={() => change.run(previous)}
+        />
+      )}
+    </div>
+  );
+}
+
 export function BotSettingsDialog({
   bot,
   open,
@@ -416,6 +535,18 @@ export function BotSettingsDialog({
               </section>
               <section className="space-y-2 rounded-xl border bg-card/70 p-4">
                 <SectionHeading variant="label">对外邮箱与简介</SectionHeading>
+                {shown &&
+                  !orgTeamId &&
+                  (!focus || (focus.uid === data.uid && focus.bot === bot.id)) &&
+                  !focus?.service &&
+                  !focus?.project &&
+                  !focus?.assignment &&
+                  !focus?.restricted && (
+                    <ExternalIdentity
+                      key={JSON.stringify([navigationKey(data.uid, bot.spaceId), bot.id])}
+                      bot={bot}
+                    />
+                  )}
                 <fieldset disabled={card.pending} className="min-w-0">
                   <DescriptionGroup
                     profile

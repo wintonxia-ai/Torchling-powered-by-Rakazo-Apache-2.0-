@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { Bot } from "@rakazo/contracts";
 import { flush } from "@rakazo/core/test-async";
+import { toast } from "@rakazo/ui-web";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -8,23 +9,20 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryUserProvider } from "../../lib/query/query";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
+import type { Directory } from "../directory";
 import { BotSettingsDialog } from "./bot-manage-dialog";
 
 vi.mock("@lingui/react/macro", async (original) => ({
   ...(await original()),
   Trans: ({ children }: { children: ReactNode }) => children,
 }));
+let directory: Directory;
+const refreshDirectory = vi.fn();
 vi.mock("../workspace-context", () => ({
   useWorkspace: () => ({
-    refreshDirectory: vi.fn(),
+    refreshDirectory,
     activeSpaceId: "home",
-    data: {
-      uid: "u",
-      admin: false,
-      publicBots: [],
-      bots: [{ id: "main", isMain: true }],
-      spaces: [{ id: "home", kind: "private", name: "个人" }],
-    },
+    data: directory,
   }),
 }));
 vi.mock("../../pages/role-workbench/BotSkillControlPanel", () => ({
@@ -115,6 +113,8 @@ const roster = {
 let root: ReturnType<typeof createQueryRoot>, host: HTMLDivElement;
 let memberRole: "access" | "manage" | null = null;
 const calls: { op: string; body: Record<string, unknown> }[] = [];
+const other = { id: "other", name: "旧助手", identityClass: "personal_external" } as const;
+let identityResponse: () => Response;
 
 function fileOp(url: string) {
   const match = url.match(/\/api\/v1\/torchling\/file-spaces\/([^/?]+)/u);
@@ -137,6 +137,19 @@ beforeEach(() => {
     },
   );
   memberRole = null;
+  directory = {
+    uid: "u",
+    admin: false,
+    people: [{ id: "u", name: "本人", externalBot: null }],
+    publicBots: [],
+    bots: [
+      { id: bot.id, name: bot.name, isMain: true },
+      { ...other, isMain: false },
+    ],
+    spaces: [{ id: "home", kind: "private", name: "个人" }],
+  };
+  identityResponse = () => Response.json({ ok: true, version: 2 });
+  refreshDirectory.mockReset();
   calls.length = 0;
   host = document.body.appendChild(document.createElement("div"));
   root = createQueryRoot(host);
@@ -148,13 +161,17 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function renderDialog(editable: boolean) {
+async function renderDialog(editable: boolean, selected = bot) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const op = fileOp(url);
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      if (url === "/api/v1/torchling/workspaces" && init?.method === "POST") {
+        calls.push({ op: "identity", body });
+        return identityResponse();
+      }
       if (op) calls.push({ op, body });
       if (!editable && op) {
         return new Response(JSON.stringify({ error: "无权访问" }), { status: 403 });
@@ -187,7 +204,7 @@ async function renderDialog(editable: boolean) {
         <MemoryRouter>
           <SpaceRpcProvider spaceId="home">
             <BotSettingsDialog
-              bot={bot}
+              bot={selected}
               open
               editable={editable}
               isMain
@@ -201,6 +218,100 @@ async function renderDialog(editable: boolean) {
   );
   await act(flush);
 }
+
+const identityWrites = () => calls.filter(({ op }) => op === "identity").map(({ body }) => body);
+function action(label: string) {
+  return [...document.querySelectorAll("button")].find((button) => button.textContent === label);
+}
+async function press(label: string) {
+  await act(async () => {
+    action(label)!.click();
+    await flush();
+  });
+}
+
+it("requires an explicit unbind of the current assistant and a separate bind after directory refresh", async () => {
+  directory.people[0]!.externalBot = other;
+  const invalidate = vi.spyOn(root.queryClient, "invalidateQueries");
+  await renderDialog(true);
+  expect(action("绑定对外身份")).toBeUndefined();
+  await press("换绑对外身份");
+  const dialog = document.querySelector('[role="alertdialog"]')!;
+  expect(dialog.textContent).toContain("先解绑再绑定");
+  expect(dialog.textContent).toContain(other.name);
+  expect(dialog.textContent).toContain(bot.name);
+  expect(identityWrites()).toEqual([]);
+  await press("确认解绑");
+  expect(identityWrites()).toEqual([{ action: "unbindExternalBot", bot: "other" }]);
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["torchling", "directory", "u"] });
+  expect(action("绑定对外身份")).toBeUndefined();
+  directory.people[0]!.externalBot = null;
+  await renderDialog(true);
+  await press("绑定对外身份");
+  expect(identityWrites()).toHaveLength(1);
+  await press("确认绑定");
+  expect(identityWrites()).toEqual([
+    { action: "unbindExternalBot", bot: "other" },
+    { action: "bindExternalBot", bot: "main" },
+  ]);
+  directory.people[0]!.externalBot = { ...other, id: bot.id, name: bot.name };
+  await renderDialog(true);
+  expect(document.body.textContent).toContain("个人对外身份 Bot");
+  await press("解绑对外身份");
+  await press("确认解绑");
+  expect(identityWrites().at(-1)).toEqual({ action: "unbindExternalBot", bot: "main" });
+});
+
+it("closes a pending unbind when a fresh directory names a different assistant", async () => {
+  directory.people[0]!.externalBot = other;
+  await renderDialog(true);
+  await press("换绑对外身份");
+  directory.people[0]!.externalBot = { ...other, id: bot.id, name: bot.name };
+  await renderDialog(true);
+  expect(action("确认解绑")).toBeUndefined();
+  expect(identityWrites()).toEqual([]);
+});
+
+it.each([
+  [409, {}],
+  [400, { code: "P0409" }],
+] as const)(
+  "explains a conflicting binding (%i) without retrying or replacing it",
+  async (status, body) => {
+    const warn = vi.spyOn(toast, "error").mockReturnValue("toast");
+    identityResponse = () =>
+      status === 409 ? new Response(null, { status }) : Response.json(body, { status });
+    await renderDialog(true);
+    await press("绑定对外身份");
+    await press("确认绑定");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("先解绑再绑定"));
+    expect(refreshDirectory).toHaveBeenCalledOnce();
+    expect(identityWrites()).toEqual([{ action: "bindExternalBot", bot: "main" }]);
+  },
+);
+
+it.each([401, 403])("withdraws identity actions on a %i refusal", async (status) => {
+  vi.spyOn(toast, "error").mockReturnValue("toast");
+  identityResponse = () => new Response(null, { status });
+  await renderDialog(true);
+  await press("绑定对外身份");
+  await press("确认绑定");
+  expect(action("绑定对外身份")).toBeUndefined();
+  expect(identityWrites()).toHaveLength(1);
+});
+
+it.each(["public", "project", "foreign", "archived", "other account"])(
+  "hides all identity controls for a %s bot even with an editable flag",
+  async (kind) => {
+    if (kind === "public") directory.publicBots = [{ id: bot.id, name: bot.name }];
+    if (kind === "project") directory.spaces[0]!.kind = "project";
+    if (kind === "foreign") directory.bots = [];
+    if (kind === "other account") directory.uid = directory.people[0]!.id = "someone-else";
+    await renderDialog(true, kind === "archived" ? { ...bot, archivedAt: bot.updatedAt } : bot);
+    expect(document.body.textContent).not.toContain("对外身份");
+    expect(identityWrites()).toEqual([]);
+  },
+);
 
 async function openSkills() {
   const dialog = document.querySelector<HTMLElement>('[data-testid="bot-settings-dialog"]')!;
@@ -258,6 +369,7 @@ it("lets the personal main assistant grant manage-file access from the skills ta
 
 it("does not render drive write controls or send file-space requests for a read-only bot", async () => {
   await renderDialog(false);
+  expect(document.body.textContent).not.toContain("对外身份");
   const dialog = await openSkills();
   await act(flush);
   expect(dialog.querySelector('[data-testid="bot-drive-access"]')).toBeNull();

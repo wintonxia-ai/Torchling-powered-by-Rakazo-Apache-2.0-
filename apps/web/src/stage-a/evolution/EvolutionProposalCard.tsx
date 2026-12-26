@@ -1,12 +1,15 @@
 import { useNow } from "@rakazo/chat-ui/hooks";
-import { Button } from "@rakazo/ui-web";
+import { deadlineSignal, readBoundedJsonResponse } from "@rakazo/core";
+import { Badge, Button } from "@rakazo/ui-web";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { z } from "zod";
 import { Notice } from "../../components/Notice";
 import { SpaLink, useSpaNavigate } from "../../components/SpaLink";
 import { TorchlingModal } from "../../components/TorchlingModal";
 import { createSpaceRpc } from "../../lib/query/rpc";
 import type { Directory } from "../../shell-v3/directory";
+import { navigationKey, verifyAccess } from "../../shell-v3/navigation-cache";
 import type { Roster } from "../../shell-v3/workbench/target";
 import type { Audit } from "../live/AuditCard";
 import { AuditCard } from "../live/AuditCard";
@@ -317,6 +320,145 @@ export function detailOptions(target: Target, item: Proposal, readonly: boolean)
     },
   } as const;
 }
+const dimensions = [
+  ["role_fulfillment", "岗位履职"],
+  ["goal_attainment", "目标达成"],
+  ["task_quality", "任务质量"],
+  ["proactivity", "主动性"],
+  ["collaboration", "协作能力"],
+  ["resource_efficiency", "资源效率"],
+] as const;
+const scores = z.record(
+  z.enum(dimensions.map(([key]) => key)),
+  z.number().min(0).max(5).nullable(),
+);
+const vetoLabels = { compliance: "合规", permission_boundary: "权限边界", security: "安全" };
+const evaluationRun = z
+  .object({
+    proposalId: z.string(),
+    runStage: z.enum(["baseline_eval", "regression_verify"]),
+    scoresJson: scores,
+    baselineScores: scores.nullish(),
+    humanWaitExemptApplied: z.boolean(),
+    vetoTriggered: z.boolean(),
+    vetoReasons: z.array(z.enum(["compliance", "permission_boundary", "security"])),
+    costFen: z.int().min(0).max(200),
+    verdict: z.enum(["pass", "rejected", "unverified"]),
+  })
+  .refine((run) =>
+    run.vetoTriggered
+      ? run.vetoReasons.length > 0 && run.verdict === "rejected"
+      : run.vetoReasons.length === 0,
+  );
+
+async function latestEvaluation(space: string, proposalId: string, cancel: AbortSignal) {
+  const signal = deadlineSignal(30000, AbortSignal.any([cancel, currentGrant()]));
+  const params = new URLSearchParams({ proposalId, limit: "1" });
+  const response = await fetch(
+    `/api/v1/torchling/stage-a/evolution-proposals/eval/summary?${params}`,
+    {
+      method: "GET",
+      headers: { "x-rakazo-space-id": space },
+      signal,
+      cache: "no-store",
+      mode: "same-origin",
+      redirect: "error",
+    },
+  );
+  signal.throwIfAborted();
+  if (response.status === 404) return null;
+  if (response.status === 401) throw new Refusal(401);
+  if (response.status === 403) {
+    let body: { code?: string };
+    try {
+      body = await readBoundedJsonResponse(response, 65536, signal);
+    } catch {
+      signal.throwIfAborted();
+      throw new Refusal(403);
+    }
+    signal.throwIfAborted();
+    if (body?.code === "FEATURE_DISABLED") return null;
+    throw new Refusal(403);
+  }
+  if (!response.ok) throw new Refusal(response.status);
+  const page = await readBoundedJsonResponse<{ items: { proposalId?: string }[] }>(
+    response,
+    65536,
+    signal,
+  );
+  signal.throwIfAborted();
+  const latest = page.items?.[0];
+  if (!latest?.proposalId) return null;
+  if (latest.proposalId !== proposalId) throw new Refusal(409);
+  return evaluationRun.parse(latest);
+}
+
+function EvaluationSummary({ run }: { run: z.infer<typeof evaluationRun> }) {
+  const regression = run.runStage === "regression_verify";
+  const baseline = regression ? run.baselineScores : null;
+  const veto = run.vetoTriggered;
+  return (
+    <section
+      aria-label="六维评价"
+      className="min-w-0 shrink-0 space-y-2 rounded-xl border p-3 text-label"
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <strong>
+          {regression ? "回归" : "基线"}评价
+          {{ pass: "通过", rejected: "未通过", unverified: "待核验" }[run.verdict]}
+        </strong>
+        <span className="inline-flex items-center gap-1">
+          <span
+            aria-hidden
+            className={`size-2 shrink-0 rounded-full ${veto ? "bg-destructive" : "bg-success"}`}
+          />
+          {veto
+            ? `一票否决（${run.vetoReasons.map((reason) => vetoLabels[reason]).join("、")}）`
+            : "合规、权限、安全未触发否决"}
+        </span>
+        <span className="text-muted-foreground tabular-nums">
+          {regression ? "单次回归" : "基线花费"} ¥{(run.costFen / 100).toFixed(2)}
+          {regression && "（上限 ¥2.00）"}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+        <span>六维评价（满分 5 分{baseline && "，基线 → 回归"}）</span>
+        {run.humanWaitExemptApplied && <Badge variant="outline">等待人类决策，公平免责</Badge>}
+      </div>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
+        {dimensions.map(([key, label]) => {
+          const exempt =
+            run.humanWaitExemptApplied && (key === "goal_attainment" || key === "proactivity");
+          const value = exempt ? null : run.scoresJson[key];
+          return (
+            <div
+              key={key}
+              className="flex min-w-0 flex-wrap items-center justify-between gap-1 wrap-anywhere"
+            >
+              <dt>{label}</dt>
+              <dd className="tabular-nums">
+                {value != null && baseline?.[key] != null && `${baseline[key]} → `}
+                {value ?? (exempt ? "免责" : "未测")}
+              </dd>
+              {value != null && (
+                <dd
+                  aria-hidden
+                  className="h-1 w-full overflow-hidden rounded-full bg-foreground/10"
+                >
+                  <div
+                    className="h-full rounded-full bg-foreground/60"
+                    style={{ width: `${value * 20}%` }}
+                  />
+                </dd>
+              )}
+            </div>
+          );
+        })}
+      </dl>
+    </section>
+  );
+}
+
 function Review({
   item,
   controls,
@@ -331,6 +473,23 @@ function Review({
 }) {
   const { target, busy, refused } = controls;
   const readonly = item.state !== "pending" || !!receipt;
+  const evaluation = useQuery({
+    ...verifyAccess,
+    queryKey: [
+      ...scopeKey(target),
+      target.teamId,
+      target.leader,
+      target.threadId,
+      item.id,
+      item.diffDigest,
+      "eval",
+      navigationKey(target.user, target.space),
+    ],
+    enabled: !busy && !!target.user && !!target.space && target.scopeKind !== "personal_home",
+    refetchOnWindowFocus: "always",
+    queryFn: ({ signal }) => latestEvaluation(target.space, item.id, signal),
+  });
+  const run = evaluation.isFetchedAfterMount && evaluation.isSuccess ? evaluation.data : null;
   const query = useQuery({
     ...detailOptions(target, item, readonly),
     enabled: !busy,
@@ -344,7 +503,8 @@ function Review({
     const box = panel.current?.querySelector<HTMLElement>('[role="checkbox"]');
     (box ?? closeRef.current)?.focus();
   }, [controls.formError]);
-  const error = query.error;
+  const error =
+    evaluation.error instanceof Refusal && evaluation.error.denied ? evaluation.error : query.error;
   const terminal =
     error instanceof Refusal && (error.denied || (!readonly && [409, 410].includes(error.status)));
   useEffect(() => {
@@ -378,6 +538,9 @@ function Review({
     plan?.meta?.remaining !== 0 &&
     (!plan?.meta || now < Date.parse(plan.meta.expiresAt)) &&
     !disabled &&
+    !evaluation.isFetching &&
+    !evaluation.isError &&
+    !run?.vetoTriggered &&
     !reviewMissing &&
     (!expansion || approved);
   function submit(accept: boolean) {
@@ -505,6 +668,20 @@ function Review({
                 <ReadLink kind={item.kind} url={frozen.linkUrl} />
               ))}
           </div>
+          {run && <EvaluationSummary run={run} />}
+          {evaluation.isError && (
+            <Notice tone="warning">
+              暂时无法核对评价。
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={evaluation.isFetching}
+                onClick={() => void evaluation.refetch()}
+              >
+                重试读取评价
+              </Button>
+            </Notice>
+          )}
           {reviewMissing && <Notice tone="warning">意图审查尚未通过，请修改后重新提案。</Notice>}
           {expired && <Notice tone="warning">提案已过期，请重新提案。</Notice>}
           {plan?.meta && <MetaConfirmation card={plan.meta} />}

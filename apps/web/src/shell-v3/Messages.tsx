@@ -79,6 +79,18 @@ const contactKey = (item: Contact) => `${item.kind}:${item.id}`;
 const keyOf = { human: "person", bot: "bot", group: "group" };
 const groupHint = "暂无可用的协作空间，加入企业共享空间或项目后可使用群聊";
 
+// Decorate only the rendered row. A directory label is not a message or a chat target.
+function directoryRow(person: Contact, picker = false): Contact {
+  const bot = person.externalBot;
+  if (person.kind !== "human" || bot?.identityClass !== "personal_external" || !bot.name.trim())
+    return person;
+  const label = `对外身份 Bot「${bot.name}」`;
+  return {
+    ...person,
+    summary: !picker && person.summary ? `${person.summary} ｜ ${label}` : label,
+  };
+}
+
 // The workspace search hook inherits the last selected space. Account-only
 // searches must never inherit a workbench header or change its selection.
 function useAccountSearch(uid: string, query: string, contacts: Contact[]) {
@@ -355,7 +367,12 @@ export function Messages() {
   const contacts: Contact[] = [
     ...data.people
       .filter((p) => p.id !== uid)
-      .map((p) => ({ ...p, ...peers.get(p.id), kind: "human" as const })),
+      .map((p) => ({
+        ...p,
+        ...peers.get(p.id),
+        externalBot: p.externalBot,
+        kind: "human" as const,
+      })),
     ...[...bots.values()]
       .filter(
         (b) => historyReason(b) || states.has(b.id) || (!b.projectId && params.get("bot") === b.id),
@@ -645,7 +662,7 @@ export function Messages() {
             {visible.map((c) => (
               <ConversationRow
                 key={contactKey(c)}
-                item={c}
+                item={directoryRow(c)}
                 hit={matches.hits?.get(contactKey(c))}
                 active={active === c}
                 open={() => open(c)}
@@ -1105,7 +1122,7 @@ function RecipientPicker({
         {people.map((person) => (
           <ConversationRow
             key={person.id}
-            item={person}
+            item={directoryRow(person, true)}
             active={false}
             open={() => onPick(person)}
           />

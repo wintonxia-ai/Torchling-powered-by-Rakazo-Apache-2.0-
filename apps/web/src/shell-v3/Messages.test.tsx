@@ -51,6 +51,7 @@ let root: ReturnType<typeof createQueryRoot>;
 let hasHistory: boolean;
 let projectHistory: boolean;
 let activePublic: boolean;
+let recentPeople: Directory["people"];
 const request = vi.fn();
 const inboxPath = "/api/torchling/groups/inbox";
 const organization = { id: "ai-team", name: "终验组", kind: "ai-organization" as const };
@@ -78,6 +79,7 @@ beforeEach(() => {
   hasHistory = true;
   projectHistory = false;
   activePublic = false;
+  recentPeople = [];
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: query.includes("min-width"),
@@ -196,7 +198,7 @@ beforeEach(() => {
     if (path === "dialogues")
       return Response.json({
         uid: "me",
-        items: [],
+        items: recentPeople,
         prefs: ["old", "empty"].map((target) => ({ kind: "bot", target, pinned: true })),
       });
     if (path === "workbench/service-previews")
@@ -560,6 +562,57 @@ it("focuses a colleague picker, excludes self, and cancels without changing the 
     expect(host.textContent).toContain("上个月的排期");
   } finally {
     data.people = [];
+  }
+});
+
+it("uses only the directory's personal external identity and keeps the human as the private chat target", async () => {
+  const privateBot = { id: "internal", name: "私人笔记助手", isMain: true };
+  const externalBot = {
+    id: "external",
+    name: "联络助手",
+    identityClass: "personal_external",
+  } as const;
+  data.bots = [privateBot];
+  data.people = [
+    { id: "peer", name: "季宁", externalBot },
+    { id: "unbound", name: "文清", externalBot: null },
+    { id: "other", name: "林南" },
+  ];
+  Object.assign(data.people[2]!, {
+    externalBot: { ...privateBot, identityClass: "private_internal" },
+  });
+  recentPeople = [
+    {
+      id: "peer",
+      name: "季宁",
+      summary: "明天见",
+      externalBot: { ...externalBot, name: "过期身份" },
+    },
+  ];
+  try {
+    await start("/w/messages?bot=old&spaceId=team");
+    await ready("明天见");
+    expect(button("季宁").textContent).toContain("对外身份 Bot「联络助手」");
+    expect(list().textContent).not.toMatch(/私人笔记助手|过期身份/);
+    expect(button("文清").textContent).not.toContain("对外身份");
+    await act(async () =>
+      list().querySelector<HTMLButtonElement>('[aria-label="发起会话"]')!.click(),
+    );
+    await click("发起私聊");
+    const picker = document.querySelector('[role="dialog"]')!;
+    expect(picker.textContent).not.toMatch(/私人笔记助手|过期身份|明天见/);
+    const peer = [...picker.querySelectorAll("button")].find((node) =>
+      node.textContent?.includes("季宁"),
+    )!;
+    expect(peer.textContent).toContain("对外身份 Bot「联络助手」");
+    await act(async () => peer.click());
+    const route = new URLSearchParams(host.querySelector("output")!.textContent!);
+    expect(route.get("person")).toBe("peer");
+    expect(route.has("bot")).toBe(false);
+    expect(request.mock.calls.some(([url]) => String(url).includes("/external/"))).toBe(false);
+  } finally {
+    data.people = [];
+    data.bots = [];
   }
 });
 
