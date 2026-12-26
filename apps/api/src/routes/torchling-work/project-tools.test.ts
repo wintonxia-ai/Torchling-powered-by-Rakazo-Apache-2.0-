@@ -1,13 +1,15 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import * as adapters from "@rakazo/adapters";
 import { forwardProject, projectPath } from "@rakazo/adapters/stage-a";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import { currentDbContext, projectChatAccessSql } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { Hono } from "hono";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { install } from "../torchling-documents/acl-and-tickets.js";
 import type { WorkbenchRuntime } from "../torchling-workbench/index.js";
 import { reply } from "../torchling-workbench/index.js";
+import { createSupervisionStorageExecutor } from "../torchling-workbench/supervision-storage.js";
 import { activateWave5 } from "./access.js";
 import { mountTorchlingWork } from "./index.js";
 import { supervisionProject } from "./project-tools.js";
@@ -35,7 +37,13 @@ const create = "torchling_project_task_create",
 const task = { title: "验收", dueAt: "2030-05-01T10:00" };
 const signal = new AbortController().signal;
 
-function fixture() {
+function fixture(
+  file = {
+    name: "项目.txt",
+    media: "text/plain",
+    content: Buffer.from("项目资料 13800000000").toString("base64"),
+  },
+) {
   vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
   vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
   vi.stubEnv("API_URL", "https://internal.invalid");
@@ -65,7 +73,7 @@ function fixture() {
       // Model the extra applicant-only policy caused by row-locking w.
       if (!applicant && /FOR SHARE OF [^\n]*\bw\b/.test(sql)) return rows();
       if (state.revokeDuringTool && !sql.includes("FOR SHARE")) state.member = false;
-      return state.member && (applicant || p[2] === "member" || p[2] === "peer")
+      return state.member && p[3] === native && (applicant || p[2] === "member" || p[2] === "peer")
         ? rows({ space: native })
         : rows();
     }
@@ -134,7 +142,9 @@ function fixture() {
       calls.push([sql, ...values, currentDbContext()]);
       if (sql.includes("document_disk")) return [{ disk: state.grant ? disk : null }];
       if (sql.includes("'list'"))
-        return [{ data: { folders: [], rows: [{ id: entry, name: "项目.txt" }] } }];
+        return [
+          { data: { folders: [], rows: [{ id: entry, name: file.name, media: file.media }] } },
+        ];
       if (sql.includes("catalog_existing"))
         return [
           {
@@ -148,15 +158,9 @@ function fixture() {
             },
           },
         ];
-      return [
-        {
-          data: {
-            name: "项目.txt",
-            media: "text/plain",
-            content: Buffer.from("项目资料 13800000000").toString("base64"),
-          },
-        },
-      ];
+      const request = JSON.parse(String(values[2]));
+      if (request.space !== disk || request.id !== entry) throw Error("foreign entry");
+      return [{ data: file }];
     },
   };
   const prisma = {
@@ -181,6 +185,204 @@ function fixture() {
   };
   return { app, call, calls, pool, prisma, query, writes, state, changed };
 }
+// Keep the signed route, source-rights check, projection, authorization and blob verification real.
+function markedDocument() {
+  const file = { name: "notes.md", media: "application/x-torchling-document", content: "" };
+  const f = fixture(file);
+  const bytes = Buffer.from("# Project notes");
+  const asset = {
+    id: randomUUID(),
+    created_by: "owner",
+    file_name: file.name,
+    detected_mime: "text/markdown",
+    owner_kind: "project_disk",
+    owner_object_id: native,
+    source_project_id: native,
+    source_file_space_id: disk,
+    legacy_ref: entry,
+    current_revision_id: randomUUID(),
+  };
+  const state = { visible: true, lostAfterSync: false };
+  const writes: unknown[][] = [];
+  const read = vi.fn(async () => bytes);
+  const rows = (...items: unknown[]) => ({ rows: items, rowCount: items.length });
+  const query = async (sql: string, p: unknown[] = []) => {
+    const q = sql.toLowerCase();
+    if (q.includes("current_user as role"))
+      return rows({ role: "rakazo_doc_engine", login: "rakazo_doc_engine" });
+    if (q.includes("select id from public.member")) return rows({ id: "member-id" });
+    if (q.includes("join public.session")) return rows({});
+    if (q.includes("visible_workspaces")) return rows({ id: native });
+    if (q.includes("catalog_existing"))
+      return rows({
+        data: {
+          spaces: state.visible
+            ? [{ id: disk, native, kind: "project", permission: "access", used: 0, quota: 1024 }]
+            : [],
+        },
+      });
+    if (q.includes("from a_doc_assets")) {
+      if (p[0] !== "org") return rows();
+      if (q.includes("legacy_ref")) return p[1] === disk && p[2] === entry ? rows(asset) : rows();
+      return p[1] === asset.id ? rows(asset) : rows();
+    }
+    if (q.includes("select fence_seq")) return rows({ fence_seq: "1" });
+    if (q.includes("insert into a_doc_access_grants")) writes.push(p);
+    if (q.includes("from a_doc_access_grants") && writes.length && !state.lostAfterSync)
+      return rows({
+        active: true,
+        effective_perm: "read",
+        source_layer: "file_space_acl",
+        can_download: true,
+        can_share: false,
+        can_promote: false,
+        can_delete: false,
+        user_fence_seq: "1",
+        role_fence_seq: "1",
+        space_fence_seq: "0",
+        project_fence_seq: "1",
+        group_fence_seq: "0",
+        customer_fence_seq: "0",
+        file_space_fence_seq: "1",
+      });
+    if (q.includes("from a_doc_revisions"))
+      return rows({
+        storage_backend: "local_managed",
+        size_bytes: bytes.length,
+        content_sha256: createHash("sha256").update(bytes).digest("hex"),
+      });
+    return rows();
+  };
+  const pool = { connect: async () => ({ query, release: vi.fn() }) } as unknown as Pool;
+  const dispose = install({
+    org: "org",
+    origin: "https://ui.invalid",
+    pool,
+    sourcePool: pool,
+    sessionFor: async () => null,
+    store: { backend: "local_managed", read, put: vi.fn(), remove: vi.fn(), objects: vi.fn() },
+  });
+  onTestFinished(() => {
+    dispose();
+  });
+  return { f, asset, state, writes, read };
+}
+
+it("lists an owner upload and projects once on the member's first Markdown read", async () => {
+  const { f, asset, writes } = markedDocument();
+  const listing = await f.call("space_list");
+  expect(listing.status).toBe(200);
+  expect(await listing.json()).toMatchObject({ rows: [{ id: entry, name: "notes.md" }] });
+  expect(writes).toHaveLength(0);
+  for (const space of [native, disk]) {
+    const response = await f.call("space_read", { space, id: entry });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      ok: true,
+      excerpt: "# Project notes",
+      untrustedContent: true,
+    });
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.slice(1, 9)).toEqual([
+      "org",
+      asset.id,
+      "member",
+      "member-id",
+      undefined,
+      undefined,
+      "file_space_acl",
+      "read",
+    ]);
+  }
+});
+
+it("denies outsiders, other tenants, other projects, private entries and removed members before any grant", async () => {
+  const { f, writes, read } = markedDocument();
+  const args = { space: disk, id: entry };
+  for (const change of [{ userId: "outsider" }, { orgId: "another" }, { spaceId: foreign }])
+    expect((await f.call("space_read", args, { scope: { ...scope, ...change } })).status).toBe(403);
+  for (const invalid of [
+    { space: foreign, id: entry },
+    { space: disk, id: foreign },
+  ])
+    expect((await f.call("space_read", invalid)).status).toBe(403);
+  expect((await f.call("space_list")).status).toBe(200);
+  f.state.member = false;
+  expect((await f.call("space_read", args)).status).toBe(403);
+  expect(writes).toHaveLength(0);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("fails closed on source revocation or a lost projection, logging only the failing stage", async () => {
+  const { f, state, writes, read } = markedDocument();
+  const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
+  state.visible = false;
+  const args = { space: disk, id: entry };
+  expect((await f.call("space_read", args)).status).toBe(403);
+  expect(writes).toHaveLength(0);
+  state.visible = true;
+  state.lostAfterSync = true;
+  expect((await f.call("space_read", args)).status).toBe(403);
+  expect(writes).toHaveLength(1);
+  expect(read).not.toHaveBeenCalled();
+  expect(warn.mock.calls).toEqual([
+    ["project.tool.refused", { reason: "doc-sync" }],
+    ["project.tool.refused", { reason: "doc-authorize" }],
+  ]);
+});
+
+it("rejects a private asset linked to a project entry before granting or reading", async () => {
+  const { f, asset, writes, read } = markedDocument();
+  asset.owner_kind = "private_disk";
+  asset.owner_object_id = foreign;
+  expect((await f.call("space_read", { space: disk, id: entry })).status).toBe(403);
+  expect(writes).toHaveLength(0);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("withholds a truncated document and reports only the blob stage", async () => {
+  const { f, read } = markedDocument();
+  read.mockResolvedValueOnce(Buffer.alloc(0));
+  const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
+  const response = await f.call("space_read", { space: disk, id: entry });
+  expect(response.status).toBe(503);
+  expect(warn.mock.calls).toEqual([["project.tool.refused", { reason: "doc-blob" }]]);
+});
+
+it("does not create a grant from a non-project storage handle", async () => {
+  const { f, writes, read } = markedDocument();
+  const handle = await createSupervisionStorageExecutor({
+    prisma: f.prisma,
+    org: "org",
+    sessionId: "existing-session",
+    scope: actor,
+  });
+  expect(await handle?.executeTool("space_read", { space: disk, id: entry }, "read")).toMatchObject(
+    { status: 403 },
+  );
+  expect(writes).toHaveLength(0);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["notes.txt", "text/plain", "hello"],
+  ["page.pdf", "application/pdf", "%PDF-1.4\n1 0 obj\n<< /Type /Page >>\nendobj\n%%EOF"],
+  ["icon.png", "image/png", "PNG"],
+])("reads inline %s without a document runtime", async (name, media, raw) => {
+  const f = fixture({ name, media, content: Buffer.from(raw).toString("base64") });
+  const res = await f.call("space_read", { space: disk, id: entry });
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({ name, media, marker: false, untrustedContent: true });
+});
+
+it("distinguishes a damaged PDF from a denied read without logging its name or contents", async () => {
+  const f = fixture({ name: "private.pdf", media: "application/pdf", content: "" });
+  const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
+  const res = await f.call("space_read", { space: disk, id: entry });
+  expect(res.status).toBe(503);
+  expect(warn.mock.calls).toEqual([["project.tool.refused", { reason: "disk-extract" }]]);
+});
+
 it("uses the authenticated service holder and locks the original session through disk access", async () => {
   const f = fixture();
   vi.stubGlobal("fetch", (url: URL, init: RequestInit) => f.app.request(url.href, init));

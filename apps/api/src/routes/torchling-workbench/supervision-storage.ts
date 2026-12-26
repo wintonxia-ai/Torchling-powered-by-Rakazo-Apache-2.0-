@@ -1,15 +1,13 @@
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import { extractSpaceFileExcerpt, readOnlySpaceTools, storageInput } from "@rakazo/adapters";
 import type { PrismaClient } from "@rakazo/db";
-import {
-  authorize,
-  engineTx,
-  lockDocument,
-  memberContext,
-  readRevision,
-} from "@rakazo/db/doc-engine";
+import { authorize, DocError, engineTx, lockDocument, readRevision } from "@rakazo/db/doc-engine";
 import { z } from "zod";
 import { configured, identify } from "../torchling-documents/acl-and-tickets.js";
+import {
+  fileSpaceAsset,
+  syncFileSpaceAssetProjection,
+} from "../torchling-documents/resumable-uploads.js";
 import { readBytes } from "../torchling-documents/revisions-and-stream.js";
 
 const diskTools = readOnlySpaceTools.filter(
@@ -54,6 +52,21 @@ const fileEntrySchema = z.object({
   media: z.string(),
 });
 
+export type StorageStage =
+  | "disk-scope"
+  | "disk-recheck"
+  | "disk-list"
+  | "disk-read"
+  | "doc-lookup"
+  | "doc-sync"
+  | "doc-authorize"
+  | "doc-revision"
+  | "doc-blob"
+  | "disk-extract";
+
+// Only project-tools holds the live project audience and session locks through the read.
+type ProjectRead = { mark: (stage: StorageStage) => void };
+
 export type SupervisionStorageScope = {
   userId: string;
   spaceId: string;
@@ -97,34 +110,34 @@ async function readProjectedDocumentBytes(
   scope: SupervisionStorageScope,
   disk: string,
   entryId: string,
+  project?: ProjectRead,
 ): Promise<{ name: string; media: string; bytes: Buffer } | null> {
+  project?.mark("doc-lookup");
   const docs = configured(org);
   if (!docs) return null;
   const actor = await identify(docs, scope.userId, sessionId);
+  const id = await fileSpaceAsset(docs, actor, disk, entryId);
+  if (!id) return null;
+  if (project) {
+    project.mark("doc-sync");
+    // Revalidate source rights and refresh the member's grant before taking read locks.
+    await syncFileSpaceAssetProjection(docs, actor, disk, id);
+    project.mark("doc-authorize");
+  }
   const loaded = await engineTx(docs.pool, org, async (tx) => {
-    await memberContext(tx, actor);
-    const assetRow = (
-      await tx.query<{ id: string }>(
-        `SELECT id FROM a_doc_assets
-         WHERE org=$1 AND source_file_space_id=$2 AND deleted_at IS NULL
-           AND security_state='verified' AND (legacy_ref=$3 OR id::text=$3)
-         LIMIT 1`,
-        [org, disk, entryId],
-      )
-    ).rows[0];
-    if (!assetRow) return null;
-    const locked = await lockDocument(tx, actor, assetRow.id);
+    const locked = await lockDocument(tx, actor, id);
     if (locked.asset.source_file_space_id !== disk) return null;
     await authorize(locked, "read");
+    project?.mark("doc-revision");
     const rev = await readRevision(locked, locked.asset.current_revision_id);
     return {
-      docId: locked.asset.id,
       name: locked.asset.file_name,
       media: locked.asset.detected_mime,
       rev,
     };
   });
   if (!loaded) return null;
+  project?.mark("doc-blob");
   const bytes = await readBytes(docs, loaded.rev, 0, Number(loaded.rev.size_bytes));
   return { name: loaded.name, media: loaded.media, bytes };
 }
@@ -139,14 +152,15 @@ export async function createSupervisionStorageExecutor({
   org,
   sessionId,
   scope,
-  mark,
+  project,
 }: {
-  mark?: (stage: "disk-scope" | "disk-recheck" | "disk-list" | "disk-read") => void;
+  project?: ProjectRead;
   prisma: PrismaClient;
   org: string;
   sessionId: string;
   scope: SupervisionStorageScope;
 }): Promise<SupervisionStorageHandle | null> {
+  const mark = project?.mark;
   const disk = await resolveSupervisionDisk(prisma, org, sessionId, scope);
   if (!disk) return null;
 
@@ -187,6 +201,7 @@ export async function createSupervisionStorageExecutor({
     if (!parsed.success) return DENIED;
     const { space, offset, ...fields } = parsed.data;
 
+    let file: { name: string; media: string; bytes: Buffer; marker?: false };
     mark?.("disk-recheck");
     try {
       const result = await prisma.$transaction(async (tx) => {
@@ -221,49 +236,48 @@ export async function createSupervisionStorageExecutor({
         const [fileRow] = await tx.$queryRaw<
           { data: unknown }[]
         >`SELECT torchling_governance.files(${org},${sessionId},'read',${JSON.stringify({ id: fields.id, space: disk })}::jsonb) AS data`;
-        const entry = fileEntrySchema.parse(fileRow?.data);
-        if (entry.media === STORAGE_MARKER) {
-          return { marker: true as const, entryId: fields.id, name: entry.name };
-        }
-        return {
-          marker: false as const,
-          ...extractSpaceFileExcerpt(
-            entry.name,
-            entry.media,
-            Buffer.from(entry.content ?? "", "base64"),
-            offset ?? 0,
-          ),
-          untrustedContent: true,
-        };
+        return fileRow?.data;
       });
 
-      if (
-        result &&
-        typeof result === "object" &&
-        "marker" in result &&
-        result.marker === true &&
-        "entryId" in result &&
-        typeof result.entryId === "string"
-      ) {
+      if (name === "space_list" || result === DENIED) return result;
+      if (!fields.id) return DENIED;
+      const entry = fileEntrySchema.parse(result);
+      if (entry.media === STORAGE_MARKER) {
         const projected = await readProjectedDocumentBytes(
           org,
           sessionId,
           scope,
           disk,
-          result.entryId,
+          fields.id.toLowerCase(),
+          project,
         );
         if (!projected) return DENIED;
         mark?.("disk-recheck");
         const rechecked = await resolveSupervisionDisk(prisma, org, sessionId, scope);
         if (rechecked !== disk) return DENIED;
-        return {
-          ...extractSpaceFileExcerpt(projected.name, projected.media, projected.bytes, offset ?? 0),
-          untrustedContent: true,
+        file = projected;
+      } else {
+        file = {
+          name: entry.name,
+          media: entry.media,
+          bytes: Buffer.from(entry.content ?? "", "base64"),
+          marker: false,
         };
       }
-
-      return result;
+    } catch (error) {
+      if (project && error instanceof DocError && error.status === 503) throw error;
+      return DENIED;
+    }
+    // Parsing a large PDF must not hold disk locks or turn a parser failure into an ACL denial.
+    mark?.("disk-extract");
+    try {
+      return {
+        ...(file.marker === false ? { marker: false } : {}),
+        ...extractSpaceFileExcerpt(file.name, file.media, file.bytes, offset ?? 0),
+        untrustedContent: true,
+      };
     } catch {
+      if (project) throw new Error("File excerpt unavailable");
       return DENIED;
     }
   };

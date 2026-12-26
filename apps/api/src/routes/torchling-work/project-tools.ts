@@ -17,7 +17,10 @@ import { requestBodyLimit } from "../../http/request-body-limit.js";
 import { WaveError } from "../../torchling/wave5/group-intake-bridge.js";
 import { wavePool, workTransaction } from "../../torchling/wave5/pool-role.js";
 import { overviewQuery, workOverview } from "../../torchling/wave5/work-overview.js";
-import type { SupervisionStorageScope } from "../torchling-workbench/supervision-storage.js";
+import type {
+  StorageStage,
+  SupervisionStorageScope,
+} from "../torchling-workbench/supervision-storage.js";
 import { createSupervisionStorageExecutor } from "../torchling-workbench/supervision-storage.js";
 import { authorizeReadOnly } from "./access.js";
 import type { Context } from "./model.js";
@@ -47,10 +50,7 @@ type Stage =
   | "turn"
   | "session"
   | "disk-resolve"
-  | "disk-scope"
-  | "disk-recheck"
-  | "disk-list"
-  | "disk-read"
+  | StorageStage
   | "task-list"
   | "task-create"
   | "audience-recheck"
@@ -125,7 +125,7 @@ async function perform(prisma: PrismaClient, ctx: Context, x: Call, mark: Mark) 
   if (name === "space_list" || name === "space_read") {
     mark("disk-resolve");
     const storage = await createSupervisionStorageExecutor({
-      mark,
+      project: { mark },
       prisma,
       org: ctx.org,
       sessionId,
