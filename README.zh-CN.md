@@ -25,7 +25,7 @@ Torchling 炬灵面向希望建设自有 AI 组织的个人与企业。系统以
 | 支柱 | 核心能力说明 |
 | --- | --- |
 | **统一组织** | 同事与多角色 AI 成员在私人空间、项目空间、公共服务空间与 AI 进化组织四类隔离空间内分工协作，统一管理任务、工作流、原生邮件、日程、AI 会议与双轨实时协同文档。 |
-| **组织能力** | 建立四维在线治理体系（D1 企业规范、D2 岗位职责、D3 Bot 人设、D4 三级技能体系），配套本地中文向量检索（`bge-small-zh-v1.5`）、MCP 能力接入与加密保管库。 |
+| **组织能力** | 建立四维在线治理体系（D1 企业规范、D2 岗位职责、D3 Bot 人设、D4 四栏技能体系：官方 / 企业 / 自建 / Bot 自训练），配套本地中文向量检索（`bge-small-zh-v1.5`）、MCP 能力接入与加密保管库。 |
 | **组织进化** | 支持「教它做任务」示教、不可篡改运行回执、红蓝双轨进化组织（进化官与独立进化评测官分离审查）及用户自主暂停、解散控制权。 |
 | **开放执行** | 提供容器化**托管云电脑**（闲置自动休眠释放资源）与**本机电脑受控节点（CLI）**双轨执行环境，并开放基于 Ed25519 签名的对外公共 AI 组织集成接口。 |
 
@@ -34,7 +34,7 @@ Torchling 炬灵面向希望建设自有 AI 组织的个人与企业。系统以
 ## 已上线核心能力
 
 - **四类隔离空间与严格权限边界**：区分私人空间、项目空间、公共服务空间与 AI 进化组织，结合细粒度 RBAC 与 PostgreSQL 行级安全策略（`FORCE RLS`）实现数据隔离。
-- **四维在线治理体系（D1–D4）**：每家企业内置 1 份默认企业规范，管理员可通过专属「企业规范设计技能」以对话方式调整并支持版本回滚；配套六栏岗位职责、统一 Bot 档案与全类型头像名称自定义、内置 / 企业 / 个人三级技能管理。
+- **四维在线治理体系（D1–D4）**：每家企业预置 1 份默认企业规范，管理员可通过专属「企业规范设计技能」以对话方式调整并支持版本回滚；配套六栏岗位职责、统一 Bot 档案与全类型头像名称自定义，以及「官方技能 / 企业技能 / 自建技能 / Bot 自训练」四栏技能管理与 5 槽按需挂载。
 - **双轨实时协同文档与七路安全轻预览**：支持原生 `.torchdoc` 实时协同编辑（TipTap + Yjs，断网保活重连自动合并）与独立文档域原版 ONLYOFFICE Docs CE 10.0.0（`.docx` / `.xlsx` / `.pptx` 多人共编落盘），同时内置 `.dxf` CAD、`.obj`/`.glb` 3D 模型、`.eml` 邮件、PDF、表格与文档的轻量在线预览。
 - **托管云电脑、本机绑定与加密保管库**：为个人 AI 助手分配独立容器化托管云电脑（闲置自动休眠），或通过 Torchling CLI（Windows x64，支持 Codex / 小米 MiMo / DSH / Cursor）连接本机工作站；内置加密保管库支持网站凭证安全盲填、TOTP 验证码与「只读旁观 ↔ 接管控制 ↔ 交还助手」人机切换。
 - **企业统一云模型池与成本管控**：集中接入主流云模型渠道并设置月度人民币（RMB）预算硬顶与用量对账；中文向量检索与语音 STT/TTS 全程本地运行，知识数据不出企业。
@@ -59,9 +59,9 @@ Torchling 炬灵面向希望建设自有 AI 组织的个人与企业。系统以
 </td>
 <td width="50%" valign="top">
 
-### 平台内置治理技能与办公技能中心
+### 四栏技能中心（官方 / 企业 / 自建 / Bot 自训练）
 
-开箱提供组织建制、岗位设计、规范调整、工作流规划、结构化决策等只读治理技能，以及常用中文办公技能与自定义技能扩展。
+按「官方技能 / 企业技能 / 自建技能 / Bot 自训练」四栏清晰分类，涵盖汇报沟通、组织治理、办公写作、调研分析以及研发/设计/测试/企业规范与自建扩展。
 
 <img src="./docs/public/screenshots/02-skills-governance.png" alt="炬灵技能中心界面" width="100%">
 
@@ -156,11 +156,11 @@ pnpm dev
 | 企业与开发者常见问题（FAQ） | [docs/public/faq.md](./docs/public/faq.md) |
 | 开源许可、上游致谢与数据隐私边界 | [docs/public/attribution-and-privacy.md](./docs/public/attribution-and-privacy.md) |
 | TorchLink 炬联：企业 Bot 身份与邮件平台 | [docs/public/torchlink.md](./docs/public/torchlink.md) |
-| 内置能力中心总览：规范、岗位、偏好、技能与组织如何分工 | [docs/public/capabilities-overview.md](./docs/public/capabilities-overview.md) |
-| 官方内置技能库（5 大类 × 18 核心技能） | [docs/public/skills-library.md](./docs/public/skills-library.md) |
+| 能力与模板体系总览：规范、岗位、偏好、四栏技能与组织分工 | [docs/public/capabilities-overview.md](./docs/public/capabilities-overview.md) |
+| 技能中心目录（官方 / 企业 / 自建 / Bot 自训练四栏 66 项） | [docs/public/skills-library.md](./docs/public/skills-library.md) |
 | 标准岗位模板库（20 个开箱即用标准岗位） | [docs/public/position-templates.md](./docs/public/position-templates.md) |
-| 默认内置 AI 组织模板库（9 套开箱团队） | [docs/public/org-templates.md](./docs/public/org-templates.md) |
-| 产品文档中心 | [www.torchling.com/docs/](https://www.torchling.com/docs/) |
+| AI 组织模板库（9 套开箱团队） | [docs/public/org-templates.md](./docs/public/org-templates.md) |
+| 炬灵 · 炬联统一产品文档中心 | [www.torchling.com/docs/](https://www.torchling.com/docs/) |
 | 14 章在线图解操作手册 | [www.torchling.com/docs/manual.html](https://www.torchling.com/docs/manual.html) |
 
 ---
