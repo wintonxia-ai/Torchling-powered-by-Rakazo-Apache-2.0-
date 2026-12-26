@@ -1,5 +1,6 @@
 import type { NotificationMessage } from "@rakazo/adapter-kit";
 import { describe, expect, it, vi } from "vitest";
+import * as proactive from "../../proactive/proactive-gate.js";
 import type { ExecutorDeps } from "../executor/executor-deps.js";
 import { notifyMemberMessage, notifyRun } from "./run-notifications.js";
 
@@ -9,6 +10,13 @@ vi.mock("../../notifications/notification-identity.js", () => ({
 // Each person's own unread count: Ada has 2 unread chats, Bea 5.
 const snoozing = vi.hoisted(() => new Set<string>());
 vi.mock("@rakazo/db", () => ({
+  companyWorkspaceOrg: () =>
+    process.env.TORCHLING_ISOLATED_DRAFTS === "1"
+      ? process.env.TORCHLING_COMPANY_WORKSPACE_ORG
+      : undefined,
+  runAsSystem: async (_: string, run: () => Promise<unknown>) => run(),
+  storedMessageBlocks: (message: { blocks: unknown[] }) => message.blocks,
+  STRATEGIC_INITIATIVE_NONCE_PREFIX: "strategic-initiative",
   countUnreadInboxChats: async (_: unknown, { userId }: { userId: string }) =>
     userId === "user-1" ? 2 : 5,
   membersSnoozing: async (_: unknown, _threadId: string, userIds: string[]) =>
@@ -237,6 +245,111 @@ describe("notifications in a shared Space", () => {
     for (const { send, publish } of [muted, alone]) {
       expect(send).not.toHaveBeenCalled();
       expect(publish).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe("company delivery", () => {
+  function company(ready: boolean, options: Parameters<typeof deps>[0] = {}) {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+    const harness = deps(options);
+    const tx = {
+      $queryRawUnsafe: vi.fn(async (sql: string) => {
+        if (sql.includes("to_regclass")) return [{ ready }];
+        if (sql.includes("private_source"))
+          return [
+            { main: "main", private_source: true, timezone: "Asia/Shanghai", home: "space-1" },
+          ];
+        if (sql.includes("INSERT INTO")) return [{ id: "receipt" }];
+        return [];
+      }),
+      $executeRawUnsafe: vi.fn(async () => 1),
+      threadRead: { findUnique: async () => null },
+      bot: {
+        findFirstOrThrow: async () => ({
+          id: "main",
+          name: "Assistant",
+          color: "#000000",
+          avatarSet: "",
+        }),
+      },
+      user: { findUnique: async () => ({ timezone: "Asia/Shanghai" }) },
+    };
+    Object.assign(harness.value.prisma, {
+      $transaction: async (work: (tx: unknown) => Promise<unknown>) => work(tx),
+      message: {
+        findFirst: async () => ({
+          id: "approval",
+          blocks: [{ kind: "ask", approvalEffectId: "effect" }],
+        }),
+      },
+    });
+    return { ...harness, tx };
+  }
+
+  it("keeps approvals actionable and ordinary replies working before installation", async () => {
+    const { value, send, publish } = company(false);
+    await notifyRun(value, { ...run, trigger: "routine" }, message);
+    expect(send).not.toHaveBeenCalled();
+    await notifyRun(value, run, message);
+    await notifyRun(value, { ...run, id: "approval" }, { ...message, kind: "help" });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(publish).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not silence shared replies for peers during the initiator's quiet hours", async () => {
+    const { value, send, publish, tx } = company(true, {
+      groupId: "group-1",
+      members: [run.userId, "user-2", "user-3"],
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    snoozing.add("user-3");
+    try {
+      vi.setSystemTime(new Date("2026-01-06T15:00Z"));
+      await notifyRun(value, run, message);
+      expect(tx.$queryRawUnsafe).not.toHaveBeenCalled();
+      expect(publish).toHaveBeenCalledWith(
+        "user-2",
+        expect.objectContaining({ groupId: "group-1" }),
+      );
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ groupId: "group-1" }),
+        expect.objectContaining({ userId: "user-2" }),
+      );
+      expect(publish).not.toHaveBeenCalledWith("user-3", expect.anything());
+      expect(send).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ userId: "user-3" }),
+      );
+    } finally {
+      snoozing.clear();
+      vi.useRealTimers();
+    }
+  });
+
+  it("classifies the persisted approval and retains the original action link at night", async () => {
+    const { value, send, publish } = company(true);
+    const gate = vi.spyOn(proactive, "gateProactiveDelivery");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-01-06T15:00Z"));
+      await notifyRun(value, run, message);
+      await notifyRun(value, { ...run, trigger: "routine" }, { ...message, body: "NO_RESPONSE" });
+      expect(send).not.toHaveBeenCalled();
+      await notifyRun(value, run, { ...message, kind: "help" });
+      expect(gate).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ source: "approval_l2" }),
+        expect.any(Function),
+      );
+      expect(publish).toHaveBeenCalledOnce();
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ botId: "main", threadId: run.threadId, kind: "help" }),
+        expect.objectContaining({ userId: run.userId }),
+      );
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

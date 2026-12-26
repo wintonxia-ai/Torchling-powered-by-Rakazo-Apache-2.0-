@@ -2,6 +2,8 @@ import { BOT_MESSAGE_MAX_HOPS } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import { RunHistoryWriteError } from "@rakazo/db";
 import { describe, expect, it, vi } from "vitest";
+import { handoffToGroupBot } from "../bots/group-handoff.js";
+import * as proactive from "../proactive/proactive-gate.js";
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
 import {
   currentBotMessageHop,
@@ -1070,4 +1072,88 @@ describe("waiting on the user", () => {
 
     expect(harness.tx.run.create).not.toHaveBeenCalled();
   });
+});
+
+it("uses the same chain key for a peer retry and a sibling branch", async () => {
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+  const gate = vi
+    .spyOn(proactive, "escalateHopExhausted")
+    .mockResolvedValue({ tier: "L0", reason: "duplicate" });
+  const block = {
+    kind: "bot_message_received",
+    fromBotId: "b",
+    fromBotName: "B",
+    text: "work",
+    hop: BOT_MESSAGE_MAX_HOPS,
+    returnToMessageId: "sent",
+  };
+  const harness = deps({ hopBlocks: [block] });
+  Object.assign(harness.tx.message, { findFirst: async () => ({ runId: "parent" }) });
+  harness.tx.run.findFirst.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+    id: where.id,
+    sourceMessage:
+      where.id === "parent"
+        ? null
+        : {
+            id: "inbound",
+            runId: null,
+            blocks: [block],
+          },
+  }));
+  for (const id of ["attempt", "attempt", "sibling"]) {
+    const sent = await messageBot(
+      harness.deps,
+      { ...run, id, sourceMessageId: "inbound" },
+      sender,
+      { bot_id: "bot-target", message: "try" },
+    );
+    expect(sent.ok).toBe(false);
+  }
+  expect(gate).toHaveBeenCalledTimes(3);
+  expect(gate.mock.calls.map(([, input]) => input.chainId)).toEqual(["parent", "parent", "parent"]);
+  expect(harness.enqueue).not.toHaveBeenCalled();
+});
+
+it("cuts off both a group handoff and its attempted peer fallback at the same root", async () => {
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+  const gate = vi
+    .spyOn(proactive, "escalateHopExhausted")
+    .mockResolvedValue({ tier: "L0", reason: "duplicate" });
+  const blocks = [
+    {
+      kind: "handoff",
+      fromBotId: "bot-target",
+      toBotId: run.botId,
+      text: "again",
+      hop: BOT_MESSAGE_MAX_HOPS,
+    },
+  ];
+  const harness = deps({ hopBlocks: blocks });
+  Object.assign(harness.tx, {
+    chatGroup: {
+      findFirst: async () => ({
+        name: "Team",
+        thread: { id: run.threadId },
+        members: [run.botId, "bot-target"].map((id) => ({ bot: { id, name: id } })),
+      }),
+    },
+  });
+  harness.tx.message.findUnique.mockResolvedValueOnce(null);
+  harness.tx.run.findFirst.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+    id: where.id,
+    thread: { groupId: "group" },
+    sourceMessage: where.id === "root" ? null : { id: "inbound", runId: "root", blocks },
+  }));
+  const input = { bot_id: "bot-target", message: "again" };
+  expect(await handoffToGroupBot(harness.deps, run, "group", input)).toMatchObject({
+    error: expect.stringContaining("limit"),
+  });
+  expect(
+    await messageBot(harness.deps, { ...run, sourceMessageId: "inbound" }, sender, input),
+  ).toMatchObject({ ok: false });
+  expect(gate.mock.calls.map(([, input]) => input.chainId)).toEqual(["root", "root"]);
+  expect(harness.tx.run.create).not.toHaveBeenCalled();
+  expect(harness.enqueue).not.toHaveBeenCalled();
 });

@@ -4,15 +4,30 @@ import {
   BACKGROUND_HELPER_TRIGGER,
   displayName,
   isBackgroundRunTrigger,
+  isOneShotRoutineCrons,
+  isQuietHours,
   plainTextFromMarkdown,
   redactSecrets,
   truncatedPlainText,
   truncatePlainText,
 } from "@rakazo/core";
-import type { PrismaClient, ThreadEvents } from "@rakazo/db";
-import { countUnreadInboxChats, membersSnoozing } from "@rakazo/db";
-import { getLogger } from "@rakazo/logging";
+import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
+import {
+  appendEventInTransaction,
+  companyWorkspaceOrg,
+  countUnreadInboxChats,
+  createThreadMessageInTransaction,
+  membersSnoozing,
+  runAsSystem,
+  STRATEGIC_INITIATIVE_NONCE_PREFIX,
+  storedMessageBlocks,
+} from "@rakazo/db";
+import { bestEffort, getLogger } from "@rakazo/logging";
 import { notificationIdentity } from "../../notifications/notification-identity.js";
+import type { Card } from "../../proactive/briefing-digest.js";
+import { proactiveClient } from "../../proactive/briefing-digest.js";
+import { gateProactiveDelivery } from "../../proactive/proactive-gate.js";
+import { orgPolicy, proactiveReady, userSettings } from "../../proactive/proactive-store.js";
 import { messageBlocksText } from "../assembly/run-replies.prompt.js";
 import type { ExecutorDeps } from "../executor/executor-deps.js";
 
@@ -32,6 +47,8 @@ async function runNotice(
   routineId?: string | null,
 ): Promise<{
   enabled: boolean;
+  oneShot?: boolean;
+  failurePaused?: boolean;
   topicOwner?: string;
   groupId: string | null;
   externalConversationId?: string | null;
@@ -39,7 +56,10 @@ async function runNotice(
 }> {
   // A routine carries its own notify setting, which decides on its failures.
   const routine = routineId
-    ? await prisma.routine.findUnique({ where: { id: routineId }, select: { notify: true } })
+    ? await prisma.routine.findUnique({
+        where: { id: routineId },
+        select: { notify: true, crons: true, failurePaused: true },
+      })
     : null;
   const source = await prisma.run.findFirst({
     where: {
@@ -58,6 +78,8 @@ async function runNotice(
   if (!source) return { enabled: false, groupId: null };
   return {
     enabled: routine ? routine.notify : Boolean(source.thread.groupId || source.bot.notifyOnFinish),
+    oneShot: routine ? isOneShotRoutineCrons(routine.crons) : false,
+    failurePaused: routine?.failurePaused,
     groupId: source.thread.groupId,
     topicOwner: source.thread.isHome ? undefined : source.thread.userId,
     externalConversationId: source.thread.externalConversationId,
@@ -73,17 +95,18 @@ export async function notifyRun(
     botId: string;
     threadId: string;
     trigger: string;
+    id?: string;
+    clientNonce?: string | null;
     routineId?: string | null;
     sourceMessageId?: string | null;
   },
   message: NotificationMessage,
   options: { retryOnFailure?: boolean } = {},
 ) {
-  if (
-    (!deps.notifications && !deps.events.publishChatAlert) ||
-    (isBackgroundRunTrigger(run.trigger) && message.kind !== "help" && message.kind !== "takeover")
-  )
+  if (isBackgroundRunTrigger(run.trigger) && message.kind !== "help" && message.kind !== "takeover")
     return;
+  const org = companyWorkspaceOrg();
+  if (!org && !deps.notifications && !deps.events.publishChatAlert) return;
   if (run.trigger === BACKGROUND_HELPER_TRIGGER && run.sourceMessageId) {
     const card = await deps.prisma.message.findFirst({
       where: { id: run.sourceMessageId, botId: run.botId, thread: { spaceId: run.spaceId } },
@@ -93,13 +116,32 @@ export async function notifyRun(
     run = { ...run, threadId: card.threadId };
     message = { ...message, threadId: card.threadId };
   }
-  const routineId = message.kind === "failure" ? run.routineId : null;
+  const routineId =
+    message.kind === "failure" || (org && message.kind === "completion") ? run.routineId : null;
   const notice = await runNotice(deps.prisma, run, routineId).catch((error) => {
     if (options.retryOnFailure) throw error;
     getLogger().error("notification preference lookup", error);
     return null;
   });
   if (!notice?.enabled) return;
+  if (org) {
+    const urgent = message.kind === "help" || message.kind === "takeover" || notice.failurePaused;
+    try {
+      const result = await routeRunNotice(deps, org, run, message, notice, Boolean(urgent));
+      if (result === "silent") return;
+      if (result) {
+        message = { ...message, title: result.title, botId: result.bot.id };
+        notice.bot = result.bot;
+      }
+    } catch (error) {
+      getLogger().error("proactive run notice", error);
+      if (!urgent && run.trigger !== "user") {
+        if (options.retryOnFailure) throw error;
+        return;
+      }
+      // A governance outage must never strand an existing approval or takeover.
+    }
+  }
   // Private topic previews stay with their owner. Shared replies reach the Space,
   // while questions, failures and bot-to-bot replies go to the person running the turn.
   const recipients = notice.topicOwner
@@ -120,6 +162,173 @@ export async function notifyRun(
     bot: notice.bot,
     retryOnFailure: options.retryOnFailure,
   });
+}
+
+type DeliveryDeps = Pick<ExecutorDeps, "prisma" | "events" | "notifications">;
+const exitSelect = {
+  id: true,
+  name: true,
+  color: true,
+  avatarSet: true,
+  notifyOnFinish: true,
+} as const;
+
+// The action card is already durable. Change its sender, never its deep link.
+// A personal reply is not a proactive opening: respect quiet hours without
+// consuming the bot's cap or copying the conversation into a digest.
+async function routeRunNotice(
+  deps: DeliveryDeps,
+  org: string,
+  run: Parameters<typeof notifyRun>[1],
+  message: NotificationMessage,
+  notice: Awaited<ReturnType<typeof runNotice>>,
+  urgent: boolean,
+) {
+  const userId = notice.topicOwner ?? run.userId;
+  const actor = { org, userId, sourceBotId: run.botId, spaceId: run.spaceId };
+  const now = new Date();
+  const refId = run.id ?? message.runId;
+  const manual = run.trigger === "user" && !urgent;
+  // The initiating member's quiet hours cannot silence everyone in a shared chat.
+  if (manual && notice.groupId !== null) return null;
+  if (
+    !urgent &&
+    !manual &&
+    (await membersSnoozing(deps.prisma, run.threadId, [userId])).has(userId)
+  )
+    return "silent" as const;
+  const card =
+    (message.kind === "help" || message.kind === "takeover") && refId
+      ? await deps.prisma.message.findFirst({
+          where: { threadId: run.threadId, runId: refId, role: "bot" },
+          orderBy: { seq: "desc" },
+          select: { id: true, blocks: true },
+        })
+      : null;
+  const approval =
+    card &&
+    storedMessageBlocks(card).some((block) => block.kind === "ask" && block.approvalEffectId);
+  return runAsSystem("route a verified run notice to its owner's proactive exit", () =>
+    deps.prisma.$transaction(async (tx) => {
+      const client = proactiveClient(tx);
+      if (manual) {
+        if (!(await proactiveReady(client))) return null;
+        const settings = await userSettings(client, actor, await orgPolicy(client, org));
+        const user = await tx.user.findUnique({
+          where: { id: userId },
+          select: { timezone: true },
+        });
+        return isQuietHours(now, user?.timezone ?? null, settings) ? ("silent" as const) : null;
+      }
+      const source =
+        message.kind === "takeover"
+          ? "takeover_l2"
+          : message.kind === "help"
+            ? approval
+              ? "approval_l2"
+              : "decision_l2"
+            : notice.failurePaused
+              ? "stuck_work_l2"
+              : run.clientNonce?.startsWith(`${STRATEGIC_INITIATIVE_NONCE_PREFIX}:`)
+                ? "stale_task"
+                : notice.oneShot
+                  ? "followup_reminder"
+                  : "routine_digest";
+      const snooze = urgent
+        ? await tx.threadRead.findUnique({
+            where: { threadId_userId: { threadId: run.threadId, userId } },
+            select: { snoozedUntil: true },
+          })
+        : null;
+      const route: { exit?: { title: string; bot: NonNullable<typeof notice.bot> } } = {};
+      const result = await gateProactiveDelivery(
+        client,
+        {
+          ...actor,
+          source,
+          now,
+          refId,
+          refKind: "run",
+          dedupeKey: JSON.stringify([source, message.kind, refId ?? run.threadId, card?.id]),
+          title: message.title,
+          text: urgent ? message.title : message.body,
+          summary: urgent ? "" : message.body,
+          snoozedUntil: snooze?.snoozedUntil ?? undefined,
+        },
+        async (_, alert) => {
+          const bot = await tx.bot.findFirstOrThrow({
+            where: { id: alert.exitBotId, spaceId: alert.exitSpaceId, archivedAt: null },
+            select: exitSelect,
+          });
+          route.exit = { title: alert.title, bot };
+        },
+      );
+      if (urgent && (result.reason === "proactive_unavailable" || result.reason === "missing_exit"))
+        return null;
+      return result.tier === "L2" ? route.exit : ("silent" as const);
+    }),
+  );
+}
+
+// Encrypted chat history, unread state, realtime event and queue receipt are
+// atomic. Only the best-effort network fanout runs after commit.
+export async function persistHomeCard(
+  deps: DeliveryDeps,
+  tx: Prisma.TransactionClient,
+  card: Card,
+  kind: "completion" | "help",
+) {
+  const { spaceId, botId, userId, text } = card;
+  const thread = await tx.thread.findFirstOrThrow({
+    where: {
+      spaceId,
+      botId,
+      isHome: true,
+      archivedAt: null,
+      groupId: null,
+      externalConversationId: null,
+      space: { memberships: { some: { userId } } },
+    },
+    select: { id: true, bot: { select: exitSelect } },
+  });
+  if (!thread.bot) throw new Error("Proactive exit has no home bot");
+  const threadId = thread.id;
+  const blocks = [{ kind: "text" as const, text }];
+  const saved = await createThreadMessageInTransaction(tx, {
+    threadId,
+    botId,
+    role: "bot",
+    blocks,
+    clientNonce: card.key,
+  });
+  const event = await appendEventInTransaction(tx, {
+    threadId,
+    spaceId,
+    botId,
+    type: "thread.message.created",
+    payload: { messageId: saved.id, role: "bot", blocks },
+  });
+  const bot = thread.bot;
+  return async () => {
+    await bestEffort("proactive home event", deps.events.notify(threadId, event.seq));
+    if (!bot.notifyOnFinish && kind === "completion") return;
+    await bestEffort(
+      "proactive home notification",
+      deliverChatNotice(deps, {
+        spaceId,
+        recipients: [userId],
+        groupId: null,
+        bot,
+        message: {
+          kind,
+          threadId,
+          botId,
+          title: displayName(bot.name, "Bot"),
+          body: completionNotificationPreview(text),
+        },
+      }),
+    );
+  };
 }
 
 /**

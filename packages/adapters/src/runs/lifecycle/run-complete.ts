@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   DEFAULT_CONTEXT_STRATEGY,
   historyCompactJob,
@@ -13,7 +14,8 @@ import {
   redactSecrets,
   withoutLastToolStepNotes,
 } from "@rakazo/core";
-import { getLogger } from "@rakazo/logging";
+import { appendEventInTransaction, companyWorkspaceOrg, runAsSystem } from "@rakazo/db";
+import { bestEffort, getLogger } from "@rakazo/logging";
 import { finishGroupDelegation } from "../../bots/group-delegation.js";
 import { resolveBotWorkspacePath } from "../../computers/screens/computer-support.js";
 import {
@@ -21,6 +23,8 @@ import {
   retainsConversationTurn,
 } from "../../memory/conversation-memory.js";
 import { returnBotMessageOutcome } from "../../messaging/bot-messages.js";
+import { proactiveClient } from "../../proactive/briefing-digest.js";
+import { recordRoutineOffer } from "../../proactive/proactive-gate.js";
 import { clearRoutineBackoff } from "../../routines/routine-backoff.js";
 import { deleteSpentRoutine } from "../../routines/routine-end.js";
 import { isStrategicInitiativeRun } from "../../routines/strategic-initiative.js";
@@ -118,6 +122,56 @@ export async function enqueueConversationRetention(
     .catch((error) => getLogger().error("memory.retain-turn enqueue failed", error));
 }
 
+// Only a completed, repeatable manual task is a candidate. No prompt text
+// enters the offer ledger and a declined fingerprint can never be reissued.
+export async function firstRoutineOffer({
+  deps,
+  run,
+  task,
+  thread,
+}: Pick<RunContext, "deps" | "run" | "task" | "thread">) {
+  if (run.trigger !== "user" || thread.groupId || thread.externalConversationId) return;
+  const org = companyWorkspaceOrg();
+  if (!org) return;
+  const intent = task.prompt.normalize("NFKC").trim().toLowerCase().replace(/\s+/gu, " ");
+  if (!/每周|每日|每天|每月|定期|周报|日报|巡检|盯盘|汇总/u.test(intent)) return;
+  const patternHash = createHash("sha256")
+    .update(JSON.stringify([run.botId, intent]))
+    .digest("hex");
+  const { botId, threadId, spaceId, userId } = run;
+  const existing = await deps.prisma.routine.findFirst({
+    where: {
+      botId,
+      userId,
+      spaceId,
+      active: true,
+      OR: [{ name: task.prompt.trim() }, { prompt: task.prompt }],
+    },
+    select: { id: true },
+  });
+  if (existing) return;
+  const event = await runAsSystem("record one private routine offer for a completed turn", () =>
+    deps.prisma.$transaction(async (tx) => {
+      const offered = await recordRoutineOffer(proactiveClient(tx), {
+        org,
+        userId,
+        spaceId,
+        sourceBotId: botId,
+        patternHash,
+      });
+      if (!offered) return;
+      return appendEventInTransaction(tx, {
+        threadId,
+        spaceId,
+        botId,
+        type: "thread.meta",
+        payload: { notice: "first-routine-offer", patternHash, runId: run.id },
+      });
+    }),
+  );
+  if (event) await deps.events.notify(threadId, event.seq);
+}
+
 /** The turn ended: apply a scripted runtime's files and memory, then finalize the reply. */
 export async function completeRun(ctx: RunContext) {
   const { deps, run, runId, bot, thread } = ctx;
@@ -156,7 +210,13 @@ export async function completeRun(ctx: RunContext) {
     leaseFence: ctx.fence,
     outcome: "completed",
     blocks,
-    markUnread: !groupSilentEnd && marksUnread,
+    markUnread:
+      !groupSilentEnd &&
+      marksUnread &&
+      !(
+        companyWorkspaceOrg() &&
+        (run.trigger === "routine" || run.trigger === "bot_message" || run.trigger === "follow_up")
+      ),
     // Only a reply that holds the whole turn stands for it; earlier messages of this run would
     // sit between the turn's prompt and the reply.
     ...(reply.transcript && blocks.length > 0 && !reply.publishedMidTurnUserMessage
@@ -168,11 +228,6 @@ export async function completeRun(ctx: RunContext) {
   await finishGroupDelegation(ctx, "done", text || reply.midTurnUserTexts.join("\n"));
   if (run.trigger === "routine" && run.routineId) {
     await clearRoutineBackoff(deps, { routineId: run.routineId, userId: run.userId });
-    await deleteSpentRoutine(deps, {
-      spaceId: run.spaceId,
-      routineId: run.routineId,
-      userId: run.userId,
-    });
   }
   const { screenRelease } = ctx.state.computerUse;
   if (screenRelease) screenRelease.keepWarm = true;
@@ -211,6 +266,22 @@ export async function completeRun(ctx: RunContext) {
       threadId: thread.id,
       runId: run.id,
     });
+  }
+  // Retain the one-shot's notify preference and type until L1 routing finishes.
+  if (run.trigger === "routine" && run.routineId) {
+    await deleteSpentRoutine(deps, {
+      spaceId: run.spaceId,
+      routineId: run.routineId,
+      userId: run.userId,
+    });
+  }
+  if (
+    notifyBody &&
+    !completed.continuationRunId &&
+    !ctx.state.handedOff &&
+    !blocks.some((block) => block.kind === "ask" && block.status === "pending")
+  ) {
+    await bestEffort("first routine offer", firstRoutineOffer(ctx));
   }
   await enqueueConversationRetention(ctx, answeredMessageIds);
   await enqueueHistoryCompaction(ctx);

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { BotMessageIntent, MessageBlock } from "@rakazo/contracts";
 import {
+  BOT_MESSAGE_MAX_HOPS,
   BOT_MESSAGE_MAX_LENGTH,
   BOT_MESSAGE_TOO_LONG,
   botMessageContext,
@@ -13,7 +14,7 @@ import {
   retry,
   sanitizeMessagingLabel,
 } from "@rakazo/core";
-import type { PrismaClient } from "@rakazo/db";
+import type { Prisma, PrismaClient } from "@rakazo/db";
 import {
   appendEventInTransaction,
   companyWorkspaceOrg,
@@ -21,6 +22,7 @@ import {
   homeThreadOf,
   homeThreadSelect,
   isUniqueViolation,
+  runAsSystem,
   spaceTakesWork,
   storedMessageBlocks,
   THREAD_LOCK_TRANSACTION_OPTIONS,
@@ -32,8 +34,11 @@ import {
   aiOrgRoutingPeers,
   privateRoutingPeers,
 } from "../models/torchling-router/routing-peers.js";
+import { proactiveClient } from "../proactive/briefing-digest.js";
+import { escalateHopExhausted } from "../proactive/proactive-gate.js";
 import { runLeaseFor } from "../runs/assembly/run-messages.js";
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
+import { persistHomeCard } from "../runs/lifecycle/run-notifications.js";
 import { wakeRun } from "../runs/wakeups/wake-run.js";
 
 /**
@@ -50,22 +55,28 @@ export async function currentBotMessageHop(
     select: { blocks: true },
   });
   const blocks = source ? storedMessageBlocks({ id: sourceMessageId, blocks: source.blocks }) : [];
-  return botMessageContext(blocks)?.hop ?? 0;
+  return (
+    botMessageContext(blocks)?.hop ?? blocks.find((block) => block.kind === "handoff")?.hop ?? 0
+  );
 }
 
 export async function loadBotMessageContext(
   prisma: PrismaClient,
   sourceMessageId: string | null | undefined,
 ) {
-  if (!sourceMessageId) return undefined;
+  return (await deliverySource(prisma, sourceMessageId)).context;
+}
+
+async function deliverySource(prisma: PrismaClient, sourceMessageId: string | null | undefined) {
+  if (!sourceMessageId) return { context: undefined, hop: undefined };
   const source = await prisma.message.findUnique({
     where: { id: sourceMessageId },
     select: { blocks: true, replyTo: { select: { id: true, blocks: true } } },
   });
-  const context = botMessageContext(
-    source ? storedMessageBlocks({ id: sourceMessageId, blocks: source.blocks }) : [],
-  );
-  if (!context) return undefined;
+  const blocks = source ? storedMessageBlocks({ id: sourceMessageId, blocks: source.blocks }) : [];
+  const context = botMessageContext(blocks);
+  if (!context)
+    return { context: undefined, hop: blocks.find((block) => block.kind === "handoff")?.hop };
   const replyBlocks = source?.replyTo ? storedMessageBlocks(source.replyTo) : [];
   const repliesToRequest =
     (context.intent === "result" || context.intent === "status" || context.intent === "fyi") &&
@@ -84,9 +95,12 @@ export async function loadBotMessageContext(
         block.toBotId === context.fromBotId,
     );
   return {
-    ...context,
-    repliesToRequest,
-    ...(repliesToQuestion ? { repliesToQuestion: true } : {}),
+    hop: context.hop,
+    context: {
+      ...context,
+      repliesToRequest,
+      ...(repliesToQuestion ? { repliesToQuestion: true } : {}),
+    },
   };
 }
 
@@ -116,8 +130,101 @@ export function unresolvedBotError(
   }`;
 }
 
+type HopRun = { id: string; spaceId: string; botId: string; userId: string; threadId: string };
+
+function sourceStatus(returnFrom?: "ended" | "waiting") {
+  if (returnFrom === "ended") return { in: ["completed", "failed", "cancelled"] };
+  return returnFrom === "waiting" ? "waiting_input" : "running";
+}
+
+// Group children share a source message. Peer messages point back to the
+// sender's outbound message. Follow those durable edges only on exhaustion.
+async function chainRoot(
+  tx: Prisma.TransactionClient,
+  run: HopRun,
+  returnFrom?: "ended" | "waiting",
+) {
+  const { spaceId, userId } = run;
+  let id = run.id;
+  const seen = new Set<string>();
+  for (let depth = 0; depth <= BOT_MESSAGE_MAX_HOPS; depth++) {
+    if (seen.has(id)) break;
+    seen.add(id);
+    const current = await tx.run.findFirst({
+      where: {
+        id,
+        spaceId,
+        userId,
+        ...(depth === 0
+          ? { threadId: run.threadId, botId: run.botId, status: sourceStatus(returnFrom) }
+          : {}),
+      },
+      select: { sourceMessage: { select: { id: true, runId: true, blocks: true } } },
+    });
+    if (!current) return depth === 0 ? null : id;
+    const source = current.sourceMessage;
+    if (!source) break;
+    const blocks = storedMessageBlocks(source);
+    if (blocks.some((block) => block.kind === "handoff")) {
+      if (!source.runId) return source.id;
+      id = source.runId;
+      continue;
+    }
+    const peer = botMessageContext(blocks);
+    if (!peer) break;
+    if (!peer.returnToMessageId) return source.id;
+    const sent = await tx.message.findFirst({
+      where: { id: peer.returnToMessageId, botId: peer.fromBotId, thread: { spaceId } },
+      select: { runId: true },
+    });
+    if (!sent?.runId) return source.id;
+    id = sent.runId;
+  }
+  return id;
+}
+
+export async function escalateBotChain(
+  deps: Pick<ExecutorDeps, "prisma" | "events" | "notifications">,
+  run: HopRun,
+  returnFrom?: "ended" | "waiting",
+) {
+  const org = companyWorkspaceOrg();
+  if (!org) return;
+  const publish = await runAsSystem(
+    "escalate a verified hop limit to the chain owner's single exit",
+    () =>
+      deps.prisma.$transaction(async (tx) => {
+        const chainId = await chainRoot(tx, run, returnFrom);
+        if (!chainId) return;
+        const { spaceId, userId, botId } = run;
+        let committed: (() => Promise<void>) | undefined;
+        await escalateHopExhausted(
+          proactiveClient(tx),
+          { org, userId, spaceId, sourceBotId: botId, chainId },
+          async (_, alert) => {
+            committed = await persistHomeCard(
+              deps,
+              tx,
+              {
+                org,
+                userId,
+                spaceId: alert.exitSpaceId,
+                botId: alert.exitBotId,
+                key: alert.dedupeKey,
+                text: alert.title,
+              },
+              "help",
+            );
+          },
+        );
+        return committed;
+      }, THREAD_LOCK_TRANSACTION_OPTIONS),
+  );
+  if (publish) await publish();
+}
+
 export async function messageBot(
-  deps: Pick<ExecutorDeps, "prisma" | "events" | "jobs" | "runLease">,
+  deps: Pick<ExecutorDeps, "prisma" | "events" | "jobs" | "runLease" | "notifications">,
   run: {
     id: string;
     spaceId: string;
@@ -146,9 +253,13 @@ export async function messageBot(
     return { ok: false as const, error: BOT_MESSAGE_TOO_LONG };
   }
 
-  const sourceContext = await loadBotMessageContext(deps.prisma, run.sourceMessageId);
+  const { context: sourceContext, hop: previous } = await deliverySource(
+    deps.prisma,
+    run.sourceMessageId,
+  );
   const intent = input.intent ?? "request";
-  const hop = nextBotMessageHop(sourceContext?.hop);
+  // A peer call from a group handoff continues the same chain.
+  const hop = nextBotMessageHop(previous);
 
   const candidates = await deps.prisma.bot.findMany({
     where: { spaceId: run.spaceId, archivedAt: null },
@@ -170,8 +281,10 @@ export async function messageBot(
       sourceContext.intent === "request" ||
       sourceContext.intent === "question") &&
     sourceContext?.fromBotId === target.id;
-  if (botMessageHopExhausted(hop) && !returnsToSender) {
+  if (botMessageHopExhausted(hop) && (!returnsToSender || companyWorkspaceOrg())) {
+    await bestEffort("peer hop escalation", escalateBotChain(deps, run, returnFrom));
     return {
+      exhausted: true as const,
       ok: false as const,
       error:
         "bot-to-bot message limit reached for this chain; report back to the user instead of messaging another bot",
@@ -268,12 +381,7 @@ export async function messageBot(
             threadId: run.threadId,
             botId: run.botId,
             userId: run.userId,
-            status:
-              returnFrom === "ended"
-                ? { in: ["completed", "failed", "cancelled"] }
-                : returnFrom === "waiting"
-                  ? "waiting_input"
-                  : "running",
+            status: sourceStatus(returnFrom),
           },
           select: { id: true },
         });
@@ -325,7 +433,7 @@ export async function messageBot(
                 task: input.plannedTask ?? message,
                 key:
                   input.deliveryKey ??
-                  "bot/" + target.id + "/" + createHash("sha256").update(message).digest("hex"),
+                  `bot/${target.id}/${createHash("sha256").update(message).digest("hex")}`,
               })
             : undefined;
         if (prepared && "error" in prepared) return { ok: false as const, error: prepared.error! };
@@ -529,8 +637,10 @@ export async function returnBotMessageOutcome(
     },
     { returnFrom: "ended", forceUnread: options?.forceUnread },
   );
-  if (outcome.ok) await markBotOutcomeReturned(deps.prisma, run.id);
-  return outcome.ok;
+  // Exhaustion is terminal too. Recovery must not re-open the stopped chain.
+  const handled = outcome.ok || "exhausted" in outcome;
+  if (handled) await markBotOutcomeReturned(deps.prisma, run.id);
+  return handled;
 }
 
 /**

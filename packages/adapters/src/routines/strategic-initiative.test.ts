@@ -621,3 +621,59 @@ it("reads the worker model-credit billing flag from deployment settings", async 
   });
   expect(enqueue).not.toHaveBeenCalled();
 });
+
+it("rejects a registered project bot before creating work even with daily check-ins enabled", async () => {
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+  const { prisma, runs, tasks } = strategicPrisma({ bots: [candidate] });
+  Object.assign(prisma, { $queryRawUnsafe: vi.fn(async () => [{ ready: true }]) });
+  vi.mocked(prisma.$queryRaw)
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([{ available: true, projects: true }])
+    .mockResolvedValueOnce([{ owned: true }]);
+  const { jobs, enqueue } = publisher();
+  expect(
+    await reconcileStrategicInitiatives({
+      prisma,
+      jobs,
+      now: new Date("2026-11-02T03:00Z"),
+      pageSize: 10,
+    }),
+  ).toBe(0);
+  expect(prisma.$queryRaw).toHaveBeenLastCalledWith(
+    expect.anything(),
+    candidate.id,
+    candidate.userId,
+  );
+  expect([...tasks, ...runs]).toHaveLength(0);
+  expect(enqueue).not.toHaveBeenCalled();
+});
+
+it("keeps a public resource space out of the sweep without SQL 54", async () => {
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+  const { prisma, tasks } = strategicPrisma({ bots: [candidate] });
+  const lookup = vi.fn(async (sql: string) =>
+    sql.includes("to_regclass") ? [{ ready: true }] : [{ private_source: false }],
+  );
+  Object.assign(prisma, { $queryRawUnsafe: lookup });
+  vi.mocked(prisma.$queryRaw)
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([{ available: false, projects: false }]);
+  expect(
+    await reconcileStrategicInitiatives({
+      prisma,
+      jobs: publisher().jobs,
+      now: new Date(),
+      pageSize: 10,
+    }),
+  ).toBe(0);
+  expect(lookup).toHaveBeenLastCalledWith(
+    expect.stringContaining("public_bot_resource_spaces"),
+    "org",
+    candidate.userId,
+    candidate.spaceId,
+    candidate.id,
+  );
+  expect(tasks).toHaveLength(0);
+});

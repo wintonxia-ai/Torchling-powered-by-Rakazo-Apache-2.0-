@@ -74,6 +74,7 @@ import { ExpoPushProvider } from "../../notifications/expo-push.js";
 import { createPageRevisions } from "../../pages/page-revision.js";
 import { reconcilePurchases } from "../../payments/purchase-poll.js";
 import { pruneExpiredNativeCalendarRequests } from "../../personal-calendar/native-calendar.js";
+import { createWorkerBriefingReconciler } from "../../proactive/briefing-digest.js";
 import { T3CodeConnections } from "../../providers/cloud-agent/t3code/t3code-connections.js";
 import type { ComposioProvider } from "../../providers/integration/composio/composio-connector.js";
 import {
@@ -103,6 +104,7 @@ import { createWebProvider } from "../../web/web-provider-factory.js";
 import { auditLogConfig, createAuditLogReconciler } from "../../webhooks/audit-forwarding.js";
 import { createRunExecutor } from "../executor/executor.js";
 import type { ExecutorDeps } from "../executor/executor-deps.js";
+import { persistHomeCard } from "../lifecycle/run-notifications.js";
 import { createBackgroundJobHandlers } from "../wakeups/background-job-handlers.js";
 import { createJobReconciler } from "../wakeups/job-reconciler.js";
 
@@ -549,6 +551,9 @@ export function createRunReconciler(
   const { prisma, jobs, cloudAgent, paymentWallet, mediaGeneration } = deps;
   const { messagingDelivery, teamChat } = chat;
   const chatHistoryDays = chatHistoryRetentionDays();
+  const reconcileBriefingDigests = createWorkerBriefingReconciler(prisma, (tx, card) =>
+    persistHomeCard(deps, tx, card, "completion"),
+  );
   return createJobReconciler({
     prisma,
     jobs,
@@ -567,6 +572,11 @@ export function createRunReconciler(
       lookup: deploymentModelUsageLookup(),
       lookupForOffering: (offering) => modelCreditUsageLookup(prisma, deps.secretStore, offering),
     }),
+    reconcileBriefingDigests: resolveDefaultOrgId()
+      ? async () => {
+          await reconcileBriefingDigests();
+        }
+      : undefined,
     reconcileStrategicInitiatives: createStrategicInitiativeReconciler({
       prisma,
       jobs,

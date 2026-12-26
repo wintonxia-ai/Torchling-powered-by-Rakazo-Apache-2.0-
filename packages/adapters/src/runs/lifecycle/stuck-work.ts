@@ -14,7 +14,9 @@ import {
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   appendEventInTransaction,
+  companyWorkspaceOrg,
   expireStuckRun,
+  runAsSystem,
   runHoldsOwnSecrets,
   THREAD_LOCK_TRANSACTION_OPTIONS,
   withTransactionRetry,
@@ -22,6 +24,10 @@ import {
 import { getLogger } from "@rakazo/logging";
 import { ExpoPushProvider } from "../../notifications/expo-push.js";
 import { notificationIdentity } from "../../notifications/notification-identity.js";
+import { proactiveClient } from "../../proactive/briefing-digest.js";
+import { gateProactiveDelivery, resolveProactiveExit } from "../../proactive/proactive-gate.js";
+import type { ProactiveActor } from "../../proactive/proactive-store.js";
+import { proactiveReady } from "../../proactive/proactive-store.js";
 import { wakeRun } from "../wakeups/wake-run.js";
 import { publishChatAlert } from "./run-notifications.js";
 
@@ -215,8 +221,9 @@ async function remindStuckRun(
 ) {
   // A skipped push (notices off, no provider, or no push token yet) stays unmarked
   // so a later sweep can still remind during this same wait.
-  if (!deps.notifications || !noticesEnabled(run)) return;
-  if (!(await pushCanDeliver(deps.notifications, run.userId))) return;
+  if (!noticesEnabled(run)) return;
+  const canPush = deps.notifications && (await pushCanDeliver(deps.notifications, run.userId));
+  if (!canPush && !(companyWorkspaceOrg() && deps.events?.publishChatAlert)) return;
   const claimId = await withTransactionRetry(() =>
     deps.prisma.$transaction(
       (tx) => claimStuckReminder(tx, run, deps.now),
@@ -232,16 +239,13 @@ async function remindStuckRun(
     botId: run.botId,
     threadId: run.threadId,
   };
-  const delivery = await sendStuckNotice(deps.notifications, run, message);
+  const delivery = await deliverStuckNotice(
+    { ...deps, notifications: canPush ? deps.notifications : undefined },
+    run,
+    message,
+    "reminder",
+  );
   if (delivery === "delivered") {
-    // After the push, so a failed push that is retried does not alert open apps twice.
-    publishChatAlert(
-      deps.events,
-      run,
-      message,
-      run.thread.groupId,
-      run.thread.externalConversationId,
-    );
     await withTransactionRetry(() =>
       deps.prisma.$transaction(
         (tx) => markStuckNoticeDelivered(tx, claimId, run),
@@ -396,17 +400,106 @@ async function expireOne(
     botId: run.botId,
     threadId: run.threadId,
   };
-  publishChatAlert(
-    deps.events,
-    run,
-    message,
-    run.thread.groupId,
-    run.thread.externalConversationId,
-  );
-  if (deps.notifications) await sendStuckNotice(deps.notifications, run, message);
+  await deliverStuckNotice(deps, run, message, "expired");
 }
 
 type StuckNoticeDelivery = "delivered" | "undeliverable" | "failed";
+
+// The pending episode claim protects the push while no transaction is open.
+// Record the L2 receipt only after acceptance, then fan out after commit.
+async function deliverStuckNotice(
+  deps: {
+    prisma: PrismaClient;
+    events?: ThreadEvents;
+    notifications?: NotificationProvider;
+    now: Date;
+  },
+  run: StuckCandidate<ExpirableWaitStatus>,
+  message: NotificationMessage,
+  stage: "reminder" | "expired",
+): Promise<StuckNoticeDelivery> {
+  const org = companyWorkspaceOrg();
+  const deliver = async (
+    target: typeof run,
+    notice: NotificationMessage,
+    actor?: ProactiveActor,
+  ): Promise<StuckNoticeDelivery> => {
+    const sent = deps.notifications
+      ? await sendStuckNotice(deps.notifications, target, notice)
+      : "undeliverable";
+    if (stage === "reminder" && deps.notifications && sent !== "delivered") return sent;
+    if (sent !== "delivered" && !deps.events?.publishChatAlert) return sent;
+
+    if (actor) {
+      const result = await runAsSystem("record delivery evidence for a verified stuck run", () =>
+        deps.prisma.$transaction((tx) =>
+          gateProactiveDelivery(
+            proactiveClient(tx),
+            {
+              ...actor,
+              source: "stuck_work_l2",
+              title: message.title,
+              now: deps.now,
+              refKind: "run",
+              refId: run.id,
+              dedupeKey: JSON.stringify(["stuck", stage, run.id, run.updatedAt]),
+            },
+            async () => {},
+          ),
+        ),
+      );
+      if (result.reason !== "dispatched") return result.reason === "duplicate" ? "delivered" : sent;
+    }
+
+    publishChatAlert(
+      deps.events,
+      target,
+      notice,
+      run.thread.groupId,
+      run.thread.externalConversationId,
+    );
+    return deps.events?.publishChatAlert ? "delivered" : sent;
+  };
+  if (!org) return deliver(run, message);
+  const { spaceId, userId, botId, threadId } = run;
+  const actor = { org, spaceId, userId, sourceBotId: botId };
+  try {
+    const route = await runAsSystem("resolve the exit for a verified stuck run", () =>
+      deps.prisma.$transaction(async (tx) => {
+        const client = proactiveClient(tx);
+        if (!(await proactiveReady(client))) return null;
+        const read = await tx.threadRead.findUnique({
+          where: { threadId_userId: { threadId, userId } },
+          select: { snoozedUntil: true },
+        });
+        if (read?.snoozedUntil && read.snoozedUntil > deps.now) return "snoozed" as const;
+        const exit = await resolveProactiveExit(client, actor);
+        if (!exit?.private_source) return null;
+        const id = exit.leader ?? exit.main;
+        if (!id) return null;
+        const bot = await tx.bot.findFirst({
+          where: { id, spaceId: exit.leader ? spaceId : exit.home, archivedAt: null },
+          select: STUCK_CANDIDATE_SELECT.bot.select,
+        });
+        if (!bot) return null;
+        const title = exit.team
+          ? `【${exit.team} · 负责人 ${exit.leader_name} 转呈】${message.title}`
+          : message.title;
+        return { bot, id, title };
+      }),
+    );
+    if (route === "snoozed") return "undeliverable";
+    if (!route) return deliver(run, message);
+    return await deliver(
+      { ...run, botId: route.id, bot: route.bot },
+      { ...message, botId: route.id, title: route.title },
+      actor,
+    );
+  } catch (error) {
+    getLogger().error("stuck delivery gate", error);
+    return "failed";
+  }
+}
 
 async function sendStuckNotice(
   notifications: NotificationProvider,

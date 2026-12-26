@@ -796,3 +796,155 @@ describe("expireWaitHoldingSecrets", () => {
     expect(prisma.$transaction).toHaveBeenCalledOnce();
   });
 });
+
+describe("company stuck reminders", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  function reminder(
+    options: {
+      offlineOnce?: boolean;
+      rejectCommit?: boolean;
+      duplicate?: boolean;
+      snoozed?: boolean;
+      missing?: "schema" | "exit";
+    } = {},
+  ) {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+    const now = new Date("2026-01-09T15:00Z");
+    const run = { ...candidate("queued", 5), updatedAt: new Date(now.getTime() - 5 * 3600000) };
+    const stamps: NoticeStamp[] = [];
+    const prisma = noticePrisma(run, stamps);
+    const phases: string[] = [];
+    let inTransaction = false;
+    let marked = false;
+    const { provider, send } = notifications();
+    send.mockImplementation(async () => {
+      phases.push(inTransaction ? "push inside transaction" : "push");
+      if (options.offlineOnce && send.mock.calls.length === 1) throw new Error("offline");
+    });
+    const publishChatAlert = vi.fn(async () => {
+      phases.push(inTransaction ? "SSE inside transaction" : "SSE");
+    });
+    const receipt = vi.fn(async (sql: string, ...values: unknown[]) => {
+      if (sql.includes("to_regclass")) return [{ ready: options.missing !== "schema" }];
+      if (sql.includes("private_source"))
+        return [
+          { main: "main", leader: "lead", team: "Team", leader_name: "Lee", private_source: true },
+        ];
+      if (sql.includes("INSERT INTO")) {
+        phases.push("insert");
+        expect(values.slice(4, 8)).toEqual(["lead", "stuck_work_l2", "L2", "pending"]);
+        expect(values.slice(12, 14)).toEqual(["run", run.id]);
+        return options.duplicate ? [] : [{ id: "receipt" }];
+      }
+      return [];
+    });
+    const execute = vi.fn(async (sql: string) => {
+      if (sql.includes("pg_advisory_xact_lock")) phases.push("lock");
+      if (sql.includes("dispatched_at")) {
+        marked = true;
+        phases.push("mark");
+      }
+      return 1;
+    });
+    Object.assign(prisma, {
+      $transaction: async (work: (tx: PrismaClient) => Promise<unknown>) => {
+        inTransaction = true;
+        try {
+          const result = await work(prisma);
+          if (marked) {
+            if (options.rejectCommit) throw new Error("commit failed");
+            phases.push("commit");
+          }
+          return result;
+        } finally {
+          inTransaction = false;
+          marked = false;
+        }
+      },
+      $queryRawUnsafe: receipt,
+      $executeRawUnsafe: execute,
+      threadRead: {
+        findUnique: async () =>
+          options.snoozed ? { snoozedUntil: new Date(now.getTime() + 60000) } : null,
+      },
+      bot: {
+        findFirst: async () => (options.missing === "exit" ? null : { ...run.bot, name: "Lee" }),
+      },
+    });
+    const sweep = () =>
+      reconcileStuckWork({
+        prisma,
+        jobs: publisher().jobs,
+        notifications: provider,
+        events: { publishChatAlert } as unknown as ThreadEvents,
+        now,
+        batchSize: 10,
+      });
+    return { sweep, phases, send, publishChatAlert, execute, run, now, stamps };
+  }
+
+  it("pushes outside transactions, retries a failed push and publishes only after L2 commit", async () => {
+    const { sweep, phases, send, publishChatAlert, execute, run, now, stamps } = reminder({
+      offlineOnce: true,
+    });
+    await sweep();
+    expect(phases).toEqual(["push"]);
+    expect(execute).not.toHaveBeenCalled();
+    expect(stamps).toHaveLength(0);
+    expect(publishChatAlert).not.toHaveBeenCalled();
+    await sweep();
+    expect(phases).toEqual(["push", "push", "lock", "insert", "mark", "commit", "SSE"]);
+    expect(execute).toHaveBeenCalledWith(
+      expect.stringContaining("dispatched_at"),
+      ["receipt"],
+      now,
+    );
+    expect(publishChatAlert).toHaveBeenCalledWith(
+      run.userId,
+      expect.objectContaining({
+        botId: "lead",
+        threadId: run.threadId,
+        title: expect.stringContaining("Lee"),
+      }),
+    );
+    await sweep();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(publishChatAlert).toHaveBeenCalledOnce();
+  });
+
+  it("does not emit an alert if the write transaction fails to commit", async () => {
+    const { sweep, phases, publishChatAlert, stamps } = reminder({ rejectCommit: true });
+    await sweep();
+    expect(phases).toEqual(["push", "lock", "insert", "mark"]);
+    expect(publishChatAlert).not.toHaveBeenCalled();
+    expect(stamps).toHaveLength(0);
+  });
+
+  it("does not republish an already recorded alert", async () => {
+    const { sweep, phases } = reminder({ duplicate: true });
+    await sweep();
+    expect(phases).toEqual(["push", "lock", "insert"]);
+  });
+
+  it("leaves a snoozed wait unclaimed without a push or receipt", async () => {
+    const { sweep, phases, stamps } = reminder({ snoozed: true });
+    await sweep();
+    expect(phases).toEqual([]);
+    expect(stamps).toHaveLength(0);
+  });
+
+  it.each(["schema", "exit"] as const)(
+    "delivers outside the transaction without a usable %s",
+    async (missing) => {
+      const { sweep, phases, run, send } = reminder({ missing });
+      await sweep();
+      expect(phases).toEqual(["push", "SSE"]);
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ botId: run.botId }),
+        expect.anything(),
+      );
+    },
+  );
+});

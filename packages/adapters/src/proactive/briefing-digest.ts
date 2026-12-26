@@ -1,7 +1,7 @@
 import type { ProactiveSource } from "@rakazo/core";
 import { effectiveProactiveLimits, isQuietHours, proactiveDay } from "@rakazo/core";
-import type { Pool, PoolClient } from "@rakazo/db";
-import { runAsSystem } from "@rakazo/db";
+import type { Pool, PoolClient, Prisma, PrismaClient } from "@rakazo/db";
+import { runAsSystem, THREAD_LOCK_TRANSACTION_OPTIONS } from "@rakazo/db";
 import type { Recipient } from "./proactive-store.js";
 import {
   lockProactive,
@@ -13,8 +13,37 @@ import {
 } from "./proactive-store.js";
 
 type Entry = { source: ProactiveSource; title: string; summary: string };
-type Card = Recipient & { spaceId: string; botId: string; key: string; text: string };
-type PersistDigest = (tx: PoolClient, card: Card) => Promise<void>;
+export type Card = Recipient & { spaceId: string; botId: string; key: string; text: string };
+type AfterCommit = () => Promise<void>;
+type PersistDigest = (tx: PoolClient, card: Card) => Promise<void> | Promise<AfterCommit>;
+
+// Job handlers own a Prisma transaction, while P1 takes a pg client. Only
+// parameterized gate queries cross this boundary. Never check out another
+// connection: the advisory lock, encrypted message and receipt commit together.
+export function proactiveClient(tx: Prisma.TransactionClient): PoolClient {
+  return {
+    async query(sql: string, values: unknown[] = []) {
+      const command = sql.trimStart();
+      if (
+        command.startsWith("SELECT pg_advisory_xact_lock") ||
+        (/^(UPDATE|INSERT)\b/i.test(command) && !/\bRETURNING\b/i.test(command))
+      ) {
+        const rowCount = await tx.$executeRawUnsafe(sql, ...values);
+        return { rows: [], rowCount };
+      }
+      const rows = await tx.$queryRawUnsafe<unknown[]>(sql, ...values);
+      return { rows, rowCount: rows.length };
+    },
+  } as PoolClient;
+}
+
+// Once the evening window opens it supersedes a missed morning window.
+// Map real dispatch timestamps back to their scheduled slot, including a
+// late poll or a repeated local hour at the end of daylight saving time.
+export function briefingSlot(minute: number, morning: number, evening: number) {
+  const due = [morning, evening].filter((slot) => minute >= slot);
+  return due.length ? Math.max(...due) : null;
+}
 
 function group(source: ProactiveSource) {
   switch (source) {
@@ -72,8 +101,11 @@ async function deliver(tx: PoolClient, a: Recipient, now: Date, persist: Persist
   )
     return false;
   const { minute, day, start, end } = proactiveDay(now, home.timezone);
-  const morning = minute === settings.morningDigestMin;
-  if (!morning && minute !== settings.eveningDigestMin) return false;
+  const slotAt = (value: number) =>
+    briefingSlot(value, settings.morningDigestMin, settings.eveningDigestMin);
+  const slot = slotAt(minute);
+  if (slot === null) return false;
+  const morning = slot === settings.morningDigestMin;
   const { rows: sent } = await tx.query<{ at: Date }>(
     `SELECT DISTINCT dispatched_at AS at
  FROM torchling_governance.a_proactive_digest_queue WHERE org_id=$1 AND recipient_user_id=$2
@@ -82,7 +114,7 @@ async function deliver(tx: PoolClient, a: Recipient, now: Date, persist: Persist
   );
   if (
     sent.length >= limits.botDailyProactiveCap ||
-    sent.some((r) => proactiveDay(r.at, home.timezone).minute === minute)
+    sent.some((r) => slotAt(proactiveDay(r.at, home.timezone).minute) === slot)
   )
     return false;
   const { rows } = await tx.query<Entry & { id: string }>(
@@ -93,11 +125,11 @@ async function deliver(tx: PoolClient, a: Recipient, now: Date, persist: Persist
     [a.org, a.userId, now],
   );
   if (!rows.length) return false;
-  await persist(tx, {
+  const afterCommit = await persist(tx, {
     ...a,
     botId: home.bot,
     spaceId: home.space,
-    key: `digest:${day}:${minute}`,
+    key: `digest:${day}:${morning ? "morning" : "evening"}`,
     text: briefingText(rows, morning),
   });
   await markDispatched(
@@ -105,15 +137,33 @@ async function deliver(tx: PoolClient, a: Recipient, now: Date, persist: Persist
     rows.map((row) => row.id),
     now,
   );
-  return true;
+  return afterCommit ?? true;
 }
 
 // One home card per local slot. Persist in the caller's transaction, so failed
 // writes leave the whole group pending for the next sweep.
 export function createBriefingDigestReconciler(pool: Pool, persist: PersistDigest) {
+  return reconciler((work) => proactiveTransaction(pool, (tx) => work(tx, persist)));
+}
+
+export function createWorkerBriefingReconciler(
+  prisma: PrismaClient,
+  persist: (tx: Prisma.TransactionClient, card: Card) => Promise<AfterCommit>,
+) {
+  return reconciler((work) =>
+    prisma.$transaction(
+      (tx) => work(proactiveClient(tx), (_, card) => persist(tx, card)),
+      THREAD_LOCK_TRANSACTION_OPTIONS,
+    ),
+  );
+}
+
+function reconciler(
+  transact: <T>(work: (tx: PoolClient, persist: PersistDigest) => Promise<T>) => Promise<T>,
+) {
   return function reconcileBriefingDigests(now = new Date()) {
     return runAsSystem("merge due proactive briefings into private home cards", async () => {
-      const recipients = await proactiveTransaction(pool, async (tx) => {
+      const recipients = await transact(async (tx) => {
         if (!(await proactiveReady(tx))) return [];
         return (
           await tx.query<Recipient>(
@@ -128,8 +178,9 @@ export function createBriefingDigestReconciler(pool: Pool, persist: PersistDiges
       const failures: unknown[] = [];
       for (const recipient of recipients) {
         try {
-          if (await proactiveTransaction(pool, (tx) => deliver(tx, recipient, now, persist)))
-            total++;
+          const result = await transact((tx, persist) => deliver(tx, recipient, now, persist));
+          if (result) total++;
+          if (typeof result === "function") await result();
         } catch (error) {
           // A failed home write rolls back only that recipient's rows.
           failures.push(error);

@@ -9,15 +9,26 @@ import {
   createPendingSteeringRun,
   provisionMessagingIdentity,
   runAsSystem,
+  runAsTenant,
   SpaceDeletionInProgressError,
   sendUserMessage,
 } from "@rakazo/db";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { McpEventClient } from "../../mcp/events/event-client.js";
 import { McpOAuthBroker } from "../../mcp/mcp-oauth.js";
+import { messageBot } from "../../messaging/bot-messages.js";
+import {
+  createWorkerBriefingReconciler,
+  proactiveClient,
+} from "../../proactive/briefing-digest.js";
+import { proactiveReady } from "../../proactive/proactive-store.js";
 import { deleteSpentRoutine } from "../../routines/routine-end.js";
 import { routineGroupThreadId } from "../../routines/routine-thread.js";
+import { reconcileStrategicInitiatives } from "../../routines/strategic-initiative.js";
 import { createRunExecutor } from "../executor/executor.js";
+import type { ExecutorDeps } from "../executor/executor-deps.js";
+import { firstRoutineOffer } from "../lifecycle/run-complete.js";
+import { notifyRun, persistHomeCard } from "../lifecycle/run-notifications.js";
 import { createJobReconciler } from "../wakeups/job-reconciler.js";
 
 const url = process.env.DATABASE_URL;
@@ -48,6 +59,341 @@ describePostgres("routine tick prompt and model consistency (PostgreSQL)", () =>
       await db.pool.end();
     }
   });
+
+  // The governance fixture is separate from the stock Prisma migrations.
+  // A pre-59 run supplies the existing skills schema only.
+  if (process.env.VERIFY_PROACTIVE)
+    it("spends a quiet one-shot once, never starts a model and safely tolerates pre-59 workers", async () => {
+      const { userId, spaceId, botId } = identity;
+      const installed = await system.$transaction((tx) => proactiveReady(proactiveClient(tx)));
+      expect(installed).toBe(process.env.VERIFY_PROACTIVE === "1");
+      if (installed) {
+        await system.$executeRaw`INSERT INTO torchling_governance.personal_workspaces(org,uid,space,main_bot)
+        VALUES(${spaceId},${userId},${spaceId},${botId})`;
+      }
+      const dueAt = new Date("2026-01-09T14:30:00Z");
+      await system.user.update({ where: { id: userId }, data: { timezone: "Asia/Shanghai" } });
+      const routine = await system.routine.create({
+        data: {
+          ...identity,
+          name: "Renew lease",
+          prompt: "not a digest",
+          crons: ["@once"],
+          active: true,
+          nextRunAt: dueAt,
+        },
+      });
+      const jobs: string[] = [];
+      const executor = testExecutor(jobs, db.prisma);
+      vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+      vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", spaceId);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(dueAt);
+        await runAsTenant(identity, () =>
+          Promise.all([
+            executor.wakeRoutine(routine.id, dueAt.toISOString()),
+            executor.wakeRoutine(routine.id, dueAt.toISOString()),
+          ]),
+        );
+        expect(jobs).not.toContain("run.continue");
+        expect(await system.run.count({ where: { routineId: routine.id } })).toBe(0);
+        if (installed) {
+          const rows =
+            await system.$queryRaw`SELECT title,gate_reason,source_kind FROM torchling_governance.a_proactive_digest_queue
+          WHERE org_id=${spaceId} AND ref_id=${routine.id} AND status='pending'`;
+          expect(rows).toEqual([
+            {
+              title: "Renew lease",
+              gate_reason: "buffered_quiet_hours",
+              source_kind: "followup_reminder",
+            },
+          ]);
+        }
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllEnvs();
+        if (installed) {
+          await system.$executeRaw`DELETE FROM torchling_governance.a_proactive_digest_queue WHERE org_id=${spaceId}`;
+          await system.$executeRaw`DELETE FROM torchling_governance.personal_workspaces WHERE org=${spaceId}`;
+        }
+        await system.routine.deleteMany({ where: { id: routine.id } });
+      }
+    });
+
+  if (process.env.VERIFY_PROACTIVE === "1") {
+    it("records one offer per normalized intent, even if the prior offer was declined", async () => {
+      const { spaceId: org, botId, userId, threadId } = identity;
+      const task = await system.task.create({
+        data: { ...identity, prompt: "每周  汇总", status: "completed" },
+      });
+      const run = await system.run.create({
+        data: { ...identity, taskId: task.id, trigger: "user", status: "completed" },
+      });
+      const thread = await system.thread.findUniqueOrThrow({ where: { id: threadId } });
+      const notify = vi.fn(async () => undefined);
+      const deps = { prisma: system, events: { notify } } as unknown as ExecutorDeps;
+      await system.$executeRaw`INSERT INTO torchling_governance.personal_workspaces(org,uid,space,main_bot) VALUES(${org},${userId},${org},${botId})`;
+      try {
+        vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+        vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", org);
+        const offer = () => firstRoutineOffer({ deps, task, run, thread });
+        await Promise.all([offer(), offer()]);
+        expect(notify).toHaveBeenCalledOnce();
+        expect(
+          await system.$executeRaw`UPDATE torchling_governance.a_proactive_routine_offers SET status='declined',responded_at=now() WHERE org_id=${org}`,
+        ).toBe(1);
+        await firstRoutineOffer({ deps, run, thread, task: { ...task, prompt: " 每周 汇总 " } });
+        expect(notify).toHaveBeenCalledOnce();
+      } finally {
+        vi.unstubAllEnvs();
+        await system.$executeRaw`DELETE FROM torchling_governance.a_proactive_routine_offers WHERE org_id=${org}`;
+        await system.$executeRaw`DELETE FROM torchling_governance.personal_workspaces WHERE org=${org}`;
+      }
+    });
+
+    it("advances a blocked timer and resumes it once the proactive budget is available", async () => {
+      const { userId, botId, spaceId: org } = identity;
+      const due = new Date("2026-01-09T02:00Z");
+      const routine = await system.routine.create({
+        data: {
+          ...identity,
+          name: "Check",
+          prompt: "Check",
+          crons: ["0 * * * *"],
+          active: true,
+          nextRunAt: due,
+        },
+      });
+      const jobs: string[] = [];
+      const executor = testExecutor(jobs, db.prisma);
+      await system.$executeRaw`INSERT INTO torchling_governance.personal_workspaces(org,uid,space,main_bot) VALUES(${org},${userId},${org},${botId})`;
+      await system.$executeRaw`INSERT INTO torchling_governance.a_proactive_org_policies(org_id,monthly_proactive_token_cap) VALUES(${org},0)`;
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+        vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", org);
+        const tick = async (at: Date) => {
+          vi.setSystemTime(at);
+          await runAsTenant(identity, () => executor.wakeRoutine(routine.id, at.toISOString()));
+        };
+        await tick(due);
+        expect(jobs).toEqual(["routine.wakeup"]);
+        expect(await system.run.count({ where: { routineId: routine.id } })).toBe(0);
+        expect(
+          await system.$queryRaw`SELECT gate_reason FROM torchling_governance.a_proactive_digest_queue WHERE org_id=${org} AND ref_id=${routine.id}`,
+        ).toEqual([{ gate_reason: "suppressed_proactive_budget" }]);
+        await system.$executeRaw`DELETE FROM torchling_governance.a_proactive_org_policies WHERE org_id=${org}`;
+        await tick(new Date("2026-01-09T03:00Z"));
+        expect(jobs).toContain("run.continue");
+        expect(await system.run.count({ where: { routineId: routine.id } })).toBe(1);
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllEnvs();
+        await system.$executeRaw`DELETE FROM torchling_governance.a_proactive_org_policies WHERE org_id=${org}`;
+        await system.$executeRaw`DELETE FROM torchling_governance.a_proactive_digest_queue WHERE org_id=${org}`;
+        await system.$executeRaw`DELETE FROM torchling_governance.personal_workspaces WHERE org=${org}`;
+        await system.run.deleteMany({ where: { routineId: routine.id } });
+        await system.routine.deleteMany({ where: { id: routine.id } });
+      }
+    });
+
+    it("consolidates weekend and AI member notices at 08:31, enforces the cap and escapes to the leader once", async () => {
+      const { userId, spaceId, botId } = identity;
+      const team = randomUUID();
+      const org = spaceId;
+      await system.space.create({
+        data: {
+          id: team,
+          organizationId: org,
+          name: "Team",
+          memberships: {
+            create: { id: randomUUID(), userId, role: "owner", createdAt: new Date() },
+          },
+        },
+      });
+      const createSeat = async (name: string) => {
+        const bot = await system.bot.create({
+          data: { spaceId: team, userId, name, color: "#000000" },
+        });
+        const thread = await system.thread.create({
+          data: { spaceId: team, userId, botId: bot.id },
+        });
+        return { spaceId: team, userId, botId: bot.id, threadId: thread.id };
+      };
+      const leader = await createSeat("Lead");
+      const seat = await createSeat("Analyst");
+      const task = await system.task.create({
+        data: { ...seat, prompt: "test", status: "running" },
+      });
+      const run = await system.run.create({
+        data: { ...seat, taskId: task.id, trigger: "routine", status: "running" },
+      });
+      const sent = vi.fn(async () => undefined);
+      const publish = vi.fn(async () => undefined);
+      const deps = {
+        prisma: system,
+        events: { notify: vi.fn(async () => undefined), publishChatAlert: publish },
+        notifications: { send: sent },
+        jobs: { enqueue: vi.fn() },
+      } as unknown as ExecutorDeps;
+      await system.$executeRaw`INSERT INTO torchling_governance.personal_workspaces(org,uid,space,main_bot) VALUES(${org},${userId},${spaceId},${botId})`;
+      await system.$executeRaw`INSERT INTO torchling_governance.ai_organizations(id,org,owner_id,space_id,leader,name,kind,charter,request_id)
+        VALUES(${team}::uuid,${org},${userId},${team},${leader.botId},'Analysts','custom','Test',gen_random_uuid())`;
+      await system.$executeRaw`INSERT INTO torchling_governance.ai_org_members(ai_org,bot,template_id,template_revision)
+        VALUES(${team}::uuid,${seat.botId},'test',1)`;
+      await system.user.update({ where: { id: userId }, data: { timezone: "Asia/Shanghai" } });
+      const stale = await system.scratchpadItem.create({
+        data: {
+          spaceId,
+          userId,
+          botId,
+          title: "Review lease",
+          updatedAt: new Date("2026-01-08T00:00Z"),
+        },
+      });
+      vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+      vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", org);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date("2026-01-10T15:00Z"));
+        const sweep = () =>
+          reconcileStrategicInitiatives({ ...deps, now: new Date(), pageSize: 10 });
+        expect(await sweep()).toBe(0);
+        expect(await sweep()).toBe(0);
+        const message = {
+          kind: "completion" as const,
+          botId: seat.botId,
+          threadId: seat.threadId,
+          title: "Status",
+          body: "Summary",
+        };
+        for (const body of ["First", "Second", "Third"]) {
+          const completed = await system.run.create({
+            data: { ...seat, taskId: task.id, trigger: "routine", status: "completed" },
+          });
+          await notifyRun(deps, completed, { ...message, body });
+        }
+        expect(sent).not.toHaveBeenCalled();
+        expect(publish).not.toHaveBeenCalled();
+        expect(deps.jobs.enqueue).not.toHaveBeenCalled();
+        const receipts =
+          await system.$queryRaw`SELECT source_kind,gate_reason,exit_bot_id FROM torchling_governance.a_proactive_digest_queue
+          WHERE org_id=${org} AND tier='L1' ORDER BY source_kind,gate_reason`;
+        expect(receipts).toEqual([
+          ...[1, 2].map(() => ({
+            source_kind: "routine_digest",
+            gate_reason: "buffered_quiet_hours",
+            exit_bot_id: botId,
+          })),
+          {
+            source_kind: "routine_digest",
+            gate_reason: "suppressed_daily_cap",
+            exit_bot_id: botId,
+          },
+          { source_kind: "stale_task", gate_reason: "buffered_quiet_hours", exit_bot_id: botId },
+        ]);
+        const merge = createWorkerBriefingReconciler(system, (tx, card) =>
+          persistHomeCard(deps, tx, card, "completion"),
+        );
+        expect(await merge(new Date("2026-01-11T00:31Z"))).toBe(0);
+        const broken = createWorkerBriefingReconciler(system, async (tx, card) => {
+          await persistHomeCard(deps, tx, card, "completion");
+          throw Error("rollback card");
+        });
+        await expect(broken(new Date("2026-01-12T00:30Z"))).rejects.toThrow("rollback card");
+        expect(publish).not.toHaveBeenCalled();
+        const late = new Date("2026-01-12T00:31Z");
+        vi.setSystemTime(late);
+        expect((await Promise.all([merge(late), merge(late)])).sort()).toEqual([0, 1]);
+        // A writer sampled the clock during the morning slot, but waited for
+        // the recipient lock until after that card had committed.
+        vi.setSystemTime(new Date("2026-01-12T00:30:45Z"));
+        await notifyRun(deps, run, { ...message, body: "Late arrival" });
+        expect(await merge(new Date("2026-01-12T01:00Z"))).toBe(0);
+        const cards = await system.message.findMany({
+          where: { threadId: identity.threadId, clientNonce: { startsWith: "digest:" } },
+        });
+        expect(cards).toHaveLength(1);
+        for (const line of ["早报", "Analysts", "First", "Second", "Review lease"])
+          expect(JSON.stringify(cards[0]?.blocks)).toContain(line);
+        expect(JSON.stringify(cards[0]?.blocks)).not.toContain("Third");
+        expect(sent).toHaveBeenCalledOnce();
+        expect(publish).toHaveBeenCalledWith(
+          userId,
+          expect.objectContaining({ threadId: identity.threadId, botId }),
+        );
+        const evening = new Date("2026-01-12T10:31Z");
+        vi.setSystemTime(evening);
+        expect(await merge(evening)).toBe(1);
+        expect(await merge(new Date("2026-01-12T11:00Z"))).toBe(0);
+        expect(publish).toHaveBeenLastCalledWith(
+          userId,
+          expect.objectContaining({ body: expect.stringContaining("Late arrival") }),
+        );
+        vi.setSystemTime(new Date("2026-01-12T15:00Z"));
+        const source = await system.message.create({
+          data: {
+            threadId: seat.threadId,
+            seq: 0,
+            role: "user",
+            blocks: [
+              {
+                kind: "bot_message_received",
+                fromBotId: leader.botId,
+                fromBotName: "Lead",
+                text: "test",
+                hop: 10,
+              },
+            ],
+          },
+        });
+        await system.run.update({ where: { id: run.id }, data: { sourceMessageId: source.id } });
+        const attempt = () =>
+          messageBot(
+            deps,
+            { ...run, sourceMessageId: source.id },
+            { id: seat.botId, name: "Analyst" },
+            { bot_id: leader.botId, message: "again" },
+          );
+        const results = await Promise.all([attempt(), attempt()]);
+        expect(results.every((result) => !result.ok)).toBe(true);
+        expect(
+          await system.message.count({
+            where: { threadId: leader.threadId, clientNonce: { startsWith: "hop:" } },
+          }),
+        ).toBe(1);
+        expect(publish).toHaveBeenCalledTimes(3);
+        expect(publish).toHaveBeenLastCalledWith(
+          userId,
+          expect.objectContaining({ kind: "help", threadId: leader.threadId, botId: leader.botId }),
+        );
+        for (const kind of ["takeover", "help"] as const)
+          await notifyRun(deps, run, { ...message, kind });
+        expect(sent).toHaveBeenCalledTimes(5);
+        expect(publish).toHaveBeenLastCalledWith(
+          userId,
+          expect.objectContaining({ kind: "help", threadId: seat.threadId, botId: leader.botId }),
+        );
+        expect(
+          await system.$queryRaw`SELECT source_kind FROM torchling_governance.a_proactive_digest_queue WHERE org_id=${org} AND tier='L2' AND status='dispatched' ORDER BY source_kind`,
+        ).toEqual(
+          ["decision_l2", "hop_exhausted_l2", "takeover_l2"].map((source_kind) => ({
+            source_kind,
+          })),
+        );
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllEnvs();
+        await system.scratchpadItem.delete({ where: { id: stale.id } });
+        await system.$executeRaw`DELETE FROM torchling_governance.a_proactive_digest_queue WHERE org_id=${org}`;
+        await system.$executeRaw`DELETE FROM torchling_governance.personal_workspaces WHERE org=${org}`;
+        await system.$executeRaw`DELETE FROM torchling_governance.ai_org_members WHERE ai_org=${team}::uuid`;
+        await system.$executeRaw`DELETE FROM torchling_governance.ai_organizations WHERE id=${team}::uuid`;
+        await system.space.delete({ where: { id: team } });
+      }
+    });
+  }
 
   it("picks a group thread only while the group is live and the bot is in it", async () => {
     const { userId, spaceId, botId } = identity;
@@ -529,9 +875,9 @@ describePostgres("routine tick prompt and model consistency (PostgreSQL)", () =>
     await expect(sent).rejects.toBeInstanceOf(SpaceDeletionInProgressError);
   });
 
-  function testExecutor(enqueued: string[] = []) {
+  function testExecutor(enqueued: string[] = [], prisma = system) {
     return createRunExecutor({
-      prisma: system,
+      prisma,
       jobs: {
         enqueue: async (job: { name: string }) => {
           enqueued.push(job.name);

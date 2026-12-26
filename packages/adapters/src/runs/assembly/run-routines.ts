@@ -14,16 +14,21 @@ import {
   isOneShotRoutineCrons,
   nextRoutineRunDateAcross,
 } from "@rakazo/core";
+import type { Prisma } from "@rakazo/db";
 import {
   accountDeactivated,
+  companyWorkspaceOrg,
   homeThreadInclude,
   homeThreadOf,
   isUniqueViolation,
+  runAsSystemInTransaction,
   SpaceDeletionInProgressError,
   spaceTakesWork,
 } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { routineRunModelPin } from "../../models/model-selection.js";
+import { proactiveClient } from "../../proactive/briefing-digest.js";
+import { admitProactiveRun, gateProactiveDelivery } from "../../proactive/proactive-gate.js";
 import { protectedComputerLifecycleRefusal } from "../../providers/computer/desktop/desktop-command-guard.js";
 import { findPendingRoutineTick, routineTimerNonce } from "../../routines/routine-coalescing.js";
 import {
@@ -142,6 +147,54 @@ function nextScheduledRunAt(
     : nextRoutineRunDateAcross(routine.crons, scheduledAt, new Date(Date.now()), routine.timezone);
 }
 
+// Called only after claiming the occurrence. The gate shares its transaction,
+// so a racing wakeup cannot consume an extra opening or lose a one-shot.
+async function admitRoutine(
+  tx: Prisma.TransactionClient,
+  routine: {
+    id: string;
+    userId: string;
+    spaceId: string;
+    botId: string;
+    name: string;
+    crons: string[];
+    notify: boolean;
+  },
+  occurrence: string,
+) {
+  const org = companyWorkspaceOrg();
+  if (!org) return true;
+  return runAsSystemInTransaction(
+    tx,
+    "check the claimed routine against its owner's proactive limits",
+    async () => {
+      const client = proactiveClient(tx);
+      const actor = {
+        org,
+        userId: routine.userId,
+        spaceId: routine.spaceId,
+        sourceBotId: routine.botId,
+        refId: routine.id,
+        refKind: "routine",
+        now: new Date(),
+      };
+      const admission = await admitProactiveRun(client, { ...actor, trigger: "routine" });
+      if (admission.admitted) return true;
+      if (admission.reason === "quiet_hours" && routine.notify) {
+        const once = isOneShotRoutineCrons(routine.crons);
+        await gateProactiveDelivery(client, {
+          ...actor,
+          source: once ? "followup_reminder" : "routine_digest",
+          dedupeKey: JSON.stringify(["routine", routine.id, occurrence]),
+          title: routine.name,
+          summary: once ? "跟进提醒已到期" : "勿扰时段已跳过本次例行",
+        });
+      }
+      return false;
+    },
+  );
+}
+
 export async function wakeRoutine(deps: ExecutorDeps, routineId: string, scheduledFor: string) {
   const scheduledAt = new Date(scheduledFor);
   if (!Number.isFinite(scheduledAt.getTime())) return;
@@ -232,6 +285,7 @@ export async function wakeRoutine(deps: ExecutorDeps, routineId: string, schedul
       where: {
         id: routine.id,
         userId: routine.userId,
+        botId: routine.botId,
         active: true,
         nextRunAt: scheduledAt,
         endsAt: routine.endsAt,
@@ -265,9 +319,19 @@ export async function wakeRoutine(deps: ExecutorDeps, routineId: string, schedul
     // the already-loaded list.
     const current = await tx.routine.findUnique({
       where: { id: routine.id },
-      select: { prompt: true, modelProvider: true, modelId: true, thinkingLevel: true },
+      select: {
+        prompt: true,
+        modelProvider: true,
+        modelId: true,
+        thinkingLevel: true,
+        name: true,
+        notify: true,
+        crons: true,
+      },
     });
     if (!current) return null;
+    if (!(await admitRoutine(tx, { ...routine, ...current }, scheduledAt.toISOString())))
+      return "skipped" as const;
     const routinePrompt =
       expandSkillReferencesInPrompt(current.prompt, skillRecords) +
       (watchTick?.run ? watchTick.note : "");
@@ -419,6 +483,11 @@ export async function retryRoutineRun(deps: ExecutorDeps, runId: string) {
       active: true,
       crons: true,
       nextRunAt: true,
+      id: true,
+      name: true,
+      notify: true,
+      botId: true,
+      spaceId: true,
       userId: true,
       bot: { select: { archivedAt: true } },
       space: { select: { deletingAt: true, pausedAt: true } },
@@ -498,6 +567,7 @@ export async function retryRoutineRun(deps: ExecutorDeps, runId: string) {
         select: { id: true },
       });
       if (!targetThread) return null;
+      if (!(await admitRoutine(tx, routine, failed.id))) return null;
       const retryTask = await tx.task.create({
         data: {
           spaceId: failed.spaceId,

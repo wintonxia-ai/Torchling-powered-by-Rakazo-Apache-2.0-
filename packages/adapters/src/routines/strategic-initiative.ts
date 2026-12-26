@@ -2,6 +2,7 @@ import type { JobPublisher } from "@rakazo/adapter-kit";
 import { ACTIVE_RUN_STATUSES, computerUsingRuns, ONCE_ROUTINE_CRON } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
 import {
+  companyWorkspaceOrg,
   homeThreadOf,
   homeThreadSelect,
   isUniqueViolation,
@@ -10,6 +11,13 @@ import {
   THREAD_LOCK_TRANSACTION_OPTIONS,
 } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
+import { proactiveClient } from "../proactive/briefing-digest.js";
+import {
+  admitProactiveRun,
+  gateProactiveDelivery,
+  resolveProactiveExit,
+} from "../proactive/proactive-gate.js";
+import { proactiveReady } from "../proactive/proactive-store.js";
 import { modelCreditBillingEnabled } from "../runs/turn/run-model.js";
 import { wakeRun } from "../runs/wakeups/wake-run.js";
 import { initiativePrompt } from "./strategic-initiative.prompt.js";
@@ -31,11 +39,42 @@ type StrategicBot = {
   name: string;
   threadId: string;
   scratchpadItems: Array<{
+    id: string;
     title: string;
     notes: string;
     updatedAt: Date;
   }>;
 };
+
+// The project register is FORCE-RLS and deliberately unreadable to workers.
+// SQL 54's owner function includes project and enterprise bots even when an
+// administrator has flipped dailyCheckIns back on.
+async function privateSource(
+  tx: Prisma.TransactionClient,
+  org: string,
+  bot: Pick<StrategicBot, "id" | "spaceId" | "userId">,
+) {
+  const client = proactiveClient(tx);
+  if (!(await proactiveReady(client))) return false;
+  const [registry] = await tx.$queryRaw<{ available: boolean; projects: boolean }[]>`
+    SELECT to_regprocedure('torchling_governance.enterprise_owned_bot_ids(text)') IS NOT NULL AS available,
+    to_regclass('torchling_governance.a_project_public_bots') IS NOT NULL AS projects`;
+  if (registry?.available) {
+    const [row] = await tx.$queryRaw<{ owned: boolean }[]>`
+      SELECT ${bot.id} = ANY(torchling_governance.enterprise_owned_bot_ids(${bot.userId})) AS owned`;
+    if (row?.owned !== false) return false;
+  } else if (registry?.projects) return false;
+  return (
+    (
+      await resolveProactiveExit(client, {
+        org,
+        sourceBotId: bot.id,
+        spaceId: bot.spaceId,
+        userId: bot.userId,
+      })
+    )?.private_source === true
+  );
+}
 
 /** A follow-up covers its item until it fires and for a day after, like a check-in. */
 function pendingFollowUps(now: Date): Prisma.RoutineWhereInput {
@@ -78,6 +117,8 @@ export async function parkForgottenOpenWork(deps: {
       },
       select: {
         id: true,
+        userId: true,
+        spaceId: true,
         routines: { where: pendingFollowUps(deps.now), select: { id: true } },
       },
       orderBy: { id: "asc" },
@@ -86,6 +127,8 @@ export async function parkForgottenOpenWork(deps: {
     if (bots.length === 0) return parked;
     cursor = bots[bots.length - 1]!.id;
     for (const bot of bots) {
+      const org = companyWorkspaceOrg();
+      if (org && !(await privateSource(deps.prisma, org, bot))) continue;
       // The age, coverage and the bot's settings are part of the write, so an item touched or a
       // bot switched off since the read is left alone.
       const { count } = await deps.prisma.scratchpadItem.updateMany({
@@ -207,7 +250,7 @@ export async function reconcileStrategicInitiatives(deps: {
             status: "open",
             updatedAt: { lte: new Date(deps.now.getTime() - STALE_SCRATCHPAD_ITEM_MS) },
           },
-          select: { title: true, notes: true, updatedAt: true },
+          select: { id: true, title: true, notes: true, updatedAt: true },
           orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
           take: MAX_STALE_ITEMS_SCANNED,
         },
@@ -307,6 +350,37 @@ async function queueStrategicInitiativeRun(
         select: { id: true },
       });
       if (existing) return null;
+      const org = companyWorkspaceOrg();
+      if (org) {
+        if (!(await privateSource(tx, org, bot))) return null;
+        const client = proactiveClient(tx);
+        const item = bot.scratchpadItems[0]!;
+        const actor = {
+          org,
+          userId: bot.userId,
+          sourceBotId: bot.id,
+          spaceId: bot.spaceId,
+          now,
+          refKind: "scratchpad",
+          refId: item.id,
+        };
+        const admission = await admitProactiveRun(client, {
+          ...actor,
+          trigger: "strategic-initiative",
+        });
+        if (!admission.admitted) {
+          if (admission.reason === "quiet_hours") {
+            await gateProactiveDelivery(client, {
+              ...actor,
+              source: "stale_task",
+              title: bot.name,
+              summary: bot.scratchpadItems.map((row) => row.title).join("、"),
+              dedupeKey: JSON.stringify(["stale", bot.id, item.id, item.updatedAt]),
+            });
+          }
+          return null;
+        }
+      }
       const task = await tx.task.create({
         data: {
           spaceId: bot.spaceId,

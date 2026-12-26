@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { turnOperationKind } from "../runs/turn/run-turn.js";
 import { acpOneShot } from "../runtime/acp/acp-runtime.js";
-import { briefingText } from "./briefing-digest.js";
+import { briefingSlot, briefingText } from "./briefing-digest.js";
 
 it("merges related rows under one heading without a model", () => {
   const text = briefingText(
@@ -27,4 +27,15 @@ it("uses one attribution for runtime and streamed usage without changing manual 
   expect(turnOperationKind({ trigger: "user" })).toBe("answer");
   expect(turnOperationKind({ trigger: "user" }, "retrieval")).toBe("retrieval");
   expect(turnOperationKind({ trigger: "helper" })).toBe("subagent");
+});
+
+it("keeps one stable slot through restarts and switches to the latest due slot", () => {
+  const at = (hours: number, minutes: number) => briefingSlot(hours * 60 + minutes, 510, 1110);
+  expect(at(8, 29)).toBeNull();
+  expect(at(8, 30)).toBe(510);
+  expect(at(8, 31)).toBe(510);
+  expect(at(18, 29)).toBe(510);
+  expect(at(18, 30)).toBe(1110);
+  expect(at(19, 1)).toBe(1110);
+  expect(at(0, 0)).toBeNull();
 });

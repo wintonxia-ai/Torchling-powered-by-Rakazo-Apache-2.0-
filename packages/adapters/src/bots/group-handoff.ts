@@ -20,13 +20,15 @@ import {
   THREAD_LOCK_TRANSACTION_OPTIONS,
   touchGroupUpdatedAt,
 } from "@rakazo/db";
+import { bestEffort } from "@rakazo/logging";
+import { escalateBotChain } from "../messaging/bot-messages.js";
 import { runLeaseFor } from "../runs/assembly/run-messages.js";
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
 import { wakeRun } from "../runs/wakeups/wake-run.js";
 
 /** Shared entry for the single-recipient tool and explicit parallel batches. */
 export async function delegateGroupTasks(
-  deps: Pick<ExecutorDeps, "prisma" | "events" | "jobs" | "runLease">,
+  deps: Pick<ExecutorDeps, "prisma" | "events" | "jobs" | "runLease" | "notifications">,
   run: {
     id: string;
     spaceId: string;
@@ -172,6 +174,7 @@ export async function delegateGroupTasks(
     const hop = nextBotMessageHop(sourceHandoff?.hop ?? botMessageContext(sourceBlocks)?.hop);
     if (botMessageHopExhausted(hop)) {
       return {
+        exhausted: true,
         error:
           "group handoff limit reached for this chain; finish the current stage in the shared thread instead",
       } as const;
@@ -254,7 +257,12 @@ export async function delegateGroupTasks(
       groupName: group.name,
     } as const;
   }, THREAD_LOCK_TRANSACTION_OPTIONS);
-  if ("error" in committed) return committed;
+  if ("error" in committed) {
+    // Release group/thread locks before taking the owner's advisory lock.
+    if ("exhausted" in committed)
+      await bestEffort("group hop escalation", escalateBotChain(deps, run));
+    return { error: committed.error } as const;
+  }
   await Promise.all(committed.runIds.map((id) => wakeRun(deps.jobs, id)));
   await deps.events.notify(committed.threadId, committed.eventSeq);
   return {
