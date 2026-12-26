@@ -12,6 +12,7 @@ vi.mock("../../tools/builtin-skills.prompt.js", async (original) => ({
 import { agentConnectionTools } from "../../tools/builtin.tool-definition.js";
 import {
   BUILTIN_AGENT_TOOL_NAMES,
+  followUpsOffered,
   selectBuiltinToolsForRun,
   unavailableBuiltinToolReasons,
 } from "./run-tool-selection.js";
@@ -143,6 +144,44 @@ describe("unavailableBuiltinToolReasons", () => {
 });
 
 describe("selectBuiltinToolsForRun", () => {
+  it("stops offering legacy tools in company runs and requires all five follow-up tools", () => {
+    const names = (trigger: string) =>
+      selectBuiltinToolsForRun({
+        groupId: null,
+        trigger,
+        graphicalToolsAllowed: false,
+        semanticMemoryEnabled: false,
+        messagingChannelRun: false,
+      });
+    const old = names("user");
+    expect(old.filter((t) => t.name.startsWith("scratchpad_"))).toHaveLength(5);
+    expect(followUpsOffered(old, true, "user")).toBe(true);
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+    for (const trigger of ["user", "routine", "helper", "follow_up", "created"]) {
+      expect(names(trigger).filter((t) => t.name.startsWith("scratchpad_"))).toEqual([]);
+    }
+    expect(followUpsOffered(old, true, "user")).toBe(false);
+    const tools = [
+      "torchling_task_create",
+      "torchling_task_update",
+      "torchling_task_complete",
+      "schedule_create",
+      "schedule_cancel",
+    ].map((name) => ({ name }));
+    expect(followUpsOffered(tools, true, "user")).toBe(true);
+    expect(followUpsOffered(tools, true, "follow_up")).toBe(true);
+    expect(followUpsOffered(tools, true, "routine")).toBe(false);
+    expect(followUpsOffered(tools, false, "user")).toBe(false);
+    for (const tool of tools)
+      expect(
+        followUpsOffered(
+          tools.filter((t) => t !== tool),
+          true,
+          "user",
+        ),
+      ).toBe(false);
+  });
   it("offers structured decisions only with one active order in an eligible native thread", () => {
     const offered = (workOrderBound?: boolean, groupId: string | null = null) =>
       selectBuiltinToolsForRun({

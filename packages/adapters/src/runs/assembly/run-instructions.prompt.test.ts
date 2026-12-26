@@ -1,5 +1,39 @@
-import { describe, expect, it } from "vitest";
-import { connectedPluginsInstruction, taughtSkillsInstruction } from "./run-instructions.prompt.js";
+import { describe, expect, it, vi } from "vitest";
+import { TASK_CATALOG_GUIDANCE } from "../../tasks/task-catalog.prompt.js";
+import {
+  connectedPluginsInstruction,
+  currentTurnDataPrompt,
+  taughtSkillsInstruction,
+  userTurnInstructions,
+} from "./run-instructions.prompt.js";
+
+it("switches both the task catalog and current-turn instructions, including reminder linkage", () => {
+  const prompt = (followUpsOffered: boolean) =>
+    userTurnInstructions({
+      taskCatalogInstruction: TASK_CATALOG_GUIDANCE,
+      currentTurnDataInPrompt: true,
+      followUpsOffered,
+    } as never).join("\n");
+  expect(currentTurnDataPrompt("memory", "legacy")).toContain('"openScratchpad":"legacy"');
+  expect(prompt(true)).toContain("scratchpad_add");
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+  expect(currentTurnDataPrompt("memory", "tasks")).toContain('"openTasks":"tasks"');
+  const text = prompt(true);
+  expect(text).not.toMatch(/scratchpad|open work|活事本/i);
+  for (const step of [
+    "torchling_task_create",
+    "torchling_task_update",
+    "torchling_task_complete",
+    "schedule_create",
+    "schedule_cancel",
+    "followupRoutineId",
+    "runAt",
+    "statusNote",
+  ])
+    expect(text).toContain(step);
+  expect(prompt(false)).not.toContain("followupRoutineId");
+});
 
 describe("connectedPluginsInstruction", () => {
   it("names each connected plugin and points at its own tools", () => {

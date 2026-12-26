@@ -46,6 +46,7 @@ import {
 } from "../../tools/schedule-tools.js";
 import { SKILL_TOOL_NAMES } from "../../tools/skill-tools.js";
 import type { RunRecords } from "../assembly/run-assembly-records.js";
+import { withTaskFollowUp } from "../assembly/run-instructions.prompt.js";
 import type { RunHold } from "../lifecycle/run-attempt.js";
 import {
   backgroundRunToolUnavailableReason,
@@ -88,7 +89,16 @@ export async function selectNativeTools(
     !(await privateMain(deps.prisma, run))
   )
     return [];
-  return nativeTools.filter((t) => !bot.disabledBuiltinTools.includes(t.name));
+  const offered = nativeTools.filter((t) => !bot.disabledBuiltinTools.includes(t.name));
+  const disabled = disabledBuiltinToolSet(bot.disabledBuiltinTools);
+  const schedules = [...SCHEDULE_TOOL_NAMES]
+    .filter((name) => !disabled.has(name))
+    .map((name) => ({ name }));
+  return companyWorkspaceOrg() &&
+    !deps.projectDraftTool &&
+    followUpsOffered([...offered, ...schedules], ownerStartedRun, run.trigger)
+    ? offered.map(withTaskFollowUp)
+    : offered;
 }
 export const READ_ONLY_AGENT_TOOLS = new Set([
   ...nativeReads,
@@ -336,6 +346,7 @@ export function selectBuiltinToolsForRun(options: {
   emailSend?: boolean;
 }) {
   if (options.strictTaskMode) return [];
+  const company = Boolean(companyWorkspaceOrg());
   const disabled = disabledBuiltinToolSet(options.disabledBuiltinTools);
   const ownerStartedRun = isOwnerStartedRun(
     options.trigger,
@@ -376,8 +387,9 @@ export function selectBuiltinToolsForRun(options: {
   ).filter(
     (tool) =>
       !disabled.has(tool.name) &&
+      !(company && tool.name.startsWith("scratchpad_")) &&
       (!["read_company_spec", "request_company_spec"].includes(tool.name) ||
-        (Boolean(companyWorkspaceOrg()) &&
+        (company &&
           options.trigger === "user" &&
           !options.groupId &&
           !options.messagingChannelRun)) &&
@@ -540,6 +552,13 @@ export function offeredFleetTools(tools: readonly { name: string }[]): string[] 
   return tools.map((tool) => tool.name).filter((name) => FLEET_TOOL_NAMES_SET.has(name));
 }
 
+const TASK_FOLLOW_UP_TOOL_NAMES = [
+  "torchling_task_create",
+  "torchling_task_update",
+  "torchling_task_complete",
+  "schedule_create",
+  "schedule_cancel",
+];
 const FOLLOW_UP_TOOL_NAMES = [
   "scratchpad_add",
   "scratchpad_complete",
@@ -560,7 +579,9 @@ export function followUpsOffered(
   return (
     ownerStartedRun &&
     trigger !== "routine" &&
-    FOLLOW_UP_TOOL_NAMES.every((name) => tools.some((tool) => tool.name === name))
+    (companyWorkspaceOrg() ? TASK_FOLLOW_UP_TOOL_NAMES : FOLLOW_UP_TOOL_NAMES).every((name) =>
+      tools.some((tool) => tool.name === name),
+    )
   );
 }
 

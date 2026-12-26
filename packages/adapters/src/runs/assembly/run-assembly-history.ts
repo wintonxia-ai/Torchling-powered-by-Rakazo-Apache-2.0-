@@ -31,6 +31,7 @@ import {
   neutralizeSpeakerLabels,
 } from "../../runtime/context/history-speakers.js";
 import { loadAgentScratchpadContext } from "../../runtime/context/scratchpad-context.js";
+import { loadAgentTaskLiveContext } from "../../runtime/context/task-live-context.js";
 import { sanitizeSensitiveText } from "../../runtime/pi/pi-runtime-errors.js";
 import { mapTurnTranscript, readTurnTranscript } from "../../runtime/pi/pi-runtime-transcript.js";
 import { skillReadResult } from "../../stage-a/intent/skill-read.js";
@@ -336,6 +337,16 @@ export async function loadTurnContext(
   // Memory, the scratchpad and tickets hold text other runs and members wrote, which a routine
   // with its owner's computer never reads.
   const savedContextHidden = nonOwnerChatRun || ownerComputerRoutine || !!parts.thread.startSeq;
+  const org = companyWorkspaceOrg();
+  const { conversationThread } = parts.records;
+  const hiddenTasks =
+    savedContextHidden ||
+    (org &&
+      (bot.userId !== run.userId ||
+        bot.id !== run.botId ||
+        conversationThread.groupId ||
+        conversationThread.externalConversationId ||
+        peerMessage));
   const { context, discoveredPromise, memoryScope, semanticMemory } = parts.connected;
   const { compactedHistory, threadContext } = parts.thread;
   let history = compactedHistory.history.map(
@@ -455,12 +466,18 @@ export async function loadTurnContext(
                 ? deps.localEmbedding
                 : undefined,
           }),
-      savedContextHidden
+      hiddenTasks
         ? Promise.resolve("")
-        : loadAgentScratchpadContext(deps, {
-            spaceId: run.spaceId,
-            botId: bot.id,
-          }),
+        : org
+          ? loadAgentTaskLiveContext(deps, {
+              spaceId: run.spaceId,
+              botId: bot.id,
+              userId: run.userId,
+            })
+          : loadAgentScratchpadContext(deps, {
+              spaceId: run.spaceId,
+              botId: bot.id,
+            }),
       savedContextHidden
         ? Promise.resolve(undefined)
         : loadAgentTicketContext(deps, {

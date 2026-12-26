@@ -260,7 +260,7 @@ function turn(
       stored.get(where.idempotencyKey) ?? null,
     findMany: async () => [],
     create: async ({ data }: { data: Row }) => {
-      const row = { ...data, id: "effect" + stored.size };
+      const row = { ...data, id: `effect${stored.size}` };
       stored.set(data.idempotencyKey, row);
       return { ...row };
     },
@@ -477,7 +477,6 @@ const reads = [
   "web_search",
   "web_fetch",
   "schedule_list",
-  "scratchpad_list",
   "recall_memory",
   "reflect_memory",
   "search_history",
@@ -497,10 +496,6 @@ const writes = [
   "save_memory",
   "forget_memory",
   "update_preferences",
-  "scratchpad_add",
-  "scratchpad_update",
-  "scratchpad_complete",
-  "scratchpad_remove",
   "space_write",
   "request_secret",
   "forget_secret",
@@ -616,13 +611,10 @@ it.each(["web_search", "web_fetch"])(
   },
 );
 const memo = { operations: [{ action: "add", content: "用户偏爱绿茶" }] };
-it("runs memory, scratchpad, retrieval and helper requests through the actual native handlers", async () => {
+it("runs memory, retrieval and helper requests through the actual native handlers", async () => {
   const f = turn();
   await f.execute(async (sent) => {
     expect(await sent.executeTool!("remember", memo, "save")).toMatchObject({ ok: true });
-    expect(await sent.executeTool!("scratchpad_add", { title: "备茶" }, "add")).toMatchObject({
-      item: { title: "备茶", botId: scope.botId },
-    });
     expect(await sent.executeTool!("recall_memory", { query: "饮料" }, "recall")).toMatchObject({
       ok: true,
     });
@@ -640,7 +632,23 @@ it("runs memory, scratchpad, retrieval and helper requests through the actual na
     expect.anything(),
   );
   expect(f.recall).toHaveBeenCalledOnce();
-  expect(f.client.scratchpadItem.create).toHaveBeenCalledOnce();
+});
+
+it("never mounts legacy task tools even when an older client supplies all five", async () => {
+  const legacy = builtinAgentTools.filter((t) => t.name.startsWith("scratchpad_"));
+  expect(legacy).toHaveLength(5);
+  const f = turn({
+    offered: [...tools.filter((t) => !t.name.startsWith("scratchpad_")), ...legacy],
+  });
+  await f.execute(async (sent) => {
+    expect(sent.tools.filter((t) => t.name.startsWith("scratchpad_"))).toEqual([]);
+    for (const tool of legacy) {
+      expect(isPersonalTool(tool.name)).toBe(false);
+      expect(await sent.executeTool!(tool.name, {}, "legacy")).toMatchObject({ code: "FORBIDDEN" });
+    }
+  });
+  expect(f.client.scratchpadItem.create).not.toHaveBeenCalled();
+  expect(isHelperRead("scratchpad_list")).toBe(false);
 });
 it.each(["space_read", "attachment_read", "file", "external_mail", "tainted"])(
   "pauses real memory and storage writes on %s",
@@ -752,7 +760,7 @@ it("admits only a read subset on a real helper thread, including against forged 
   const f = turn({ trigger: BACKGROUND_HELPER_TRIGGER, paired: true, text: "操作本机" });
   await f.execute(async (sent) => {
     const names = sent.tools.map((t) => t.name);
-    expect(names.sort()).toEqual(reads.slice(0, 8).sort());
+    expect(names.sort()).toEqual(reads.slice(0, 7).sort());
     expect(await sent.executeTool!("web_search", { query: "实时温度" }, "read")).toMatchObject({
       results: [{ title: "天气" }],
     });
@@ -876,7 +884,7 @@ for (const trigger of ["user", "follow_up"]) {
     ["torchling_schedule_create", newEvent],
     ["torchling_mail_draft", newDraft],
   ] as const)(
-    trigger + " private chat can read meeting records and still execute %s",
+    `${trigger} private chat can read meeting records and still execute %s`,
     async (name, args) => {
       const f = turn({ trigger });
       expect(f.ctx.source.meetingChat).toBe(true);
@@ -948,7 +956,7 @@ function nativeGateway() {
   vi.stubEnv("API_URL", "https://api.invalid");
   vi.stubEnv("ENCRYPTION_KEY", "test-only".repeat(6));
   const gateway = vi.fn(async (url: URL, init: RequestInit) => {
-    expect(String(url)).toBe("https://api.invalid" + nativePath);
+    expect(String(url)).toBe(`https://api.invalid${nativePath}`);
     expect(currentDbContext()).toEqual({
       kind: "tenant",
       spaceId: scope.spaceId,
@@ -1122,6 +1130,21 @@ function nativeScopeFixture(computerState: string | null, deniedPredicate?: stri
   };
 }
 
+it("retains the one-shot binding instructions through Stage A without changing effect classification", async () => {
+  const { select } = nativeScopeFixture(null);
+  const native = await select();
+  const f = turn({
+    offered: [...tools.filter((t) => !native.some((n) => n.name === t.name)), ...native],
+  });
+  await f.execute(async (sent) => {
+    expect(sent.tools.find((t) => t.name === "torchling_task_create")?.description).toContain(
+      "followupRoutineId",
+    );
+    expect(nativeWrites).toContain("torchling_goal_list");
+    expect(nativeReads).not.toContain("torchling_goal_list");
+  });
+});
+
 it.each(["suspended", "booting", "error", null])(
   "offers all six native tools for the private main without a usable computer (%s)",
   async (state) => {
@@ -1159,7 +1182,7 @@ for (const [name, args, write] of [
     ["API_URL", "file:///wrong"],
     ["API_URL", "https://someone@api.invalid"],
     ["API_URL", "mailto:other@example.invalid"],
-  ] as const)(name + " fails before claiming with invalid %s (%s)", async (key, value) => {
+  ] as const)(`${name} fails before claiming with invalid %s (%s)`, async (key, value) => {
     const f = turn();
     const gateway = nativeGateway();
     vi.stubEnv(key, value);
@@ -1183,7 +1206,7 @@ for (const [name, args, write] of [
     "missing receipt",
     "HTTP 503",
     "cancel",
-  ])(name + " handles %s with a settled effect and no retry", async (failure) => {
+  ])(`${name} handles %s with a settled effect and no retry`, async (failure) => {
     const f = turn();
     const caller = new AbortController();
     const cancelled = new Error("user cancelled");

@@ -2,9 +2,54 @@ import { officeSkillCatalog } from "@rakazo/db/stage-a";
 import { afterEach, expect, it, vi } from "vitest";
 import { skillReadResult } from "../../stage-a/intent/skill-read.js";
 import { historyReplaysOutsideContent } from "../turn/tool-step-calls.js";
-import { readThreadHistory } from "./run-assembly-history.js";
+import { loadTurnContext, readThreadHistory } from "./run-assembly-history.js";
 
 afterEach(() => vi.unstubAllEnvs());
+
+it("loads live tasks only in a visible enterprise owner turn and retains the normal fallback", async () => {
+  const tx = {
+    $executeRaw: vi.fn(),
+    $queryRaw: vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ allowed: true }])
+      .mockResolvedValueOnce([
+        { id: "q", source: "quick_work", status: "open", title: "核对账目", notes: "", total: 1 },
+      ])
+      .mockResolvedValueOnce([{ count: 0 }]),
+  };
+  const prisma = {
+    $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
+    steeringMessage: { findMany: async () => [] },
+    scratchpadItem: { findMany: vi.fn(async () => []), count: vi.fn(async () => 1) },
+  };
+  const run = { trigger: "user", userId: "owner", spaceId: "home", botId: "assistant" };
+  const load = async (groupId?: string, startSeq?: number) => {
+    const args = [
+      { run, runId: "run", deps: { prisma, memory: { read: async () => ({ documents: [] }) } } },
+      {
+        records: {
+          bot: { id: run.botId, userId: run.userId },
+          thread: { id: "thread" },
+          conversationThread: { groupId },
+          messages: [],
+          task: { prompt: "hello" },
+        },
+        connected: { context: {} },
+        thread: { startSeq, compactedHistory: { history: [] }, threadContext: {} },
+      },
+    ] as unknown as Parameters<typeof loadTurnContext>;
+    return (await loadTurnContext(...args)).scratchpadContext;
+  };
+  expect(await load()).toContain("<scratchpad_open>");
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+  expect(await load()).toContain("核对账目");
+  expect(await load("group")).toBe("");
+  expect(await load(undefined, 4)).toBe("");
+  expect(prisma.$transaction).toHaveBeenCalledOnce();
+  expect(prisma.scratchpadItem.findMany).toHaveBeenCalledOnce();
+});
 
 async function replay(
   tools: string[],

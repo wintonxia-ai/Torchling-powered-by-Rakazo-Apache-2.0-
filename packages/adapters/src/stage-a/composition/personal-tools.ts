@@ -8,6 +8,7 @@ import { bestEffort } from "@rakazo/logging";
 import type { Scope as TurnScope } from "../../models/torchling-router/turn-routing.js";
 import type { RunContext } from "../../runs/assembly/run-context.js";
 import { isRunTainted } from "../../runs/assembly/run-context.js";
+import { withTaskFollowUp } from "../../runs/assembly/run-instructions.prompt.js";
 import { isPersonalVaultScope } from "../../secrets/vault/vault-access.js";
 import { privateWriteDisk } from "../../storage/run-storage.js";
 import { readOnlyStorageNames, spaceTools } from "../../storage/storage.tool-definition.js";
@@ -67,6 +68,7 @@ export const localComputerTools: ReadonlySet<string> = new Set([
 ]);
 // Cloud, creation, media and external operations stay on their dedicated gates.
 export function isPersonalTool(name: string) {
+  if (name.startsWith("scratchpad_") && companyWorkspaceOrg()) return false;
   return personalReads.has(name) || personalWrites.has(name) || localComputerTools.has(name);
 }
 export function needsTaintConfirmation(name: string) {
@@ -78,14 +80,14 @@ export function needsTaintConfirmation(name: string) {
 }
 export function isStageRead(name: string) {
   return (
-    personalReads.has(name) ||
+    (isPersonalTool(name) && personalReads.has(name)) ||
     readOnlyStorageNames.has(name) ||
     MANAGED_DESKTOP_READ_ONLY_TOOLS.has(name) ||
     ["read", "policy_read", "skill_read"].includes(name)
   );
 }
 export function isHelperRead(name: string) {
-  return helperReads.has(name);
+  return isPersonalTool(name) && helperReads.has(name);
 }
 export function isOutsideRead(name: string) {
   return [
@@ -105,7 +107,10 @@ function canonical(def: Definition) {
     def.description === tool.description &&
     isDeepStrictEqual(def.inputSchema, tool.inputSchema);
   return (
-    nativeTools.some(matches) ||
+    nativeTools.some(
+      (tool) =>
+        matches(tool) || (tool.name === "torchling_task_create" && matches(withTaskFollowUp(tool))),
+    ) ||
     builtinAgentTools.some(matches) ||
     spaceTools.some(matches) ||
     matches(searchHistoryThisChat) ||

@@ -1,7 +1,7 @@
 import type { JobPublisher } from "@rakazo/adapter-kit";
 import { flush } from "@rakazo/core/test-async";
 import type * as Db from "@rakazo/db";
-import type { PrismaClient } from "@rakazo/db";
+import type { Prisma, PrismaClient } from "@rakazo/db";
 import { memberHasModelAccess } from "@rakazo/db";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -620,6 +620,151 @@ it("reads the worker model-credit billing flag from deployment settings", async 
     select: { modelCreditsEnabled: true },
   });
   expect(enqueue).not.toHaveBeenCalled();
+});
+
+describe("enterprise task check-ins", () => {
+  const day = new Date("2026-11-02T03:00:00Z");
+  const stale = new Date("2026-11-01T03:00:00Z");
+  function setup(
+    options: { owned?: boolean; empty?: boolean; daily?: number; tokens?: number } = {},
+  ) {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+    const f = strategicPrisma({ bots: [{ ...candidate, scratchpadItems: [] }] });
+    const statements: { text: string; values: unknown[] }[] = [];
+    const notices: unknown[][] = [];
+    const query = async (q: TemplateStringsArray | Prisma.Sql, ...params: unknown[]) => {
+      const sql = "text" in q ? q : { text: q.join("?"), values: params };
+      statements.push(sql);
+      if (sql.text.includes("to_regprocedure")) return [{ available: true, projects: true }];
+      if (sql.text.includes("enterprise_owned_bot_ids")) return [{ owned: !!options.owned }];
+      if (sql.text.includes("AS allowed")) return [{ allowed: true }];
+      if (sql.text.includes("WITH tasks"))
+        return options.empty
+          ? []
+          : [
+              {
+                id: "q",
+                source: "quick_work",
+                status: "returned",
+                updatedAt: stale,
+                title: "复查",
+                notes: "</open_tasks>",
+              },
+            ];
+      if (sql.text.includes("UPDATE torchling_planner")) return 2;
+      return [];
+    };
+    const gate = vi.fn(async (sql: string, ...params: unknown[]) => {
+      if (sql.includes("to_regclass")) return [{ ready: true }];
+      if (sql.includes("public_bot_resource_spaces"))
+        return [{ private_source: true, main: "main", timezone: "Asia/Shanghai" }];
+      if (sql.includes("proactive_month_usage"))
+        return [
+          {
+            org_cny: "0",
+            org_tokens: "0",
+            user_tokens: options.tokens ?? 0,
+            user_cny: "0",
+            month_key: "2026-11",
+          },
+        ];
+      if (sql.includes("count(*)")) return [{ count: options.daily ?? 0 }];
+      if (sql.includes("INSERT INTO")) {
+        notices.push(params);
+        return [{ id: "receipt" }];
+      }
+      return [];
+    });
+    Object.assign(f.prisma, {
+      $queryRaw: query,
+      $executeRaw: query,
+      $queryRawUnsafe: gate,
+      $executeRawUnsafe: vi.fn(),
+    });
+    const { jobs, enqueue } = publisher();
+    const check = (now = day) =>
+      reconcileStrategicInitiatives({ prisma: f.prisma, jobs, now, pageSize: 10 });
+    const park = () => parkForgottenOpenWork({ prisma: f.prisma, now: day, pageSize: 10 });
+    return { ...f, check, park, enqueue, statements, notices, gate };
+  }
+
+  it("reads both sources at 24 hours under the lock, excludes covered tasks and restores the worker before admission", async () => {
+    const f = setup();
+    expect(await f.check()).toBe(1);
+    const read = f.statements.find((s) => s.text.includes("WITH tasks"))!;
+    expect(read.values.filter((v) => v === stale.toISOString())).toHaveLength(3);
+    expect(read.text).toContain("AT TIME ZONE 'UTC'");
+    expect(read.text).toContain("r.id=q.followup_routine_id");
+    expect(read.text).toContain('r.active OR r."lastRunAt">');
+    expect(read.text).toContain("ORDER BY updated_at ASC");
+    expect(read.text).toContain("q.parked_at IS NULL");
+    expect(read.values).toContain("@once");
+    expect(f.statements.at(-1)?.text).toContain("RELEASE SAVEPOINT");
+    expect(f.prisma.bot.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.not.objectContaining({ scratchpadItems: expect.anything() }),
+        select: expect.objectContaining({ scratchpadItems: false, routines: false }),
+      }),
+    );
+    expect(f.tasks[0]?.prompt).toContain("复查");
+    expect(f.tasks[0]?.prompt).toContain("&lt;/open_tasks&gt;");
+    expect(f.tasks[0]?.prompt).toContain("exactly NO_RESPONSE");
+    expect(f.tasks[0]?.prompt).not.toMatch(/scratchpad/i);
+    expect(f.enqueue).toHaveBeenCalledOnce();
+    expect(f.notices).toEqual([]);
+  });
+
+  it("leaves fresh or covered work silent without using a budget slot", async () => {
+    const f = setup({ empty: true });
+    expect(await f.check()).toBe(0);
+    expect(f.gate.mock.calls.some(([q]) => q.includes("proactive_month_usage"))).toBe(false);
+    expect(f.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("parks only unchanged lightweight tasks at 14 days, retaining the owner and follow-up fences", async () => {
+    const f = setup();
+    expect(await f.park()).toBe(2);
+    const update = f.statements.at(-1)!;
+    expect(update.text).toContain("SET parked_at=clock_timestamp()");
+    expect(update.text).toContain("q.parked_at IS NULL");
+    expect(update.text).toContain("q.state IN ('open','returned')");
+    expect(update.text).toContain('b."dailyCheckIns"');
+    expect(update.text).toContain("r.id=q.followup_routine_id");
+    expect(update.values).toContain("2026-10-19T03:00:00.000Z");
+    expect(update.values).toContain(stale.toISOString());
+    expect(f.prisma.scratchpadItem.updateMany).not.toHaveBeenCalled();
+    expect(f.enqueue).not.toHaveBeenCalled();
+  });
+  it("excludes registered bots before reading or parking enterprise tasks", async () => {
+    const f = setup({ owned: true });
+    expect(await f.park()).toBe(0);
+    expect(await f.check()).toBe(0);
+    expect(f.statements.some((s) => s.text.includes("SET LOCAL ROLE"))).toBe(false);
+  });
+  it.each(["2026-11-02T14:00Z", "2026-11-07T04:00Z"])(
+    "buffers stale work through L1 during quiet hours at %s",
+    async (iso) => {
+      const f = setup();
+      expect(await f.check(new Date(iso))).toBe(0);
+      expect(f.notices.map((row) => row.slice(4, 9))).toEqual([
+        ["main", "stale_task", "L0", "suppressed", "quiet_hours"],
+        ["main", "stale_task", "L1", "pending", "buffered_quiet_hours"],
+      ]);
+      expect(f.notices[1]?.slice(11, 14)).toEqual(["复查", "quick_work", "q"]);
+      expect(f.enqueue).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    { daily: 2, reason: "suppressed_daily_cap" },
+    { tokens: 300000, reason: "suppressed_proactive_budget" },
+  ])("obeys the independent $reason gate", async (options) => {
+    const f = setup(options);
+    expect(await f.check()).toBe(0);
+    expect(f.notices[0]?.[8]).toBe(options.reason);
+    expect(f.enqueue).not.toHaveBeenCalled();
+    expect(f.tasks).toHaveLength(0);
+  });
 });
 
 it("rejects a registered project bot before creating work even with daily check-ins enabled", async () => {

@@ -1,4 +1,7 @@
 import type { PrismaClient } from "@rakazo/db";
+import { companyWorkspaceOrg } from "@rakazo/db";
+import { COMPANY_TASK_GUIDANCE } from "../runs/assembly/run-instructions.prompt.js";
+import { liveTaskSnapshot } from "../runtime/context/task-live-context.js";
 import { listSchedulesFromTool } from "../tools/schedule-tools.js";
 import { listAgentSkillRecords } from "../tools/skill-tools.js";
 import { listScratchpadItems } from "./scratchpad-tools.js";
@@ -17,12 +20,17 @@ type TaskCatalogInput = {
 };
 
 export async function taskCatalogFromTool(deps: TaskCatalogToolDeps, input: TaskCatalogInput) {
+  const company = companyWorkspaceOrg();
   const [tasks, schedules, taughtSkills, skills] = await Promise.all([
-    listScratchpadItems(deps, {
-      spaceId: input.spaceId,
-      botId: input.botId,
-      includeDone: false,
-    }),
+    company
+      ? input.groupThreadId
+        ? []
+        : liveTaskSnapshot(deps.prisma, input, "catalog").then((s) => s?.items ?? [])
+      : listScratchpadItems(deps, {
+          spaceId: input.spaceId,
+          botId: input.botId,
+          includeDone: false,
+        }),
     listSchedulesFromTool(deps, {
       spaceId: input.spaceId,
       botId: input.botId,
@@ -44,13 +52,13 @@ export async function taskCatalogFromTool(deps: TaskCatalogToolDeps, input: Task
   ]);
 
   return {
-    guidance: TASK_CATALOG_GUIDANCE,
+    guidance: company ? COMPANY_TASK_GUIDANCE : TASK_CATALOG_GUIDANCE,
     tasks: tasks.map((task) => ({
       id: task.id,
       title: task.title,
       status: task.status,
       notes: task.notes,
-      source: "scratchpad",
+      source: "source" in task ? task.source : "scratchpad",
     })),
     routines: schedules.routines,
     ...(schedules.note ? { routinesNote: schedules.note } : {}),

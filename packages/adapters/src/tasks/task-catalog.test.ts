@@ -3,6 +3,50 @@ import { taskCatalogFromTool } from "./task-catalog.js";
 import { TASK_CATALOG_GUIDANCE } from "./task-catalog.prompt.js";
 
 describe("task catalog", () => {
+  it("uses only tenant-scoped task results, keeps parked entries and hides private tasks in groups", async () => {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+    const rows = [
+      {
+        source: "quick_work",
+        status: "parked",
+        id: "q",
+        title: "预算",
+        notes: "user@example.test",
+      },
+      { source: "work_orders", status: "returned", id: "w", title: "审核", notes: "重核" },
+    ];
+    const tx = {
+      $executeRaw: vi.fn(),
+      $queryRaw: vi.fn(async (query: TemplateStringsArray | { text: string }) => {
+        const text = "text" in query ? query.text : query.join("");
+        if (text.includes("AS allowed")) return [{ allowed: true }];
+        if (text.includes("WITH tasks")) return rows;
+        return [];
+      }),
+    };
+    const prisma = {
+      $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
+      scratchpadItem: { findMany: vi.fn() },
+      routine: { findMany: async () => [] },
+      taughtSkill: { findMany: async () => [] },
+      space: { findFirst: async () => null },
+      agentSkill: { findMany: async () => [] },
+    };
+    const deps = { prisma: prisma as never };
+    const user = { spaceId: "home", userId: "owner", botId: "assistant" };
+    const result = await taskCatalogFromTool(deps, user);
+    expect(result.guidance).not.toMatch(/scratchpad|open work/i);
+    expect(result.tasks).toEqual([
+      { ...rows[0], notes: expect.not.stringContaining("example.test") },
+      rows[1],
+    ]);
+    expect((await taskCatalogFromTool(deps, { ...user, groupThreadId: "group" })).tasks).toEqual(
+      [],
+    );
+    expect(tx.$executeRaw).toHaveBeenCalledExactlyOnceWith(["SET LOCAL ROLE rakazo_app"]);
+    expect(prisma.scratchpadItem.findMany).not.toHaveBeenCalled();
+  });
   it("returns the bot's saved work records", async () => {
     const prisma = {
       scratchpadItem: {
