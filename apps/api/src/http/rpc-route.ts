@@ -149,6 +149,11 @@ export function mountRpcRoute(
     if (response.status === 403) forbidden(diagnostic.reasonCode ?? "PROCEDURE_FORBIDDEN");
     if (file && actor && response.ok) return artifactResponse(c.req.raw, actor, file);
     const reply = c.newResponse(response.body, response);
+    if (reply.headers.get("content-type")?.toLowerCase().includes("text/event-stream")) {
+      // Prevent Nginx/Caddy and intermediary proxies from buffering or transforming SSE chunks.
+      reply.headers.set("X-Accel-Buffering", "no");
+      reply.headers.set("Cache-Control", "private, no-store, no-transform");
+    }
     if (requestHitDatabaseOutage())
       reply.headers.set("Retry-After", String(DATABASE_RETRY_AFTER_SECONDS));
     // A signed-in request that went through reached the database, so any outage is over.

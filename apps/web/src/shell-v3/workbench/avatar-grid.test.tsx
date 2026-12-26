@@ -224,3 +224,61 @@ it("places collapsible enterprise public bots at the top and deduplicates overla
   await render("资产包", mergedRoster, main);
   expect(host.querySelectorAll('[data-bot="pub-only"]')).toHaveLength(1);
 });
+
+it("W4B-A-UX-01 renders enterprise public bots as a single-column row list with full role names while keeping grids for other groups", async () => {
+  const longPublicBot: Card = {
+    ...main,
+    mode: "public",
+    botId: "nexus-parking",
+    name: "NexusOne 行政物业与园区综合服务专员",
+    workspace: "企业公共 Bot",
+    spaceId: "",
+    label: "公共 Bot",
+    leader: false,
+    assignmentId: null,
+  };
+  const longSupervisedPublicBot: Card = {
+    ...service,
+    botId: "nexus-finance",
+    name: "NexusOne 财务报销与预算审核专员",
+  };
+  const nextRoster: Roster = {
+    ...roster,
+    publicBots: [
+      {
+        ...longPublicBot,
+        botId: longSupervisedPublicBot.botId,
+        name: longSupervisedPublicBot.name,
+      },
+      longPublicBot,
+    ],
+    supervision: [longSupervisedPublicBot],
+  };
+
+  await render("", nextRoster, main);
+
+  const publicList = host.querySelector('[data-testid="public-bots-list"]')!;
+  expect(publicList).toBeTruthy();
+  expect(publicList.className).toContain("flex-col");
+  expect(publicList.className).not.toContain("grid");
+
+  const pubRow = publicList.querySelector('[data-bot="nexus-parking"]')!;
+  expect(pubRow.className).toContain("items-center");
+  expect(pubRow.className).not.toContain("flex-col");
+  const titleSpan = pubRow.querySelector<HTMLElement>(
+    '[title="NexusOne 行政物业与园区综合服务专员"]',
+  )!;
+  expect(titleSpan.textContent).toBe("NexusOne 行政物业与园区综合服务专员");
+  expect(titleSpan.className).toContain("min-w-0");
+  expect(titleSpan.className).toContain("flex-1");
+  expect(titleSpan.className).toContain("truncate");
+
+  const supervisedBadge = publicList.querySelector(
+    '[data-bot="nexus-finance"] [data-testid="supervision-badge"]',
+  )!;
+  expect(supervisedBadge.textContent).toBe("监管");
+  expect(supervisedBadge.className).toContain("shrink-0");
+
+  const personalSection = host.querySelector('section[aria-label="小林的私人空间"]')!;
+  expect(personalSection.querySelector("div.grid")).toBeTruthy();
+});

@@ -3,6 +3,7 @@ import { ArrowUpRight, Pencil } from "lucide-react";
 import type { ComponentProps, FormEvent } from "react";
 import { useState } from "react";
 import { useSave } from "../../../lib/query/query";
+import { sanitizePublicBotText } from "../../../shell-v3/workbench/public-bot-details";
 import { BotEnterpriseStandard } from "../../settings/EnterpriseStandardsSettings";
 
 export type PublicGuide = {
@@ -71,6 +72,9 @@ export function PublicBotGuide({
   }
   const example =
     guide.example || "我正在处理【事项】，希望得到【结果】。你能帮到哪一步？我需要先提供什么？";
+  const cleanDescription = sanitizePublicBotText(guide.description);
+  const cleanResponsibilities = sanitizePublicBotText(guide.responsibilities);
+  const cleanCollaboration = sanitizePublicBotText(guide.collaboration);
   return (
     <article aria-label="公共 Bot 岗位介绍" className="mx-auto w-full max-w-2xl px-5 py-8 sm:py-12">
       <header className="flex items-start justify-between gap-4">
@@ -139,9 +143,9 @@ export function PublicBotGuide({
         </form>
       ) : (
         <div className="mt-7 space-y-6">
-          {guide.description && (
+          {cleanDescription && (
             <p className="whitespace-pre-wrap break-words leading-7 text-muted-foreground">
-              {guide.description}
+              {cleanDescription}
             </p>
           )}
           <section className="border-t pt-5">
@@ -149,8 +153,8 @@ export function PublicBotGuide({
               哪些事情可以找我
             </SectionHeading>
             <p className="mt-2 whitespace-pre-wrap break-words leading-7">
-              {guide.responsibilities ||
-                (guide.description
+              {cleanResponsibilities ||
+                (cleanDescription
                   ? "可以从上面的岗位职责聊起，也可以先问我能帮你完成哪一步。"
                   : "这个岗位还没有填写职责说明。你可以先问我负责哪些事项。")}
             </p>
@@ -160,7 +164,7 @@ export function PublicBotGuide({
               怎么和我协作
             </SectionHeading>
             <p className="mt-2 whitespace-pre-wrap break-words leading-7">
-              {guide.collaboration ||
+              {cleanCollaboration ||
                 "先告诉我你要办的事、目前进展和希望拿到的结果。如果有截止时间，也请一起说明。"}
             </p>
           </section>

@@ -96,6 +96,7 @@ export const Transcript = memo(function Transcript({
   pendingReceipts,
   receipt,
   retryReceipt,
+  onStop,
   artifactTarget,
   spaceId,
   transcript,
@@ -145,6 +146,7 @@ export const Transcript = memo(function Transcript({
   pendingReceipts?: ReadonlyMap<string, boolean>;
   receipt?: DirectRunReceipt | null;
   retryReceipt?: (runId: string) => void;
+  onStop?: () => void | Promise<void>;
   artifactTarget: ArtifactTarget;
   spaceId?: string;
   transcript: FoldedTranscript<ThreadMessage>;
@@ -333,6 +335,15 @@ export const Transcript = memo(function Transcript({
   );
   const shownItems = showTail ? items.slice(-FIRST_FRAME_ROWS) : items;
   const continuedSenderIds = continuedSenderMessageIds(shownItems, separatorIds, unreadDividerId);
+  const stopTargetBotId = "botId" in artifactTarget ? artifactTarget.botId : undefined;
+  const stopStalledRun = useMemo(() => {
+    if (onStop) return onStop;
+    if (!stopTargetBotId || typeof rpc?.threads?.stop !== "function") return undefined;
+    return async () => {
+      await rpc.threads.stop({ botId: stopTargetBotId });
+      await onRefresh();
+    };
+  }, [onStop, stopTargetBotId, rpc, onRefresh]);
   const workingLabel =
     liveActivityLine(messages) ?? (workingRoutine ? t`Running ${workingRoutine}…` : t`Thinking…`);
   const [quoteDraft, setQuoteDraft] = useState<{
@@ -885,6 +896,7 @@ export const Transcript = memo(function Transcript({
                         pendingAccepted={pendingReceipts?.get(message.id)}
                         onRefresh={onRefresh}
                         onRetry={retryReceipt}
+                        onStop={stopStalledRun}
                       />
                     )}
                   {!peerReceipt && messageReactions ? (

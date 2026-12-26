@@ -15,6 +15,12 @@ import { limits } from "./schema.js";
 
 export const yjsPath = "/api/v1/torchling/documents/collab/yjs";
 export const internalPath = "/internal/doc-collab/yjs";
+// Aligned with client flushDelay (40ms => <= 25 sustained update frames/s) while
+// absorbing short dual-tab / IME bursts without relaxing maxFrameBytes DoS bounds.
+export const PEER_RATE_WINDOW_MS = 1000;
+export const PEER_MAX_UPDATES_PER_WINDOW = 120;
+export const PEER_MAX_FRAMES_PER_WINDOW = 240;
+export const PEER_MAX_QUEUED_FRAMES = 240;
 type Peer = {
   socket: WebSocket;
   roomId?: string;
@@ -281,7 +287,11 @@ export function createNativeServer(
             data = input.readVarUint8Array();
           done(input, update);
           if (step === 2) {
-            requireFrame(peer.initialSync && !connection.readOnly && ++peer.updates <= 60);
+            requireFrame(
+              peer.initialSync &&
+                !connection.readOnly &&
+                ++peer.updates <= PEER_MAX_UPDATES_PER_WINDOW,
+            );
             const stateSeq = await room.update(binding, data, () => alive(peer), {
               source: "connection",
               connection,
@@ -439,15 +449,15 @@ export function createNativeServer(
             peer.roomId = name;
           } else {
             requireFrame(peer.roomId === name && type !== MessageType.Auth);
-            if (Date.now() - peer.since >= 1000) {
+            if (Date.now() - peer.since >= PEER_RATE_WINDOW_MS) {
               peer.frames = peer.bytes = peer.updates = 0;
               peer.since = Date.now();
             }
             peer.bytes += data.length;
             peer.buffered += data.length;
             requireFrame(
-              ++peer.queued <= 120 &&
-                ++peer.frames <= 120 &&
+              ++peer.queued <= PEER_MAX_QUEUED_FRAMES &&
+                ++peer.frames <= PEER_MAX_FRAMES_PER_WINDOW &&
                 peer.bytes <= 2 * limits.maxFrameBytes &&
                 peer.buffered <= 2 * limits.maxFrameBytes,
             );

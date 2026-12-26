@@ -33,6 +33,8 @@ const blockIds = Extension.create({
   },
 });
 
+export const NATIVE_FLUSH_DELAY_MS = 40;
+
 export interface LiveEditor {
   extensions: Extensions;
   editable: boolean;
@@ -82,9 +84,12 @@ export async function startNative(
   let provider: HocuspocusProvider | undefined;
   let editor: Editor | undefined;
   let stopped = false,
+    authed = false,
+    synced = false,
     ready = false,
     canWrite = false;
-  let pending = 0,
+  let dirtyLocal = false,
+    pendingBatches = 0,
     lastSeq = -1;
   const expired = setTimeout(() => end("expired"), expires - Date.now());
   function lockWrite() {
@@ -110,7 +115,8 @@ export async function startNative(
     if (reason === "dispose") return;
     render(null);
     callbacks.onSelectionChange(null);
-    if (pending) fail(new Error("部分修改尚未确认保存，请重新打开文档核对。"));
+    if (pendingBatches > 0 || dirtyLocal)
+      fail(new Error("部分修改尚未确认保存，请重新打开文档核对。"));
     if (reason === "host") return;
     if (event?.kind === "revoke_read") {
       if (callbacks.onCollabRevoked) callbacks.onCollabRevoked(event);
@@ -132,7 +138,7 @@ export async function startNative(
       lockWrite();
       return;
     }
-    if (ready && tr.local) pending++;
+    if (ready && tr.local) dirtyLocal = true;
   });
   const writable = () =>
     canWrite &&
@@ -172,6 +178,67 @@ export async function startNative(
       throw error;
     }
   };
+  function mountIfReady() {
+    if (stopped || !authed || !synced || !provider) return;
+    if (ready) {
+      if (editor && !editor.isDestroyed) editor.setEditable(writable(), false);
+      onLink?.("live");
+      return;
+    }
+    ready = true;
+    render({
+      editable: writable(),
+      extensions: [
+        blockIds,
+        Extension.create({
+          name: "nativeWriteGuard",
+          addProseMirrorPlugins() {
+            return [
+              new Plugin({
+                filterTransaction(tr) {
+                  if (writable() || !tr.docChanged) return true;
+                  return Boolean(tr.getMeta(ySyncPluginKey));
+                },
+              }),
+            ];
+          },
+        }),
+        // yUndoPlugin tracks only ySyncPluginKey, never provider or bot transactions.
+        Collaboration.configure({
+          document: doc,
+          fragment,
+          yUndoOptions: { trackedOrigins: [] },
+        }),
+        CollaborationCursor.configure({
+          provider,
+          user: { name: "我", color: "#4263eb" },
+          render(user) {
+            const caret = document.createElement("span");
+            const label = document.createElement("span");
+            const color = /^#[\da-f]{6}$/i.test(user.color) ? user.color : "#4263eb";
+            caret.contentEditable = "false";
+            caret.style.cssText =
+              "position:relative;pointer-events:none;user-select:none;border-left:2px solid;margin-inline-end:-2px";
+            caret.style.borderColor = color;
+            label.style.cssText =
+              "position:absolute;inset-inline-start:-2px;bottom:100%;z-index:1;font:500 12px/16px sans-serif;color:white;white-space:nowrap;max-width:9em;overflow:hidden;text-overflow:ellipsis;padding:1px 5px;border-radius:3px 3px 3px 0";
+            label.style.backgroundColor = color;
+            label.textContent = user.name;
+            caret.append(label);
+            return caret;
+          },
+        }),
+      ],
+      attach(value) {
+        if (stopped) value.destroy();
+        else {
+          editor = value;
+          value.setEditable(writable(), false);
+        }
+      },
+    });
+    onLink?.("live");
+  }
   try {
     const ws = new URL("/api/v1/torchling/documents/collab/yjs", window.location.origin);
     ws.protocol = ws.protocol === "https:" ? "wss:" : "ws:";
@@ -180,73 +247,26 @@ export async function startNative(
       url: ws.href,
       document: doc,
       token: nextToken,
-      flushDelay: 0,
+      flushDelay: NATIVE_FLUSH_DELAY_MS,
       onAuthenticated: ({ scope }) => {
         if (stopped) return;
+        authed = true;
         canWrite = scope === "read-write";
         if (!canWrite) lockWrite();
         else if (editor && !editor.isDestroyed) editor.setEditable(writable(), false);
-        onLink?.("live");
+        mountIfReady();
       },
       onSynced: ({ state }) => {
         if (stopped || !state || !provider) return;
-        if (ready) {
-          onLink?.("live");
-          return;
+        synced = true;
+        mountIfReady();
+      },
+      onOutgoingMessage: ({ message }) => {
+        if (stopped || !ready) return;
+        if (message.type === 0 && message.description === "A document update" && dirtyLocal) {
+          dirtyLocal = false;
+          pendingBatches++;
         }
-        ready = true;
-        render({
-          editable: writable(),
-          extensions: [
-            blockIds,
-            Extension.create({
-              name: "nativeWriteGuard",
-              addProseMirrorPlugins() {
-                return [
-                  new Plugin({
-                    filterTransaction(tr) {
-                      if (writable() || !tr.docChanged) return true;
-                      return Boolean(tr.getMeta(ySyncPluginKey));
-                    },
-                  }),
-                ];
-              },
-            }),
-            // yUndoPlugin tracks only ySyncPluginKey, never provider or bot transactions.
-            Collaboration.configure({
-              document: doc,
-              fragment,
-              yUndoOptions: { trackedOrigins: [] },
-            }),
-            CollaborationCursor.configure({
-              provider,
-              user: { name: "我", color: "#4263eb" },
-              render(user) {
-                const caret = document.createElement("span");
-                const label = document.createElement("span");
-                const color = /^#[\da-f]{6}$/i.test(user.color) ? user.color : "#4263eb";
-                caret.contentEditable = "false";
-                caret.style.cssText =
-                  "position:relative;pointer-events:none;user-select:none;border-left:2px solid;margin-inline-end:-2px";
-                caret.style.borderColor = color;
-                label.style.cssText =
-                  "position:absolute;inset-inline-start:-2px;bottom:100%;z-index:1;font:500 12px/16px sans-serif;color:white;white-space:nowrap;max-width:9em;overflow:hidden;text-overflow:ellipsis;padding:1px 5px;border-radius:3px 3px 3px 0";
-                label.style.backgroundColor = color;
-                label.textContent = user.name;
-                caret.append(label);
-                return caret;
-              },
-            }),
-          ],
-          attach(value) {
-            if (stopped) value.destroy();
-            else {
-              editor = value;
-              if (!writable()) value.setEditable(false, false);
-            }
-          },
-        });
-        onLink?.("live");
       },
       onStateless: ({ payload }) => {
         if (stopped) return;
@@ -258,9 +278,15 @@ export async function startNative(
           return;
         }
         if (event?.type === "persisted") {
-          if (pending && Number.isSafeInteger(event.stateSeq) && event.stateSeq > lastSeq) {
+          if (
+            (pendingBatches > 0 || dirtyLocal) &&
+            Number.isSafeInteger(event.stateSeq) &&
+            event.stateSeq >= 0 &&
+            event.stateSeq >= lastSeq
+          ) {
             lastSeq = event.stateSeq;
-            pending--;
+            if (pendingBatches > 0) pendingBatches--;
+            else dirtyLocal = false;
           }
         } else if (event?.type === "acl.revoked" && event.docId === ticket.docId)
           end(event.kind, event);
@@ -271,6 +297,8 @@ export async function startNative(
         if (!stopped) onLink?.("reconnecting");
       },
       onClose: () => {
+        authed = false;
+        synced = false;
         if (!stopped) onLink?.("reconnecting");
       },
     });

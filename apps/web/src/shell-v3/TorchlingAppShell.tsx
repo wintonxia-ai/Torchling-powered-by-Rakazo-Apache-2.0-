@@ -91,7 +91,7 @@ export function TorchlingAppShell({ uid }: { uid: string }) {
         }}
       />
       <div className="torch-viewport relative flex h-dvh max-h-dvh min-h-0 w-full overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-foreground">
-        <div className="torch-app-frame relative flex min-h-0 min-w-0 flex-1 overflow-hidden md:m-3.5 md:rounded-[18px]">
+        <div className="torch-app-frame relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:m-3.5 md:flex-row md:rounded-[18px]">
           <WorkspaceContextProvider uid={uid}>
             <Frame />
           </WorkspaceContextProvider>
@@ -229,14 +229,15 @@ function Frame() {
     <>
       <nav
         aria-label="主导航"
-        className="torch-rail flex w-[68px] shrink-0 flex-col items-center gap-1 overflow-y-auto border-e border-sidebar-border bg-sidebar px-1.5 py-3"
+        data-mobile-nav="bottom"
+        className="torch-rail order-2 flex w-full shrink-0 flex-row items-center gap-0.5 overflow-x-auto overflow-y-hidden border-t border-sidebar-border bg-sidebar px-1.5 py-1 md:order-none md:w-[68px] md:flex-col md:gap-1 md:overflow-x-hidden md:overflow-y-auto md:border-e md:border-t-0 md:py-3"
       >
         <Link
           aria-label="炬灵消息"
           onPointerEnter={() => void preloadSection("messages")}
           onFocus={() => void preloadSection("messages")}
           to={lastMessages}
-          className="shrink-0 rounded-lg focus-visible:ring-2 focus-visible:ring-ring"
+          className="hidden shrink-0 rounded-lg focus-visible:ring-2 focus-visible:ring-ring md:block"
         >
           <img
             src="/yansheng/torchling/torchling-logo.png"
@@ -246,7 +247,7 @@ function Frame() {
         </Link>
         <div
           aria-hidden="true"
-          className="mb-2 text-caption font-semibold tracking-widest text-primary"
+          className="mb-2 hidden text-caption font-semibold tracking-widest text-primary md:block"
         >
           炬灵
         </div>
@@ -267,16 +268,16 @@ function Frame() {
                       ? lastMessages
                       : `/w/${id}`
               }
-              className="torch-rail-link relative flex w-full shrink-0 flex-col items-center gap-1 rounded-lg py-2 text-label text-muted-foreground motion-safe:transition hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-tone-gold/12 aria-[current=page]:font-medium aria-[current=page]:text-primary aria-[current=page]:shadow-xs aria-[current=page]:ring-1 aria-[current=page]:ring-inset aria-[current=page]:ring-primary/40"
+              className="torch-rail-link relative flex shrink-0 flex-col items-center gap-0.5 rounded-lg px-2 py-1 text-caption text-muted-foreground motion-safe:transition hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-tone-gold/12 aria-[current=page]:font-medium aria-[current=page]:text-primary aria-[current=page]:shadow-xs aria-[current=page]:ring-1 aria-[current=page]:ring-inset aria-[current=page]:ring-primary/40 max-md:min-w-12 md:w-full md:gap-1 md:px-0 md:py-2 md:text-label"
             >
-              <Icon className="size-5" strokeWidth={1.75} />
+              <Icon className="size-4.5 md:size-5" strokeWidth={1.75} />
               {label}
               {id === "calendar" && !denied && activeSpaceId && (
                 <ReminderBadge uid={data.uid} space={activeSpaceId} />
               )}
             </Link>
           ))}
-        <div className="mt-auto flex w-full shrink-0 flex-col items-center gap-1 border-t border-sidebar-border pt-2">
+        <div className="ms-auto flex shrink-0 flex-row items-center gap-0.5 border-s border-sidebar-border ps-1 md:ms-0 md:mt-auto md:w-full md:flex-col md:gap-1 md:border-s-0 md:border-t md:ps-0 md:pt-2">
           <Button
             variant="ghost"
             size="icon"
@@ -303,7 +304,7 @@ function Frame() {
           />
         </div>
       </nav>
-      <div className="torch-main-canvas relative flex min-h-0 min-w-0 flex-1 overflow-hidden [contain:layout]">
+      <div className="torch-main-canvas order-1 relative flex min-h-0 min-w-0 flex-1 overflow-hidden [contain:layout] md:order-none">
         <MailKeepAlive>
           <RefreshStatus />
           {denied ? (

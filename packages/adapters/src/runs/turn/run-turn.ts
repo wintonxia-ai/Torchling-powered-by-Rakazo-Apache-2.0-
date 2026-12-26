@@ -41,6 +41,9 @@ export type RuntimeEvent<T extends AgentRuntimeEvent["type"]> = Extract<
   { type: T }
 >;
 
+/** Minimum interval between live `thread.progress` delta flushes for smooth token streaming. */
+export const STREAM_PROGRESS_FLUSH_INTERVAL_MS = 120;
+
 /**
  * Stream the runtime's events into the thread. Returns true when the attempt stopped before
  * the turn ended: it paused for an answer, approval or takeover, lost its lease, or was
@@ -132,7 +135,11 @@ export async function consumeRunEvents(
       if (event.type === "text") {
         const clean = xml.push(event.text);
         if (clean) appendReplyText(ctx, output.push(clean));
-        if (!ctx.scripted && reply.pendingProgress && Date.now() - reply.lastProgressAt >= 250)
+        if (
+          !ctx.scripted &&
+          reply.pendingProgress &&
+          Date.now() - reply.lastProgressAt >= STREAM_PROGRESS_FLUSH_INTERVAL_MS
+        )
           await flushProgress(ctx);
       } else if (event.type === "turn") {
         reply.assistantTurnBreakPending = true;

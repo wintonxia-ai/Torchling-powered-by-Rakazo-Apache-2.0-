@@ -283,14 +283,31 @@ function DiskLinks({ space, catalog }: { space: OverviewSpace; catalog?: DiskDir
   );
 }
 
+const INACTIVE_BOT_STATUSES = new Set(["已卸任", "已撤销", "已暂停"]);
+
+export function activeWorkspaceBots(
+  space: OverviewSpace,
+  serviceStates?: ReadonlyMap<string, string>,
+) {
+  if (space.kind !== "shared") return space.bots;
+  return space.bots.filter((bot) => {
+    const state = serviceStates?.get(bot.id);
+    if (state !== undefined && state !== "active") return false;
+    if (INACTIVE_BOT_STATUSES.has(bot.status)) return false;
+    return state === "active" || bot.status === "在岗";
+  });
+}
+
 export function WorkspaceOverview({
   spaces,
   actions,
   retry,
+  serviceStates,
 }: {
   spaces: OverviewSpace[];
   actions: (id: string) => ReactNode;
   retry: () => void;
+  serviceStates?: ReadonlyMap<string, string>;
 }) {
   const disks = useDisks();
   return (
@@ -319,6 +336,7 @@ export function WorkspaceOverview({
       {[...spaces]
         .sort((a, b) => types[a.kind][0] - types[b.kind][0])
         .map((s) => {
+          const bots = activeWorkspaceBots(s, serviceStates);
           return (
             <article
               key={s.id}
@@ -329,13 +347,13 @@ export function WorkspaceOverview({
               <div className="flex items-center gap-3 text-label text-muted-foreground">
                 <span>全部成员</span>
                 <span>{s.humans.length} 位同事</span>
-                <span>{s.bots.length} 台 Bot</span>
+                <span>{bots.length} 台 Bot</span>
               </div>
               <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-2">
                 {s.humans.map((p) => (
                   <MemberChip member={p} key={"user/" + p.id} />
                 ))}
-                {s.bots.map((b) => (
+                {bots.map((b) => (
                   <MemberChip member={b} key={"bot/" + b.id} />
                 ))}
               </div>

@@ -199,12 +199,17 @@ it("wires Daqing-style internal server + public document origin and keeps /offic
   expect(hostRes.status).toBe(200);
   const csp = hostRes.headers.get("content-security-policy") ?? "";
   expect(csp).toMatch(/script-src 'nonce-[^']+' 'self'/);
-  expect(csp).not.toContain("script-src 'unsafe-inline'");
+  expect(csp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+  expect(csp).toContain("img-src 'self' data:");
+  expect(csp).toContain("font-src 'self' data:");
   expect(csp).toContain("form-action 'none'");
   expect(csp).toContain("object-src 'none'");
   expect(hostRes.headers.get("permissions-policy") ?? "").toContain("camera=()");
   expect(hostRes.headers.get("permissions-policy") ?? "").not.toContain("unload");
   const html = await hostRes.text();
+  expect(html).toContain('<link rel="icon" href="data:,">');
+  expect(html).toContain('onDocumentReady:()=>report("torchling.office.ready")');
+  expect(html).toContain('onError:()=>report("torchling.office.disconnect")');
   expect(html).not.toMatch(/\son[a-z]+\s*=/i);
   expect(html).toContain('addEventListener("pagehide"');
   expect(html).not.toContain('addEventListener("unload"');

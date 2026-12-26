@@ -92,16 +92,19 @@ export function collabInternal(d: Docs, services: CollabServices, keys: Internal
       app.get("/office-host", authenticate, (c) => {
         const parentOrigin = new URL(d.origin).origin;
         const nonce = randomBytes(18).toString("base64");
+        // Keep script-src locked to the per-response nonce + 'self' (never 'unsafe-inline').
+        // Remaining onmousewheel="" / unload notices originate inside upstream ONLYOFFICE
+        // documentserver:10.0.0 vendor bundles and must not be silenced by relaxing CSP/sandbox.
         c.header(
           "Content-Security-Policy",
-          `default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors ${parentOrigin}; script-src 'nonce-${nonce}' 'self'; connect-src 'self'; style-src 'unsafe-inline'; frame-src 'self'`,
+          `default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors ${parentOrigin}; script-src 'nonce-${nonce}' 'self'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-src 'self'`,
         );
         c.header("Referrer-Policy", "no-referrer");
         c.header(
           "Permissions-Policy",
           "camera=(), microphone=(), geolocation=(), payment=(), usb=(), accelerometer=(), gyroscope=(), magnetometer=(), display-capture=()",
         );
-        return c.html(`<!doctype html><html><head><meta charset="utf-8"><title>协作文档</title>
+        return c.html(`<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>协作文档</title>
           <style>html,body,#editor{height:100%;margin:0}</style></head><body><div id="editor"></div>
           <script src="/web-apps/apps/api/documents/api.js"></script>
           <script nonce="${nonce}">
@@ -120,7 +123,7 @@ export function collabInternal(d: Docs, services: CollabServices, keys: Internal
               const response=await fetch("/office-host/session",{method:"POST",headers:{"content-type":"application/json"},cache:"no-store",credentials:"omit",redirect:"error",body:JSON.stringify({roomId:data.roomId,credential:data.token})});
               if(!response.ok)throw Error();
               const config=await response.json();
-              editor=new DocsAPI.DocEditor("editor",{...config,events:{onError:()=>report("torchling.office.disconnect")}});
+              editor=new DocsAPI.DocEditor("editor",{...config,events:{onDocumentReady:()=>report("torchling.office.ready"),onError:()=>report("torchling.office.disconnect")}});
             }catch{report("torchling.office.disconnect");}
           });
           addEventListener("pagehide",()=>editor?.destroyEditor());

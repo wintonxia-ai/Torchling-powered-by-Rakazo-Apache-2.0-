@@ -182,11 +182,12 @@ it("blocks WOPI while office collab is active and splits Univer at 20 MiB", asyn
   expect(sheetForceReadonly(SHEET_EDIT_LIMIT)).toBe(false);
   expect(sheetForceReadonly(SHEET_EDIT_LIMIT + 1)).toBe(true);
 });
-it("negotiates the 512 MiB boundary and rejects larger files before any read", () => {
+it("negotiates the 512 MB boundary and rejects larger files before any read", () => {
   expect(chunkPlan(512 * MiB)).toEqual({ chunkSizeBytes: 8 * MiB, totalChunks: 64 });
   expect(chunkPlan(512 * MiB, 12)).toEqual({ chunkSizeBytes: MiB / 2, totalChunks: 1024 });
   expect(chunkPlan(512 * MiB, 32 * MiB).chunkSizeBytes).toBe(16 * MiB);
-  expect(() => chunkPlan(512 * MiB + 1)).toThrow();
+  expect(() => chunkPlan(512 * MiB + 1)).toThrow("文件为空或超过 512 MB");
+  expect(() => chunkPlan(0)).toThrow("文件为空或超过 512 MB");
 });
 function sourceFile() {
   return new File([new Uint8Array(MiB + 17).fill(101)], "夹具.mp4") as unknown as globalThis.File;

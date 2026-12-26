@@ -21,13 +21,15 @@ import {
   TableRow,
 } from "@rakazo/ui-web/components/ui/table";
 import { ChevronRight, KeyRound } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useIdentityConfirmation } from "../../components/account/ConfirmIdentityDialog";
 import { TorchlingModal } from "../../components/TorchlingModal";
 import { designatedBot, mainBotKey } from "../../lib/query/main-bot";
 import { queryClient } from "../../lib/query/query";
+import type { Directory } from "../../shell-v3/directory";
 import { nativeManager } from "../../shell-v3/directory";
+import { useServiceStatus } from "../../shell-v3/service-status";
 import { MemberAvatar } from "../settings/MemberAvatar";
 import type { Settings } from "../torchling/ledger/api";
 import { defaults, useIntent } from "../torchling/ledger/api";
@@ -154,6 +156,33 @@ export function CompanyWorkspacesPage({
   const [postName, setPostName] = useState("");
   const [history, setHistory] = useState(false);
   const roster = useWorkspaceRoster(data?.uid, managedPost ? "" : section);
+  const serviceDirectory = useMemo<Directory>(
+    () =>
+      data
+        ? {
+            uid: data.uid,
+            admin: data.admin,
+            posts: data.posts,
+            people: data.people,
+            publicBots: data.publicBots ?? [],
+            bots: data.bots,
+            spaces: data.spaces,
+          }
+        : { uid: "", admin: false, posts: [], people: [], publicBots: [], bots: [], spaces: [] },
+    [data],
+  );
+  const unresolvedSharedBotIds = useMemo(
+    () =>
+      section === "workspaces" && data
+        ? (roster.spaces ?? [])
+            .filter((s) => s.kind === "shared")
+            .flatMap((s) => s.bots)
+            .filter((b) => !b.status)
+            .map((b) => b.id)
+        : [],
+    [section, data, roster.spaces],
+  );
+  const { states: serviceStates } = useServiceStatus(serviceDirectory, unresolvedSharedBotIds);
   const eligibleBots =
     roster.spaces?.find((s) => s.kind === "private")?.bots.filter((b) => b.eligible) ?? [];
   const selected = eligibleBots.some((b) => b.id === bot);
@@ -504,6 +533,7 @@ export function CompanyWorkspacesPage({
           {section === "workspaces" && roster.spaces && (
             <WorkspaceOverview
               spaces={roster.spaces}
+              serviceStates={serviceStates}
               retry={roster.retry}
               actions={(id) => {
                 const s = data.spaces.find((item) => item.id === id);

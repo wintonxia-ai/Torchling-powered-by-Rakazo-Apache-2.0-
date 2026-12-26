@@ -10,7 +10,10 @@ import type { Directory } from "./directory";
 import { Messages } from "./Messages";
 import { Workbench } from "./workbench/desk";
 
-vi.mock("./workspace-context", () => ({ useWorkspace: () => ({ data, activeSpaceId: space }) }));
+let messageSpaces: Directory["spaces"] | undefined;
+vi.mock("./workspace-context", () => ({
+  useWorkspace: () => ({ data, activeSpaceId: space, messageSpaces, route: "messages" }),
+}));
 vi.mock("../pages/shell/chat/EnterpriseModelPicker", () => ({ EnterpriseModelPicker: () => null }));
 vi.mock("../pages/settings/EnterpriseStandardsSettings", () => ({
   BotEnterpriseStandard: () => null,
@@ -49,6 +52,7 @@ let projectHistory: boolean;
 const request = vi.fn();
 beforeEach(() => {
   space = "team";
+  messageSpaces = undefined;
   hasHistory = true;
   projectHistory = false;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -373,4 +377,39 @@ it("keeps the collaboration hint when no group space is available", async () => 
   await act(async () => create!.click());
   await ready("暂无可用的协作空间");
   expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("R2-D-MOB-03 guards SpaceSwitcher trigger and popup width against 390px viewport clipping", async () => {
+  messageSpaces = [
+    {
+      id: "team",
+      kind: "project",
+      name: "华东区域企业研发与智能交付中心超长协作空间名称",
+    },
+    { id: "company", kind: "shared", name: "企业工作空间" },
+  ];
+  await start();
+  await ready("在岗助手");
+  await click("公共/项目 Bot");
+
+  const trigger = host.querySelector<HTMLElement>('[role="combobox"][aria-label="所在空间"]')!;
+  expect(trigger).toBeTruthy();
+  const wrapper = trigger.parentElement!;
+  expect(wrapper.className).toContain("min-w-0");
+  expect(wrapper.className).toContain("gap-2");
+  expect(wrapper.querySelector("span")?.className).toContain("shrink-0");
+
+  expect(trigger.className).toContain("min-w-0");
+  expect(trigger.className).toContain("overflow-hidden");
+  expect(trigger.className).toContain("flex-1");
+  expect(trigger.className).toContain("max-w-48");
+
+  const value = trigger.querySelector<HTMLElement>('[data-slot="select-value"]')!;
+  expect(value.className).toContain("min-w-0");
+  expect(value.className).toContain("truncate");
+
+  await act(async () => trigger.click());
+  const popup = document.querySelector<HTMLElement>('[data-slot="select-content"]')!;
+  expect(popup).toBeTruthy();
+  expect(popup.className).toContain("max-w-[min(var(--available-width),calc(100vw-1.5rem))]");
 });

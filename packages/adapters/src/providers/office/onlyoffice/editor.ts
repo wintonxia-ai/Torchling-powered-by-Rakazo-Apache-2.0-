@@ -133,6 +133,7 @@ export async function buildOfficeEditorConfig(
       lang: "zh",
       mode: input.mode === "edit" ? "edit" : "view",
       callbackUrl: runtime.callbackUrl,
+      coEditing: { mode: "fast", change: false },
       user: { id: input.participantId, name: sanitizeParticipantName(input.participantName) },
       customization: {
         anonymous: { request: false },

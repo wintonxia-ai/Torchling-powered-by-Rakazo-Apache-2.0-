@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
   Menu,
   MessageSquarePlus,
+  MoreHorizontal,
   Phone,
   Repeat,
   Video,
@@ -26,6 +27,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { IconTooltip } from "../../../components/IconTooltip";
 import { WindowChrome } from "../../../components/WindowChrome";
 import { desktopBridge, windowChromeKind } from "../../../lib/platform/desktop";
+import { useEventListener } from "../../../lib/use-event-listener";
 import {
   useEvolutionAccess,
   usePersonalEvolutionAccess,
@@ -83,6 +85,16 @@ export function ChatHeader({
   const embeddedBot = embedded && active && !inGroup;
   const openDrawer = useRef<HTMLElement | null>(null);
   const returnToSettings = useRef(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreContainerRef = useRef<HTMLDivElement>(null);
+  useEventListener(moreOpen ? document : null, "pointerdown", (event) => {
+    if (moreContainerRef.current && !moreContainerRef.current.contains(event.target as Node)) {
+      setMoreOpen(false);
+    }
+  });
+  useEventListener(moreOpen ? document : null, "keydown", (event) => {
+    if (event.key === "Escape") setMoreOpen(false);
+  });
   // The shell's rails live outside the viewport-based panel width calculation.
   useLayoutEffect(() => {
     if (!embedded) return;
@@ -139,13 +151,115 @@ export function ChatHeader({
       drawer.classList.remove("absolute!", "max-w-full!", "shadow-2xl", "max-w-1/2!");
     };
   }, [embedded, panelOpen, inGroup]);
+  const secondaryActions = (
+    <>
+      {embeddedBot && onNewTopic ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          data-testid="new-topic-trigger"
+          aria-label="新开干净会话"
+          title="新开干净会话"
+          disabled={newTopicPending}
+          className="app-no-drag h-8 min-w-8 shrink-0 px-1.5 text-muted-foreground hover:text-foreground sm:h-9 sm:px-2.5"
+          onClick={() => {
+            setMoreOpen(false);
+            onNewTopic();
+          }}
+        >
+          <MessageSquarePlus
+            aria-hidden
+            data-icon="inline-start"
+            strokeWidth={1.75}
+            className="size-4 shrink-0"
+          />
+          <span className="sr-only sm:not-sr-only">新开干净会话</span>
+        </Button>
+      ) : null}
+      {embeddedBot ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          data-testid="routines-trigger"
+          aria-label={t`Routines`}
+          title={t`Routines`}
+          aria-expanded={panelOpen}
+          className="app-no-drag h-8 min-w-8 shrink-0 px-1.5 text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground sm:h-9 sm:px-2.5"
+          onClick={() => {
+            setMoreOpen(false);
+            // Only the editor's own Back and Close controls can discard a draft.
+            const drawer = openDrawer.current;
+            if (drawer?.dataset.panel === "routine") drawer.focus({ preventScroll: true });
+            else onTogglePanel();
+          }}
+        >
+          <Repeat
+            aria-hidden
+            data-icon="inline-start"
+            strokeWidth={1.75}
+            className="size-4 shrink-0"
+          />
+          <span className="sr-only sm:not-sr-only">{t`Routines`}</span>
+        </Button>
+      ) : null}
+      {embeddedBot && desktopAction}
+      {isValidElement<{ to?: string; children: ReactNode }>(embeddedActions) &&
+      embeddedActions.type === Link &&
+      typeof embeddedActions.props.to === "string" &&
+      embeddedActions.props.to.startsWith("/w/org/ai-workflow?")
+        ? (embeddedActions.props.to.includes("scope=personal_home")
+            ? personalEvolution
+            : evolution) &&
+          cloneElement(embeddedActions, {}, <ClipboardCheck className="size-5" aria-hidden />)
+        : embeddedActions}
+      {(phoneCallsEnabled || Boolean(callUnavailableReason)) && !inGroup && active ? (
+        callUnavailableReason && !inCall ? (
+          <IconTooltip label={callUnavailableReason}>
+            <Button
+              variant="floating"
+              size="icon-lg"
+              data-testid="call-button"
+              data-unavailable=""
+              aria-label={callUnavailableReason}
+              title={callUnavailableReason}
+              disabled
+              className="app-no-drag size-8 shrink-0 cursor-not-allowed opacity-50 sm:size-10"
+            >
+              <Phone strokeWidth={1.75} className="size-4.5" />
+            </Button>
+          </IconTooltip>
+        ) : (
+          <IconTooltip label={inCall ? t`Open call` : t`Call`}>
+            <Button
+              variant="floating"
+              size="icon-lg"
+              data-testid="call-button"
+              aria-label={inCall ? t`Open call` : t`Call`}
+              onClick={() => {
+                setMoreOpen(false);
+                onCall(active);
+              }}
+              data-active={inCall ? "" : undefined}
+              data-voice-ready={voiceReady ? "" : undefined}
+              className="app-no-drag size-8 shrink-0 sm:size-10"
+            >
+              <Phone strokeWidth={1.75} className="size-4.5" />
+            </Button>
+          </IconTooltip>
+        )
+      ) : null}
+      {meetingsEnabled && !inGroup && active ? (
+        <MeetingsControl key={active.id} botId={active.id} />
+      ) : null}
+    </>
+  );
   return (
     <div
       ref={header}
       data-testid="chat-header"
       className={
         embeddedActions
-          ? "absolute inset-x-0 top-0 z-10 flex min-w-0 items-center gap-0.5 border-b bg-dialog/95 px-1.5 py-1.5 backdrop-blur-md sm:gap-2 sm:px-4 sm:py-2 [&>div:last-child]:ms-auto [&>div:last-child]:min-w-0 [&>div:last-child]:overflow-x-auto [&~div_[data-testid=message-bot-bubble]]:rounded-tl-sm [&~div_[data-testid=message-bot-bubble]]:border [&~div_[data-testid=message-bot-bubble]]:bg-card [&~div_[data-testid=message-user-bubble]]:rounded-tr-sm [&~div_[data-testid=message-user-bubble]]:border [&~div_[data-testid=message-user-bubble]]:border-tone-jade/25"
+          ? "absolute inset-x-0 top-0 z-10 flex min-w-0 items-center gap-0.5 border-b bg-dialog/95 px-1.5 py-1.5 backdrop-blur-md sm:gap-2 sm:px-4 sm:py-2 [&>div:last-child]:ms-auto [&>div:last-child]:min-w-0 max-sm:[&>div:last-child]:overflow-visible sm:[&>div:last-child]:overflow-x-auto [&~div_[data-testid=message-bot-bubble]]:rounded-tl-sm [&~div_[data-testid=message-bot-bubble]]:border [&~div_[data-testid=message-bot-bubble]]:bg-card [&~div_[data-testid=message-user-bubble]]:rounded-tr-sm [&~div_[data-testid=message-user-bubble]]:border [&~div_[data-testid=message-user-bubble]]:border-tone-jade/25"
           : "pointer-events-none absolute inset-x-0 top-0 z-10 grid max-md:bg-background grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-2 px-3 pt-2 pb-3 md:px-[22px] [&_button]:pointer-events-auto"
       }
     >
@@ -232,103 +346,43 @@ export function ChatHeader({
         <div />
       )}
       <div
+        ref={moreContainerRef}
         className={
           embeddedBot
-            ? "flex max-w-[46%] shrink-0 items-center gap-0.5 sm:max-w-3/5 sm:gap-2"
+            ? "relative flex max-w-[46%] shrink-0 items-center gap-0.5 sm:max-w-3/5 sm:gap-2"
             : "flex items-center justify-self-end gap-2"
         }
       >
-        {embeddedBot && onNewTopic ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            data-testid="new-topic-trigger"
-            aria-label="新开干净会话"
-            title="新开干净会话"
-            disabled={newTopicPending}
-            className="app-no-drag h-8 min-w-8 shrink-0 px-1.5 text-muted-foreground hover:text-foreground sm:h-9 sm:px-2.5"
-            onClick={onNewTopic}
-          >
-            <MessageSquarePlus
-              aria-hidden
-              data-icon="inline-start"
-              strokeWidth={1.75}
-              className="size-4 shrink-0"
-            />
-            <span className="sr-only sm:not-sr-only">新开干净会话</span>
-          </Button>
-        ) : null}
         {embeddedBot ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            data-testid="routines-trigger"
-            aria-label={t`Routines`}
-            title={t`Routines`}
-            aria-expanded={panelOpen}
-            className="app-no-drag h-8 min-w-8 shrink-0 px-1.5 text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground sm:h-9 sm:px-2.5"
-            onClick={() => {
-              // Only the editor's own Back and Close controls can discard a draft.
-              const drawer = openDrawer.current;
-              if (drawer?.dataset.panel === "routine") drawer.focus({ preventScroll: true });
-              else onTogglePanel();
-            }}
-          >
-            <Repeat
-              aria-hidden
-              data-icon="inline-start"
-              strokeWidth={1.75}
-              className="size-4 shrink-0"
-            />
-            <span className="sr-only sm:not-sr-only">{t`Routines`}</span>
-          </Button>
-        ) : null}
-        {embeddedBot && desktopAction}
-        {isValidElement<{ to?: string; children: ReactNode }>(embeddedActions) &&
-        embeddedActions.type === Link &&
-        typeof embeddedActions.props.to === "string" &&
-        embeddedActions.props.to.startsWith("/w/org/ai-workflow?")
-          ? (embeddedActions.props.to.includes("scope=personal_home")
-              ? personalEvolution
-              : evolution) &&
-            cloneElement(embeddedActions, {}, <ClipboardCheck className="size-5" aria-hidden />)
-          : embeddedActions}
-        {(phoneCallsEnabled || Boolean(callUnavailableReason)) && !inGroup && active ? (
-          callUnavailableReason && !inCall ? (
-            <IconTooltip label={callUnavailableReason}>
-              <Button
-                variant="floating"
-                size="icon-lg"
-                data-testid="call-button"
-                data-unavailable=""
-                aria-label={callUnavailableReason}
-                title={callUnavailableReason}
-                disabled
-                className="app-no-drag size-8 shrink-0 cursor-not-allowed opacity-50 sm:size-10"
-              >
-                <Phone strokeWidth={1.75} className="size-4.5" />
-              </Button>
-            </IconTooltip>
-          ) : (
-            <IconTooltip label={inCall ? t`Open call` : t`Call`}>
-              <Button
-                variant="floating"
-                size="icon-lg"
-                data-testid="call-button"
-                aria-label={inCall ? t`Open call` : t`Call`}
-                onClick={() => onCall(active)}
-                data-active={inCall ? "" : undefined}
-                data-voice-ready={voiceReady ? "" : undefined}
-                className="app-no-drag size-8 shrink-0 sm:size-10"
-              >
-                <Phone strokeWidth={1.75} className="size-4.5" />
-              </Button>
-            </IconTooltip>
-          )
-        ) : null}
-        {meetingsEnabled && !inGroup && active ? (
-          <MeetingsControl key={active.id} botId={active.id} />
-        ) : null}
+          <>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              data-testid="chat-header-more-trigger"
+              aria-label="更多操作"
+              title="更多操作"
+              aria-expanded={moreOpen}
+              aria-haspopup="menu"
+              className="app-no-drag shrink-0 text-muted-foreground hover:text-foreground sm:hidden"
+              onClick={() => setMoreOpen((open) => !open)}
+            >
+              <MoreHorizontal aria-hidden="true" strokeWidth={1.75} className="size-4.5" />
+            </Button>
+            <div
+              data-testid="chat-header-secondary-actions"
+              data-mobile-open={moreOpen ? "true" : "false"}
+              className={
+                moreOpen
+                  ? "max-sm:absolute max-sm:end-0 max-sm:top-full max-sm:z-30 max-sm:mt-1.5 max-sm:flex max-sm:w-max max-sm:max-w-[calc(100vw-1.5rem)] max-sm:flex-wrap max-sm:items-center max-sm:justify-end max-sm:gap-1.5 max-sm:rounded-xl max-sm:border max-sm:border-border max-sm:bg-popover max-sm:p-2 max-sm:shadow-lg sm:flex sm:items-center sm:gap-2"
+                  : "max-sm:hidden sm:flex sm:items-center sm:gap-2"
+              }
+            >
+              {secondaryActions}
+            </div>
+          </>
+        ) : (
+          secondaryActions
+        )}
       </div>
     </div>
   );

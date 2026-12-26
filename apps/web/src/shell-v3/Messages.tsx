@@ -538,8 +538,8 @@ export function Messages() {
         {messageSpaces &&
           messageSpaces.length > 0 &&
           (filter === "group" || filter === "bot" || project || group || start) && (
-            <div className="mb-2 flex items-center text-label text-muted-foreground">
-              所在空间
+            <div className="mb-2 flex min-w-0 items-center gap-2 text-label text-muted-foreground">
+              <span className="shrink-0">所在空间</span>
               <SpaceSwitcher
                 to={(id) =>
                   "/w/messages?spaceId=" +

@@ -4,7 +4,13 @@ import { expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import type { NativeApi } from "./room.js";
 import { NativeRoom } from "./room.js";
-import { nativeBytes, restore, seedNative, snapshot } from "./schema.js";
+import { limits, nativeBytes, restore, seedNative, snapshot } from "./schema.js";
+import {
+  PEER_MAX_FRAMES_PER_WINDOW,
+  PEER_MAX_QUEUED_FRAMES,
+  PEER_MAX_UPDATES_PER_WINDOW,
+  PEER_RATE_WINDOW_MS,
+} from "./server.js";
 
 const binding: RoomBinding = {
   org: "tenant",
@@ -137,4 +143,91 @@ it("round trips image, link, task and table through the same native schema", () 
     ),
   );
   expect(nativeBytes(restore(snapshot(doc, 0, 1)))).toEqual(nativeBytes(doc));
+});
+it("coalesces queued dual-tab high-frequency updates into a single verify-per-peer and single CAS with zero character loss", async () => {
+  const gate = deferred<number>();
+  const verify = vi.fn<NativeApi["verify"]>(async (b) => b);
+  const cas = vi
+    .fn<NativeApi["cas"]>()
+    .mockReturnValueOnce(gate.promise)
+    .mockImplementation(async (_b, s) => s.stateSeq + 1);
+  const { room } = fixture({ verify, cas });
+
+  const tabA = binding;
+  const tabB: RoomBinding = {
+    ...binding,
+    ticketId: "ticket-tab-b",
+    sessionId: "session-tab-b",
+  };
+
+  // Start first in-flight write to hold the serial queue open while 60 burst edits arrive from two tabs.
+  const first = room.update(tabA, edit, () => true, "conn-a");
+  await vi.waitFor(() => expect(cas).toHaveBeenCalledTimes(1));
+
+  const docA = restore(seed);
+  const docB = restore(seed);
+  const queued: Promise<number>[] = [];
+  for (let i = 0; i < 30; i++) {
+    const prevA = Y.encodeStateVector(docA);
+    const textA = (docA.getXmlFragment("default").get(0) as Y.XmlElement).get(0) as Y.XmlText;
+    textA.insert(textA.length, String(i % 10));
+    queued.push(room.update(tabA, Y.encodeStateAsUpdate(docA, prevA), () => true, "conn-a"));
+
+    const prevB = Y.encodeStateVector(docB);
+    const textB = (docB.getXmlFragment("default").get(0) as Y.XmlElement).get(0) as Y.XmlText;
+    textB.insert(0, String.fromCharCode(97 + (i % 26)));
+    queued.push(room.update(tabB, Y.encodeStateAsUpdate(docB, prevB), () => true, "conn-b"));
+  }
+
+  gate.resolve(1);
+  const [firstSeq, ...queuedSeqs] = await Promise.all([first, ...queued]);
+  expect(firstSeq).toBe(1);
+  expect(queuedSeqs.every((seq) => seq === 2)).toBe(true);
+  // 1 in-flight CAS + 1 coalesced CAS for all 60 queued updates (instead of 61).
+  expect(cas).toHaveBeenCalledTimes(2);
+  // 1 verify for the in-flight update + 1 verify per distinct peer binding (tabA, tabB) in the coalesced batch.
+  expect(verify).toHaveBeenCalledTimes(3);
+
+  const finalText = nativeBytes(room.document).toString();
+  expect(finalText).toContain("hello");
+  expect(finalText).toContain("012345678901234567890123456789");
+  // All 30 characters from tabB + 1 from first edit + 5 from "hello" + 30 from tabA = 66 chars total.
+  const parsed = JSON.parse(finalText) as {
+    content: { content: { text: string }[] }[];
+  };
+  expect(parsed.content[0]!.content[0]!.text).toHaveLength(66);
+});
+it("isolates an invalid update inside a coalesced batch without freezing the room or dropping valid edits", async () => {
+  const gate = deferred<number>();
+  const cas = vi
+    .fn<NativeApi["cas"]>()
+    .mockReturnValueOnce(gate.promise)
+    .mockImplementation(async (_b, s) => s.stateSeq + 1);
+  const { room, freeze } = fixture({ cas });
+
+  const first = room.update(binding, edit);
+  await vi.waitFor(() => expect(cas).toHaveBeenCalledTimes(1));
+
+  const valid = room.update(
+    binding,
+    change((p) => (p.get(0) as Y.XmlText).insert(5, "Z")),
+  );
+  const invalid = room.update(
+    binding,
+    change((p) => p.push([new Y.XmlElement("untrusted")])),
+  );
+
+  gate.resolve(1);
+  expect(await first).toBe(1);
+  expect(await valid).toBe(2);
+  await expect(invalid).rejects.toThrow("INVALID_NATIVE_DOCUMENT");
+  expect(freeze).not.toHaveBeenCalled();
+  expect(nativeBytes(room.document).toString()).toContain("AhelloZ");
+});
+it("aligns server burst rate limits with 40ms client batching while preserving maxFrameBytes", () => {
+  expect(PEER_RATE_WINDOW_MS).toBe(1000);
+  expect(PEER_MAX_UPDATES_PER_WINDOW).toBeGreaterThanOrEqual(120);
+  expect(PEER_MAX_FRAMES_PER_WINDOW).toBeGreaterThanOrEqual(PEER_MAX_UPDATES_PER_WINDOW * 2);
+  expect(PEER_MAX_QUEUED_FRAMES).toBeGreaterThanOrEqual(PEER_MAX_UPDATES_PER_WINDOW * 2);
+  expect(limits.maxFrameBytes).toBe(1024 * 1024);
 });

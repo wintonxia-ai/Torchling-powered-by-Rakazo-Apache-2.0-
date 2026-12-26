@@ -68,8 +68,8 @@ function OptionSelect<T extends string>({
       >
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
-      {/* As wide as its longest option, never narrower than the button. */}
-      <SelectContent className="w-max max-w-(--available-width) min-w-(--anchor-width)">
+      {/* As wide as its longest option, never narrower than the button, bounded to viewport. */}
+      <SelectContent className="w-max max-w-[min(var(--available-width),calc(100vw-1.5rem))] min-w-(--anchor-width)">
         <SelectGroup>
           {options.map((option) => (
             <SelectItem key={option.value} value={option.value} disabled={option.disabled}>

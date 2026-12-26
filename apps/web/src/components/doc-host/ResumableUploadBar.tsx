@@ -49,7 +49,7 @@ type Session = {
 };
 export function chunkPlan(bytes: number, preferred = 8 * MiB) {
   if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > 512 * MiB)
-    throw new RangeError("文件为空或超过 512 MiB");
+    throw new RangeError("文件为空或超过 512 MB");
   const chunkSizeBytes = Math.min(16 * MiB, Math.max(preferred, MiB / 2, Math.ceil(bytes / 1024)));
   return { chunkSizeBytes, totalChunks: Math.ceil(bytes / chunkSizeBytes) };
 }

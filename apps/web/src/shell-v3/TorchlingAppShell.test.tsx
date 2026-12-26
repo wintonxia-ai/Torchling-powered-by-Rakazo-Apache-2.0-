@@ -2,6 +2,8 @@
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
+import type { Bot } from "@rakazo/contracts";
+import { BOT_COLORS } from "@rakazo/contracts";
 import { flush } from "@rakazo/core/test-async";
 import {
   cssVariableName,
@@ -11,7 +13,7 @@ import {
   UI_APPEARANCE_STORAGE_KEY,
 } from "@rakazo/ui-tokens";
 import { act } from "react";
-import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   applyUiAppearance,
@@ -21,6 +23,7 @@ import {
 } from "../lib/preferences/ui-appearance";
 import { QueryUserProvider } from "../lib/query/query";
 import { createQueryRoot } from "../lib/query/query-root.test-support";
+import { ChatHeader } from "../pages/shell/chat/chat-header";
 import { TorchlingHome } from "../pages/torchling/Home";
 import { CustomerPortal } from "./CustomerPortal";
 import { connectedResponse } from "./connected.test-support";
@@ -1171,4 +1174,104 @@ it("renders /w/docs XSS-like invalid docId as plain text fallback without execut
   expect(router.state.location.pathname).toBe(payload);
   expect(host.querySelector("img[onerror], script")).toBeNull();
   expect(host.innerHTML).not.toContain("onerror=");
+});
+
+it("R2-D-MOB-01 & R2-D-MOB-02 collapse the 54px rail to a bottom bar on <768px, keep tasks tabs single-row scrollable, and hide duplicate mail empty pane", async () => {
+  await start("/w/tasks/list");
+  await ready('nav[aria-label="任务分类"]');
+
+  const frame = host.querySelector(".torch-app-frame")!;
+  expect(frame.className).toContain("flex-col");
+  expect(frame.className).toContain("md:flex-row");
+
+  const primaryNav = host.querySelector(rail)!;
+  expect(primaryNav.getAttribute("data-mobile-nav")).toBe("bottom");
+  expect(primaryNav.className).toContain("order-2");
+  expect(primaryNav.className).toContain("w-full");
+  expect(primaryNav.className).toContain("flex-row");
+  expect(primaryNav.className).toContain("md:order-none");
+  expect(primaryNav.className).toContain("md:w-[68px]");
+  expect(primaryNav.className).toContain("md:flex-col");
+
+  const tasksNav = host.querySelector('nav[aria-label="任务分类"]')!;
+  expect(tasksNav.className).toContain("max-md:flex-nowrap");
+  expect(tasksNav.className).toContain("max-md:overflow-x-auto");
+  expect(tasksNav.className).not.toContain("max-md:flex-wrap");
+
+  const css = read("./workspace.css");
+  const mobileMedia = css.slice(css.indexOf("@media (width < 48rem)"));
+  expect(mobileMedia).toContain("width: 100%;");
+  expect(mobileMedia).not.toContain("width: 3.375rem;");
+  expect(mobileMedia).toContain('[data-mail-workspace] [aria-label="邮件阅读区"]:not(:has(h2))');
+  expect(mobileMedia).toContain("min-height: auto;");
+});
+
+it("R2-D-MOB-01 folds workbench ChatHeader secondary actions into a mobile more popover without breaking desktop layout", async () => {
+  const onNewTopic = vi.fn();
+  const onTogglePanel = vi.fn();
+  const onCall = vi.fn();
+  const chatAreaSrc = read("./workbench/chat-area.tsx");
+  expect(chatAreaSrc).toContain("sm:[&_[data-testid=workbench-bot-identity]+div]:max-w-none");
+  expect(chatAreaSrc).not.toMatch(
+    /(^|\s)\[&_\[data-testid=workbench-bot-identity\]\+div\]:max-w-none/,
+  );
+
+  const localHost = document.body.appendChild(document.createElement("div"));
+  const localRoot = createQueryRoot(localHost);
+  try {
+    await act(async () =>
+      localRoot.render(
+        <QueryUserProvider value="member">
+          <MemoryRouter>
+            <ChatHeader
+              embeddedActions={<span>治理</span>}
+              inGroup={false}
+              active={
+                { id: "main-bot", spaceId: "home", name: "私人主助手", color: BOT_COLORS[0] } as Bot
+              }
+              activeGroup={undefined}
+              activeSnapshot={null}
+              phoneCallsEnabled
+              meetingsEnabled={false}
+              voiceReady
+              inCall={false}
+              panelOpen={false}
+              onOpenNavigation={vi.fn()}
+              onTogglePanel={onTogglePanel}
+              onCall={onCall}
+              onNewTopic={onNewTopic}
+            />
+          </MemoryRouter>
+        </QueryUserProvider>,
+      ),
+    );
+    const moreBtn = localHost.querySelector<HTMLButtonElement>(
+      '[data-testid="chat-header-more-trigger"]',
+    )!;
+    const secondary = localHost.querySelector<HTMLElement>(
+      '[data-testid="chat-header-secondary-actions"]',
+    )!;
+    expect(moreBtn).toBeTruthy();
+    expect(moreBtn.className).toContain("sm:hidden");
+    expect(moreBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(secondary.getAttribute("data-mobile-open")).toBe("false");
+    expect(secondary.className).toContain("max-sm:hidden");
+    expect(secondary.className).toContain("sm:flex");
+
+    await act(async () => moreBtn.click());
+    expect(moreBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(secondary.getAttribute("data-mobile-open")).toBe("true");
+    expect(secondary.className).toContain("max-sm:absolute");
+    expect(secondary.className).toContain("max-sm:flex");
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(moreBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(secondary.getAttribute("data-mobile-open")).toBe("false");
+  } finally {
+    await act(async () => localRoot.unmount());
+    localRoot.queryClient.clear();
+    localHost.remove();
+  }
 });

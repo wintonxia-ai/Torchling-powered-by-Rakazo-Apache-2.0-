@@ -267,9 +267,9 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
     </Button>
   );
   return (
-    <main className="mx-auto flex w-full min-w-0 max-w-[1520px] flex-col gap-6 px-5 py-6 md:px-9 md:py-8 [overflow-wrap:anywhere] max-sm:[&_button]:min-h-9">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div>
+    <main className="mx-auto flex w-full min-w-0 max-w-[1520px] flex-col gap-4 px-3 py-4 md:gap-6 md:px-9 md:py-8 [overflow-wrap:anywhere] max-sm:[&_button]:min-h-9">
+      <header className="flex flex-wrap items-center justify-between gap-3 md:gap-4">
+        <div className="hidden md:block">
           <SectionHeading as="h2" variant="heading">
             任务中心
           </SectionHeading>
@@ -454,7 +454,10 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
         </Notice>
       )}
       <div className="space-y-3">
-        <fieldset className="flex flex-wrap items-center gap-1" aria-label="空间筛选">
+        <fieldset
+          className="flex items-center gap-1 overflow-x-auto pb-0.5 md:flex-wrap md:overflow-visible"
+          aria-label="空间筛选"
+        >
           <button
             className={chip}
             type="button"

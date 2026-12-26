@@ -11,6 +11,7 @@ import { QueryUserProvider } from "../../lib/query/query";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
 import { EnterpriseModelPicker } from "../../pages/shell/chat/EnterpriseModelPicker";
+import { PublicBotGuide } from "../../pages/shell/chat/PublicBotGuide";
 import { ChatComposerArea } from "../../pages/shell/composer/chat-composer-area";
 import { useQuickBar } from "../../pages/shell/composer-v4/useQuickBar";
 import type { Directory } from "../directory";
@@ -542,6 +543,144 @@ describe("Screen 3: Public Bot /w/messages right-side details purification", () 
       expect(detailAside.textContent).not.toMatch(
         /生效认知与规范概览|第\s*3\s*层六栏要点|下轮预组装|skill_read|parking\.lease\.submitted|技术诊断（仅管理员）/,
       );
+    } finally {
+      await act(async () => root.unmount());
+      root.queryClient.clear();
+      host.remove();
+    }
+  });
+});
+
+describe("W4B-A-UX-02: Public Bot empty-state subtitle and guide read-only sanitization", () => {
+  it("sanitizes raw dotted event keys in CompanyPrivateChat empty-state subtitle", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("min-width"),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("file-spaces/overview")) {
+          return Response.json({
+            uid: "emp-1",
+            spaces: [{ kind: "shared", bots: [{ id: "pub-parking", status: "在岗" }] }],
+          });
+        }
+        if (url.endsWith("/dialogues")) {
+          return Response.json({ uid: "emp-1", items: [], prefs: [] });
+        }
+        if (url.includes("service-previews")) {
+          return Response.json({ uid: "emp-1", spaceId: null, items: [] });
+        }
+        if (url.includes("/private-chat")) {
+          return Response.json({
+            uid: "emp-1",
+            bot: "pub-parking",
+            canSend: true,
+            canUpload: true,
+            reviewer: false,
+            representative: true,
+            turns: [],
+            guide: {
+              description:
+                "负责处理 parking.lease.submitted 车位租赁申请，按需 skill_read 核验 dbe0270a503b。",
+              color: "#0f766e",
+              avatarSet: "rakazo",
+              responsibilities: "",
+              collaboration: "",
+              example: "",
+              revision: 1,
+              canEdit: false,
+              canManageReaders: false,
+            },
+          });
+        }
+        return Response.json({ items: [], invitations: [] });
+      }),
+    );
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createQueryRoot(host);
+    try {
+      await act(async () =>
+        root.render(
+          <QueryUserProvider value="emp-1">
+            <EnterpriseAccess.Provider value={{ uid: "emp-1", admin: false }}>
+              <SpaceRpcProvider spaceId={null}>
+                <MemoryRouter initialEntries={["/w/messages?bot=pub-parking"]}>
+                  <Messages />
+                </MemoryRouter>
+              </SpaceRpcProvider>
+            </EnterpriseAccess.Provider>
+          </QueryUserProvider>,
+        ),
+      );
+      await vi.waitFor(async () => {
+        await act(flush);
+        expect(host.textContent).toContain("和行政物业与园区综合服务专员开始对话");
+      });
+      const log = host.querySelector('[role="log"]')!;
+      expect(log.textContent).toContain("负责处理");
+      expect(log.textContent).toContain("车位租赁申请");
+      expect(log.textContent).not.toMatch(/parking\.lease\.submitted|skill_read|dbe0270a503b/i);
+    } finally {
+      await act(async () => root.unmount());
+      root.queryClient.clear();
+      host.remove();
+    }
+  });
+
+  it("sanitizes PublicBotGuide read-only display while preserving raw fields in admin edit mode", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createQueryRoot(host);
+    const rawGuide = {
+      description: "受理 parking.lease.submitted 园区车位申请，哈希 dbe0270a503b。",
+      color: "blue",
+      avatarSet: "rakazo" as const,
+      responsibilities: "执行 parking.lease.submitted 审批指引与 skill_read 规则核对。",
+      collaboration: "触发 visitor.pass.created 后反馈门禁结果。",
+      example: "帮我申请地下车位月卡",
+      revision: 2,
+      canEdit: true,
+    };
+    try {
+      await act(async () =>
+        root.render(
+          <PublicBotGuide
+            bot="pub-parking"
+            name="行政物业服务专员"
+            guide={rawGuide}
+            hasHistory={false}
+            onChat={vi.fn()}
+            onFiles={vi.fn()}
+            onSave={vi.fn(async () => undefined)}
+          />,
+        ),
+      );
+      expect(host.textContent).toContain("园区车位申请");
+      expect(host.textContent).not.toMatch(
+        /parking\.lease\.submitted|visitor\.pass\.created|skill_read|dbe0270a503b/i,
+      );
+
+      const editBtn = [...host.querySelectorAll("button")].find((btn) =>
+        btn.textContent?.includes("编辑介绍"),
+      )!;
+      await act(async () => editBtn.click());
+
+      const textareas = [...host.querySelectorAll("textarea")];
+      expect(textareas[0]?.value).toBe(rawGuide.responsibilities);
+      expect(textareas[1]?.value).toBe(rawGuide.collaboration);
     } finally {
       await act(async () => root.unmount());
       root.queryClient.clear();

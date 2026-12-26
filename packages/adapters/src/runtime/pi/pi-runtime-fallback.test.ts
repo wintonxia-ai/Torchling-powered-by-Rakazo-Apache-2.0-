@@ -561,11 +561,11 @@ describe("Pi runtime transient model retries", () => {
         const failure = message(primary, [], "error", "Request timed out.");
         pending.push({ type: "error", reason: "error", error: failure });
         pending.end(failure);
-      }, 30_000);
+      }, 10_000);
       return pending;
     });
     const outcome = run(request()).catch((error: unknown) => error);
-    await vi.advanceTimersByTimeAsync(100_000);
+    await vi.advanceTimersByTimeAsync(MODEL_STREAM_TIMEOUT_MS - 20_000);
     expect(providerState.stream).toHaveBeenCalledTimes(3);
     expect(providerState.delay.mock.calls.map(([delay]) => delay)).toEqual([2_000, 8_000]);
     expect(await outcome).toEqual(expect.objectContaining({ message: "Request timed out." }));

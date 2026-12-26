@@ -340,3 +340,46 @@ it("keeps L0, ellipsis toggle, parent (L3), and current (L4) visible and clickab
   expect(container.querySelector('nav[aria-label="文件路径"]')).toBe(nav);
   expect(paneBefore).toBeTruthy();
 });
+
+it("uses mobile-friendly upload copy and 512 MB unit on narrow screens while preserving desktop drag copy", async () => {
+  // Narrow mobile viewport (< 640px)
+  setMedia(true);
+  await act(async () =>
+    root.render(
+      <FilePane
+        space={space}
+        page={{ rows: [], folders: [] }}
+        view=""
+        parent={null}
+        request={vi.fn()}
+        open={vi.fn()}
+        refresh={vi.fn()}
+        denied={vi.fn()}
+      />,
+    ),
+  );
+  expect(container.textContent).toContain("选择文件上传");
+  expect(container.textContent).toContain("512 MB");
+  expect(container.textContent).not.toContain("将文件拖到这里");
+  expect(container.textContent).not.toContain("512 MiB");
+
+  // Desktop viewport (>= 640px)
+  setMedia(false);
+  await act(async () =>
+    root.render(
+      <FilePane
+        space={{ ...space, id: "desktop-space-id" }}
+        page={{ rows: [], folders: [] }}
+        view=""
+        parent={null}
+        request={vi.fn()}
+        open={vi.fn()}
+        refresh={vi.fn()}
+        denied={vi.fn()}
+      />,
+    ),
+  );
+  expect(container.textContent).toContain("将文件拖到这里");
+  expect(container.textContent).toContain("512 MB");
+  expect(container.textContent).not.toContain("512 MiB");
+});

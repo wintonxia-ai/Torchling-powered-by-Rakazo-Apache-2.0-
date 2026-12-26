@@ -339,13 +339,13 @@ export function FilePane(props: Props) {
     </>
   );
 }
-function FirstUpload({ create }: { create: () => void }) {
+function FirstUpload({ create, narrow }: { create: () => void; narrow: boolean }) {
   const picker = useResumablePicker();
   return (
     <SpaceGuide
       icon={Upload}
-      title="将文件拖到这里"
-      dropZone
+      title={narrow ? "选择文件上传" : "将文件拖到这里"}
+      dropZone={!narrow}
       action={
         <>
           <Button disabled={!picker?.enabled} onClick={picker?.choose}>
@@ -359,7 +359,7 @@ function FirstUpload({ create }: { create: () => void }) {
         </>
       }
     >
-      单个文件不超过 512 MiB。
+      单个文件不超过 512 MB。
     </SpaceGuide>
   );
 }
@@ -673,7 +673,7 @@ function Disk({
         aria-label={grid ? "缩略图网格" : "文件列表"}
       >
         {firstUpload ? (
-          <FirstUpload create={() => show({ mode: "doc" })} />
+          <FirstUpload create={() => show({ mode: "doc" })} narrow={narrow} />
         ) : !page.rows.length && searching ? (
           <SpaceGuide
             icon={Folder}

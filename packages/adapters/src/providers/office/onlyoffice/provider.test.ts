@@ -128,9 +128,24 @@ describe("onlyoffice provider", () => {
     });
     expect(config).toMatchObject({
       document: { permissions: { download: false, print: false, copy: false, edit: true } },
+      editorConfig: {
+        coEditing: { mode: "fast", change: false },
+      },
     });
-    expect(typeof config.token).toBe("string");
-    expect(createHash("sha256").update(String(config.token)).digest("hex")).toHaveLength(64);
+    const { token: browserToken, ...unsignedConfig } = config;
+    expect(typeof browserToken).toBe("string");
+    await expect(
+      verifyOfficeJwt(
+        "browser",
+        String(browserToken),
+        secrets,
+        unsignedConfig as unknown as Record<string, unknown>,
+        1_700_000_010,
+      ),
+    ).resolves.toMatchObject({
+      editorConfig: { coEditing: { mode: "fast", change: false } },
+    });
+    expect(createHash("sha256").update(String(browserToken)).digest("hex")).toHaveLength(64);
   });
   it("unwraps Docs 9.4 payload wrappers and independently checks body.token", async () => {
     const flat = { key: "callback-key", status: 1, users: ["p1"] };

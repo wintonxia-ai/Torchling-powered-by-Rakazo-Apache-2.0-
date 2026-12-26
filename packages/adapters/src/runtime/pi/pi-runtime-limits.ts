@@ -4,7 +4,7 @@ import { sliceWellFormed } from "@rakazo/core";
 import { LOCAL_PROVIDER_ID } from "./models/pi-local-provider-id.js";
 
 /** Per-attempt wait for response headers; this does not cap active streaming duration. */
-export const MODEL_STREAM_TIMEOUT_MS = 120_000;
+export const MODEL_STREAM_TIMEOUT_MS = 60_000;
 /** Bound connection establishment independently of response streaming. */
 export const MODEL_CONNECT_TIMEOUT_MS = 30_000;
 /**
@@ -12,7 +12,7 @@ export const MODEL_CONNECT_TIMEOUT_MS = 30_000;
  * unbounded. Bound silence for every provider so a stalled stream can fail
  * and advance the configured fallback chain.
  */
-export const MODEL_STREAM_IDLE_TIMEOUT_MS = 180_000;
+export const MODEL_STREAM_IDLE_TIMEOUT_MS = 60_000;
 export const DEFAULT_MODEL_STREAM_MAX_RETRIES = 1;
 
 /**

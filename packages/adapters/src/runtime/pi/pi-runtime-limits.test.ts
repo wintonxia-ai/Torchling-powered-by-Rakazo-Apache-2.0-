@@ -81,6 +81,20 @@ describe.each([
 describe("extended model inference timeouts", () => {
   afterEach(() => vi.unstubAllEnvs());
 
+  it("bounds default first-byte and idle stream watchdogs to 60 seconds while preserving env overrides", () => {
+    vi.stubEnv("MODEL_STREAM_TIMEOUT_MS", undefined);
+    vi.stubEnv("MODEL_STREAM_IDLE_TIMEOUT_MS", undefined);
+    expect(MODEL_STREAM_TIMEOUT_MS).toBe(60_000);
+    expect(MODEL_STREAM_IDLE_TIMEOUT_MS).toBe(60_000);
+    expect(modelStreamTimeoutMs()).toBe(60_000);
+    expect(modelStreamIdleTimeoutMs()).toBe(60_000);
+
+    vi.stubEnv("MODEL_STREAM_TIMEOUT_MS", "120000");
+    vi.stubEnv("MODEL_STREAM_IDLE_TIMEOUT_MS", "180000");
+    expect(modelStreamTimeoutMs()).toBe(120_000);
+    expect(modelStreamIdleTimeoutMs()).toBe(180_000);
+  });
+
   it("accepts a 230-minute model request timeout", () => {
     vi.stubEnv("MODEL_STREAM_TIMEOUT_MS", "13800000");
     expect(modelStreamTimeoutMs()).toBe(13_800_000);

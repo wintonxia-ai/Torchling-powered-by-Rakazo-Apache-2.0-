@@ -33,8 +33,10 @@ import { annotationKey, annotationText, base, canComment, canEdit, visibleLabel 
 vi.mock("pdfjs-dist", () => ({ GlobalWorkerOptions: {} }));
 type CollabOptions = {
   document: Y.Doc;
+  flushDelay?: number | false;
   onAuthenticated: (arg: { scope: string }) => void;
   onSynced: (arg: { state: boolean }) => void;
+  onOutgoingMessage?: (arg: { message: { type?: number; description?: string } }) => void;
   onStateless: (arg: { payload: string }) => void;
   onDisconnect: () => void;
   onAuthenticationFailed: () => void;
@@ -1135,6 +1137,138 @@ it("mounts Office from a single authenticated session without streaming the sour
   expect(JSON.parse(String(init?.body))).toEqual({ botId: "bot", conversationId: "chat" });
   expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${t.scopeToken}`);
   expect(JSON.stringify(launch.ticket.collab)).not.toContain(token);
+  expect(container.querySelector('[data-testid="office-collab-loading"]')).toBeTruthy();
+
+  const frame = container.querySelector("iframe")!;
+  const frameWindow = frame.contentWindow;
+  // Spoofed origin or mismatched sessionId must not dismiss the readiness overlay.
+  await act(async () => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: "https://evil.example",
+        source: frameWindow,
+        data: { type: "torchling.office.ready", sessionId: launch.ticket.ticketId },
+      }),
+    );
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin,
+        source: frameWindow,
+        data: { type: "torchling.office.ready", sessionId: "wrong-session" },
+      }),
+    );
+  });
+  expect(container.querySelector('[data-testid="office-collab-loading"]')).toBeTruthy();
+
+  await act(async () => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin,
+        source: frameWindow,
+        data: { type: "torchling.office.ready", sessionId: launch.ticket.ticketId },
+      }),
+    );
+  });
+  expect(container.querySelector('[data-testid="office-collab-loading"]')).toBeNull();
+});
+it("batches native collab writes with flushDelay=40 and waits for both auth and sync before mounting editable focus", async () => {
+  liveDoc = "44431122-f91e-4f93-a7aa-9350c1698329";
+  const expiresAt = new Date(Date.now() + 60000).toISOString();
+  const collab = {
+    engine: "yjs" as const,
+    mode: "edit" as const,
+    capabilities: ["view", "edit", "presence"],
+    expiresAt,
+    sessionUrl: `/api/v1/torchling/documents/${liveDoc}/collab/session`,
+    limits: { maxDocumentBytes: 8388608 },
+  };
+  fetcher.mockImplementation(async (input) => {
+    const path = String(input);
+    if (path.endsWith("tickets"))
+      return Response.json({
+        ok: true,
+        ticket: {
+          ...ticket("edit"),
+          docId: liveDoc,
+          fileName: "同编.torchdoc",
+          ext: "torchdoc",
+          detectedMime: "text/plain",
+          saveUrl: undefined,
+          contentUrl: `/api/v1/torchling/doc-stream/${liveDoc}/content?rev=rev3`,
+          annotationsUrl: `/api/v1/torchling/doc-stream/${liveDoc}/annotations`,
+          wsRevokeChannel: {
+            topic: `doc.acl:org:${liveDoc}:member:session`,
+            subscriptionToken: "B".repeat(43),
+          },
+          collab,
+          ticketId: `ticket-${fetcher.mock.calls.length}`,
+        },
+      });
+    if (path.endsWith("/collab/session"))
+      return Response.json({
+        ok: true,
+        roomId: "fa018122-f91e-4f93-a7aa-9350c1698329",
+        token: "C".repeat(43),
+        expiresAt,
+        collab,
+      });
+    if (path.endsWith("annotations")) return Response.json({ annotations: [] });
+    return new Response("");
+  });
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  cleanup = () => root.unmount();
+  await act(async () =>
+    root.render(
+      <DocumentHostModal
+        file={{
+          url: "/api/files/torchdoc",
+          name: "同编.torchdoc",
+          size: 42,
+          space: "demo",
+          docId: liveDoc,
+        }}
+        close={vi.fn()}
+      />,
+    ),
+  );
+  await vi.waitFor(() => expect(collabSocket).toBeDefined());
+  expect(collabSocket!.flushDelay).toBe(40);
+
+  const seedDoc = new Y.Doc();
+  const paragraph = new Y.XmlElement("paragraph");
+  const yText = new Y.XmlText();
+  seedDoc.getXmlFragment("default").insert(0, [paragraph]);
+  paragraph.setAttribute("blockId", "p-first");
+  paragraph.insert(0, [yText]);
+  yText.insert(0, "初始");
+
+  // If onSynced arrives BEFORE onAuthenticated, editor stays unmounted so nativeWriteGuard cannot swallow the first keystroke.
+  await act(async () => {
+    Y.applyUpdate(collabSocket!.document, Y.encodeStateAsUpdate(seedDoc), "provider");
+    collabSocket!.onSynced({ state: true });
+  });
+  expect(document.querySelector(".ProseMirror")).toBeNull();
+
+  // Once authentication completes, editor mounts immediately in editable mode and preserves first & subsequent local edits.
+  await act(async () => {
+    collabSocket!.onAuthenticated({ scope: "read-write" });
+  });
+  await vi.waitFor(() => expect(document.querySelector(".ProseMirror")).toBeTruthy());
+  expect(document.querySelector(".ProseMirror")?.getAttribute("contenteditable")).toBe("true");
+
+  // Simulate multiple keystrokes batched into 1 outgoing UpdateMessage and persisted as 1 stateSeq.
+  await act(async () => {
+    const frag = collabSocket!.document.getXmlFragment("default");
+    const firstParagraph = frag.get(0) as Y.XmlElement;
+    const textNode = firstParagraph.get(0) as Y.XmlText;
+    textNode.insert(0, "首");
+    textNode.insert(1, "字");
+    collabSocket!.onOutgoingMessage?.({
+      message: { type: 0, description: "A document update" },
+    });
+    collabSocket!.onStateless({ payload: JSON.stringify({ type: "persisted", stateSeq: 1 }) });
+  });
+  expect(document.querySelector(".ProseMirror")?.textContent).toContain("首字初始");
 });
 it("folds secondary preview actions into 更多工具 on a 390-wide viewport", async () => {
   vi.stubGlobal("matchMedia", (query: string) => ({

@@ -24,6 +24,7 @@ import { selectedSpaceId, withSpaceHeaders } from "../../../lib/query/rpc";
 import { useBoundSpaceId } from "../../../lib/query/space-rpc";
 import { errorText } from "../../../lib/query/user-error";
 import { useEventListener } from "../../../lib/use-event-listener";
+import { sanitizePublicBotText } from "../../../shell-v3/workbench/public-bot-details";
 import { useWorkspaceHome } from "../../../shell-v3/workspace-context";
 import { delayed, Messages } from "../../../stage-a/live/Messages";
 import { useLiveRefresh, useTurnText } from "../../../stage-a/live/transport";
@@ -883,7 +884,8 @@ function ActiveChat({
                   )}
                   <EmptyTitle className="wrap-anywhere">和{name}开始对话</EmptyTitle>
                   <EmptyDescription className="wrap-anywhere">
-                    {guide?.description || "说说你想完成的事、已有的材料和希望得到的结果。"}
+                    {sanitizePublicBotText(guide?.description) ||
+                      "说说你想完成的事、已有的材料和希望得到的结果。"}
                   </EmptyDescription>
                   <div className="flex flex-wrap justify-center gap-2">
                     <Button

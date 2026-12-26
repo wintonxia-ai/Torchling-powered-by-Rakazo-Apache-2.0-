@@ -194,3 +194,137 @@ it("links each title and action only to authorized disks, keeping controls outsi
   await draw([], true);
   expect(shared.querySelector("a")?.getAttribute("href")).toBe("/w/space/company");
 });
+
+it("R2-A-UX-01 excludes retired, suspended and revoked public bots from shared workspace count and cards", async () => {
+  const sharedSpace: OverviewSpace = {
+    id: "shared-org",
+    kind: "shared",
+    name: "企业",
+    humans: [],
+    bots: [
+      {
+        id: "active-1",
+        name: "NexusOne 行政专员",
+        status: "在岗",
+        category: "公共岗",
+        duties: "行政",
+        eligible: false,
+      },
+      {
+        id: "active-2",
+        name: "NexusOne 财务专员",
+        status: "在岗",
+        category: "公共岗",
+        duties: "财务",
+        eligible: false,
+      },
+      {
+        id: "retired-qa",
+        name: "[QA-TEST] 已卸任岗位",
+        status: "已卸任",
+        category: "公共岗",
+        duties: "测试",
+        eligible: false,
+      },
+      {
+        id: "paused-1",
+        name: "暂停岗位",
+        status: "已暂停",
+        category: "公共岗",
+        duties: "暂停",
+        eligible: false,
+      },
+      {
+        id: "revoked-1",
+        name: "撤销岗位",
+        status: "已撤销",
+        category: "公共岗",
+        duties: "撤销",
+        eligible: false,
+      },
+    ],
+  };
+  await act(async () =>
+    root.render(
+      <WorkspaceOverview
+        spaces={[sharedSpace, me]}
+        serviceStates={new Map([["active-2", "suspended"]])}
+        actions={() => null}
+        retry={() => {}}
+      />,
+    ),
+  );
+  const sharedCard = host.querySelector('[data-workspace="shared-org"]')!;
+  expect(sharedCard.textContent).toContain("1 台 Bot");
+  expect(sharedCard.textContent).toContain("NexusOne 行政专员");
+  expect(sharedCard.textContent).not.toContain("NexusOne 财务专员");
+  expect(sharedCard.textContent).not.toContain("[QA-TEST] 已卸任岗位");
+  expect(sharedCard.textContent).not.toContain("暂停岗位");
+  expect(sharedCard.textContent).not.toContain("撤销岗位");
+
+  const privateCard = host.querySelector('[data-workspace="me"]')!;
+  expect(privateCard.textContent).toContain("1 台 Bot");
+});
+
+it("R2-A-UX-01 aligns CompanyWorkspacesPage shared bot list with useServiceStatus", async () => {
+  const sharedSpace: OverviewSpace = {
+    id: "shared-org",
+    kind: "shared",
+    name: "企业",
+    humans: [],
+    bots: [
+      {
+        id: "bot-ok",
+        name: "在岗公共助手",
+        status: "在岗",
+        category: "公共岗",
+        duties: "服务",
+        eligible: false,
+      },
+      {
+        id: "bot-retired-post",
+        name: "刚卸任岗位",
+        status: "在岗",
+        category: "公共岗",
+        duties: "旧服务",
+        eligible: false,
+      },
+      {
+        id: "bot-retired-overview",
+        name: "[QA-TEST] 卸任测试",
+        status: "已卸任",
+        category: "公共岗",
+        duties: "测试",
+        eligible: false,
+      },
+    ],
+  };
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({
+        uid: "u",
+        admin: false,
+        spaces: [{ id: "shared-org", name: "企业", kind: "shared", manager: false }],
+        posts: [{ id: "bot-retired-post", applicant: "u", inactive: "retired" }],
+        bots: [],
+        people: [],
+        publicBots: [{ id: "bot-ok", name: "在岗公共助手" }],
+        requests: [],
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ uid: "u", spaces: [sharedSpace] }));
+  vi.stubGlobal("fetch", request);
+  await act(async () =>
+    root.render(
+      <MemoryRouter>
+        <CompanyWorkspacesPage section="workspaces" embedded />
+      </MemoryRouter>,
+    ),
+  );
+  const sharedCard = host.querySelector('[data-workspace="shared-org"]')!;
+  expect(sharedCard.textContent).toContain("1 台 Bot");
+  expect(sharedCard.textContent).toContain("在岗公共助手");
+  expect(sharedCard.textContent).not.toContain("刚卸任岗位");
+  expect(sharedCard.textContent).not.toContain("[QA-TEST] 卸任测试");
+});

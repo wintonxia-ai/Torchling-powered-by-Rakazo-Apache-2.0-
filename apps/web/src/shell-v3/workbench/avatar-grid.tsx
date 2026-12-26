@@ -196,7 +196,14 @@ export function AvatarGrid({
               (!cards.length ? (
                 <p className="px-2 py-1.5 text-label text-muted-foreground">暂无可用的 Bot</p>
               ) : (
-                <div className="grid grid-cols-3 gap-px @min-[244px]:grid-cols-4 @min-[320px]:grid-cols-5">
+                <div
+                  data-testid={isPublicGroup ? "public-bots-list" : undefined}
+                  className={
+                    isPublicGroup
+                      ? "flex flex-col gap-0.5"
+                      : "grid grid-cols-3 gap-px @min-[244px]:grid-cols-4 @min-[320px]:grid-cols-5"
+                  }
+                >
                   {cards.map((card) => {
                     const path = destination(card);
                     const current =
@@ -247,12 +254,16 @@ export function AvatarGrid({
                             onSelectPublicBot(card.botId);
                           }
                         }}
-                        className="flex min-w-0 flex-col items-center rounded-lg p-px text-center outline-none ring-inset transition-colors hover:bg-card/80 hover:ring-1 hover:ring-foreground/15 focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-tone-gold/15 aria-[current=page]:ring-1 aria-[current=page]:ring-tone-gold/40"
+                        className={
+                          isPublicGroup
+                            ? "flex min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-start outline-none ring-inset transition-colors hover:bg-card/80 hover:ring-1 hover:ring-foreground/15 focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-tone-gold/15 aria-[current=page]:ring-1 aria-[current=page]:ring-tone-gold/40"
+                            : "flex min-w-0 flex-col items-center rounded-lg p-px text-center outline-none ring-inset transition-colors hover:bg-card/80 hover:ring-1 hover:ring-foreground/15 focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-tone-gold/15 aria-[current=page]:ring-1 aria-[current=page]:ring-tone-gold/40"
+                        }
                       >
-                        <div className="relative">
+                        <div className={isPublicGroup ? "relative shrink-0" : "relative"}>
                           <BotAvatar
                             activity="idle"
-                            size={38}
+                            size={isPublicGroup ? 28 : 38}
                             identity={card.botId}
                             color={card.color}
                             avatarSet={card.avatarSet}
@@ -275,13 +286,20 @@ export function AvatarGrid({
                             />
                           )}
                         </div>
-                        <span className="w-full truncate text-label" title={card.name}>
+                        <span
+                          className={
+                            isPublicGroup
+                              ? "min-w-0 flex-1 truncate text-body-sm font-medium"
+                              : "w-full truncate text-label"
+                          }
+                          title={card.name}
+                        >
                           {highlight(card.name, term)}
                         </span>
                         {isPublicGroup && card.mode === "supervision" && (
                           <span
                             data-testid="supervision-badge"
-                            className="mt-0.5 rounded-full bg-tone-jade/15 px-1.5 py-px text-caption leading-tight font-medium text-tone-jade"
+                            className="shrink-0 rounded-full bg-tone-jade/15 px-1.5 py-px text-caption leading-tight font-medium text-tone-jade"
                           >
                             监管
                           </span>

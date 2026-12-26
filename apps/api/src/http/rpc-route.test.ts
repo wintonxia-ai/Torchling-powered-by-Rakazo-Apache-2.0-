@@ -164,3 +164,45 @@ it("opens only the two catalog reads to a directory member and logs no ambient a
     installLogger(prior);
   }
 });
+
+describe("SSE anti-buffering headers on RPC streams", () => {
+  it("sets X-Accel-Buffering and Cache-Control on text/event-stream responses only", async () => {
+    const app = new Hono();
+    const subscribe = os.$context<{ actor: unknown }>().handler(async function* () {
+      yield { type: "thread.progress", text: "hi" };
+    });
+    const ping = os.$context<{ actor: unknown }>().handler(() => ({ ok: true }));
+    const session = vi.fn(async () => ({
+      actor: {
+        spaceId: "own",
+        userId: "owner",
+        email: "owner@example.test",
+        isDeploymentOwner: false,
+      },
+      sessionId: "session",
+    }));
+    mountRpcRoute(app, { threads: { subscribe, ping } } as never, session, {
+      ...env,
+      maxUploadSizeBytes: 1024,
+    });
+
+    const sseReply = await app.request("/rpc/threads/subscribe", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ json: {} }),
+    });
+    expect(sseReply.status).toBe(200);
+    expect(sseReply.headers.get("content-type")?.toLowerCase()).toContain("text/event-stream");
+    expect(sseReply.headers.get("x-accel-buffering")).toBe("no");
+    expect(sseReply.headers.get("cache-control")).toBe("private, no-store, no-transform");
+    await sseReply.body?.cancel();
+
+    const jsonReply = await app.request("/rpc/threads/ping", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ json: {} }),
+    });
+    expect(jsonReply.status).toBe(200);
+    expect(jsonReply.headers.get("x-accel-buffering")).toBeNull();
+  });
+});

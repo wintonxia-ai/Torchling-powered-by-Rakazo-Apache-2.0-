@@ -16,11 +16,23 @@ export function chatPreferencesQuery(queries: SpaceQueries, userId?: string | nu
   };
 }
 
+/**
+ * Resolves effective chat preferences from account-saved values and device defaults.
+ * When `saved.streamReplies` is `null` or `undefined`, streaming falls back to the
+ * device preference (which defaults to enabled unless explicitly turned off).
+ */
+export function resolveChatPreferences(
+  saved: ChatPreferences | undefined,
+  device: { composerModelPicker: boolean; streamReplies: boolean },
+) {
+  return {
+    composerModelPicker: saved?.composerModelPicker ?? device.composerModelPicker,
+    streamReplies: saved?.streamReplies ?? device.streamReplies,
+  };
+}
+
 export function useChatPreferences(saved: ChatPreferences | undefined) {
   const composerModelPicker = deviceChatPreferences.composerModelPicker.use();
   const streamReplies = deviceChatPreferences.streamReplies.use();
-  return {
-    composerModelPicker: saved?.composerModelPicker ?? composerModelPicker,
-    streamReplies: saved?.streamReplies ?? streamReplies,
-  };
+  return resolveChatPreferences(saved, { composerModelPicker, streamReplies });
 }

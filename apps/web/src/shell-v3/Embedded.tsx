@@ -51,13 +51,20 @@ export function ModuleTabs({
 }) {
   const location = useLocation();
   const compact = root === "/w/org" || root === "/w/capability";
+  const tasksBar = root === "/w/tasks";
   // The legacy workflow editor keeps its return link. The apps catalog has no extra tab.
   const appsCatalog =
     root === "/w/capability" && active === "apps" && !location.pathname.endsWith("/workflows");
   return (
     <nav
       aria-label={label}
-      className={`torch-module-tabs flex h-[52px] w-full min-w-0 scroll-smooth whitespace-nowrap shrink-0 items-stretch gap-1 overflow-x-auto border-b px-5 ${compact || root === "/w/tasks" ? "max-md:h-auto max-md:flex-wrap max-md:[&>a]:min-h-10 max-md:[&>div]:w-full max-md:[&>div]:justify-end max-md:[&>div]:ps-0 max-md:[&>div]:pb-2 max-md:[&>div:empty]:hidden" : ""}`}
+      className={`torch-module-tabs flex h-[52px] w-full min-w-0 scroll-smooth whitespace-nowrap shrink-0 items-stretch gap-1 overflow-x-auto border-b px-5 ${
+        compact
+          ? "max-md:h-auto max-md:flex-wrap max-md:[&>a]:min-h-10 max-md:[&>div]:w-full max-md:[&>div]:justify-end max-md:[&>div]:ps-0 max-md:[&>div]:pb-2 max-md:[&>div:empty]:hidden"
+          : tasksBar
+            ? "max-md:h-11 max-md:flex-nowrap max-md:overflow-x-auto max-md:px-3 max-md:[&>a]:px-2.5"
+            : ""
+      }`}
     >
       {items.map(([id, text]) => (
         <Link
@@ -97,7 +104,7 @@ export function SpaceSwitcher({
     <>
       {confirmationModal}
       <OptionSelect
-        className="ms-auto w-48 max-w-full"
+        className="ms-auto min-w-0 flex-1 max-w-48"
         aria-label="所在空间"
         value={activeSpaceId}
         options={(messageSpaces ?? workingSpaces(data)).map((s) => ({

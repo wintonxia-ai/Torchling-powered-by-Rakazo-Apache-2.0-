@@ -77,10 +77,12 @@ export default function OfficeCollabAdapter({
   const proof = useRef<{ roomId: string; token: string } | undefined>(undefined);
   const [src, setSrc] = useState<string>();
   const [origin, setOrigin] = useState<string>();
+  const [ready, setReady] = useState(false);
   const [blank, setBlank] = useState(false);
 
   function destroy(reason: string) {
     setBlank(true);
+    setReady(false);
     setSrc(undefined);
     proof.current = undefined;
     if (reason === "disconnect") callbacks.onCollabFreeze?.(reason);
@@ -127,6 +129,7 @@ export default function OfficeCollabAdapter({
         )
           throw Error("OFFICE_HOST");
         proof.current = { roomId: session.roomId, token: session.token };
+        setReady(false);
         setOrigin(nextOrigin);
         setSrc(nextUrl);
       })
@@ -149,6 +152,7 @@ export default function OfficeCollabAdapter({
   useEffect(() => {
     function onMessage(event: MessageEvent) {
       if (!origin || !officeMessageAllowed(event, iframe.current, origin, sessionId)) return;
+      if (event.data.type === "torchling.office.ready") setReady(true);
       if (event.data.type === "torchling.office.review" && typeof event.data.id === "string")
         callbacks.onShadowReview?.(event.data.id);
       if (event.data.type === "torchling.office.disconnect") destroy("disconnect");
@@ -192,7 +196,7 @@ export default function OfficeCollabAdapter({
       </p>
     );
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col" aria-busy={!ready}>
       <iframe
         ref={iframe}
         title="文档协作宿主"
@@ -209,6 +213,16 @@ export default function OfficeCollabAdapter({
           proof.current = undefined;
         }}
       />
+      {!ready && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="office-collab-loading"
+          className="absolute inset-0 flex items-center justify-center bg-background/85 text-body-sm text-muted-foreground backdrop-blur-[1px]"
+        >
+          正在准备协作编辑器，请稍候…
+        </div>
+      )}
     </div>
   );
 }
