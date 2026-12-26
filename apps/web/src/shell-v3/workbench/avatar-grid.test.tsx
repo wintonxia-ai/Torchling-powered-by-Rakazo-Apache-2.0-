@@ -293,7 +293,17 @@ it("keeps public-bot titles on the same left edge and drops redundant workspace 
   expect(groups.find((g) => g.id === "work/qa-proj")?.name).toBe("[QA-PROJ] 储能交付");
   expect(groups.find((g) => g.id === "team/ai")?.name).toBe("组织");
   expect(groups.find((g) => g.id === "team/ai")?.name).not.toContain("的工作空间");
-  await render("", data, main);
+  const personal = { ...main, name: "Torchling · 乙" };
+  await render("", { ...data, personal: [personal] }, personal);
+  for (const bot of [personal, ...data.projectBots]) {
+    const row = host.querySelector(`[data-bot="${bot.botId}"]`)!;
+    const name = row.querySelector(`[title="${bot.name}"]`)!;
+    expect(row.parentElement?.classList).toContain("grid-cols-1");
+    expect(row.classList).not.toContain("flex-col");
+    expect(name.textContent).toBe(bot.name);
+    expect(name.classList).toContain("min-w-0");
+    expect(name.classList).toContain("flex-1");
+  }
   const publicHeader = host.querySelector('[data-testid="public-bots-group"] button')!;
   const personalHeader = host.querySelector('section[aria-label="小林的私人空间"] button')!;
   expect(publicHeader.querySelectorAll("svg")).toHaveLength(

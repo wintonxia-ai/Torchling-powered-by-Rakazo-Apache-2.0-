@@ -1,19 +1,20 @@
-import { Checkbox, toast } from "@rakazo/ui-web";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock } from "lucide-react";
+import { Button, Checkbox, toast } from "@rakazo/ui-web";
+import { useMutation } from "@tanstack/react-query";
+import { ChevronDown, Clock } from "lucide-react";
+import { useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryUserId } from "../../lib/query/query";
 import { WorkApiError } from "../../pages/torchling/tasks/api";
-import type { Overview } from "../../pages/torchling/tasks/types";
+import { businessLabels } from "../../pages/torchling/tasks/wave5/WorkDualStatusPill";
 import type { LiveOverviewItem } from "../../pages/torchling/tasks/wave5/work-overview-api";
 import {
   completeQuickWork,
   isPersonalLightweightTask,
-  reopenQuickWork,
+  useOverview,
   workMessage,
 } from "../../pages/torchling/tasks/wave5/work-overview-api";
 import { useKeepAliveActive } from "../KeepAliveHost";
-import { navigationKey, reportNavigationStatus } from "../navigation-cache";
+import { reportNavigationStatus, useNavigationAccess } from "../navigation-cache";
 import { useWorkspace } from "../workspace-context";
 import { previewText } from "./service-previews";
 
@@ -33,33 +34,6 @@ function blockerLine(item: LiveOverviewItem) {
   return previewText(item.statusNote || item.blockedReason || item.nextAction || "");
 }
 
-async function readBotOverview(spaceId: string, botId: string, signal: AbortSignal) {
-  const params = new URLSearchParams({
-    lockedSpaceId: spaceId,
-    spaceId,
-    botId,
-    limit: "100",
-  });
-  const response = await fetch("/api/torchling/work-overview?" + params, {
-    cache: "no-store",
-    credentials: "include",
-    signal,
-  });
-  if (response.status === 401 || response.status === 403) {
-    reportNavigationStatus(response.status);
-    const error = new Error("无法访问，请重新选择空间或任务。") as Error & { status: number };
-    error.status = response.status;
-    throw error;
-  }
-  if (!response.ok) throw new Error("任务暂时无法读取");
-  const result = (await response.json()) as Overview;
-  const spaces = new Set(result.visibleSpaces?.map((space) => space.id) ?? []);
-  if (!result.ok || result.spaceRevoked || !spaces.has(spaceId) || !Array.isArray(result.items)) {
-    throw new Error("任务暂时无法读取");
-  }
-  return result;
-}
-
 export function WorkbenchBotTasksCard({
   uid,
   spaceId,
@@ -74,46 +48,25 @@ export function WorkbenchBotTasksCard({
   supervision?: boolean;
 }) {
   const queryUid = useQueryUserId();
-  const client = useQueryClient();
-  const { data } = useWorkspace();
+  const { data, activeSpaceId } = useWorkspace();
   const slotActive = useKeepAliveActive();
-  const visible = data.spaces?.some((space) => space.id === spaceId) === true;
-  const enabled =
+  const access = useNavigationAccess();
+  const space = data.spaces.find((entry) => entry.id === spaceId);
+  const privateBot =
+    space?.kind === "private" ? data.bots.find((bot) => bot.id === botId) : undefined;
+  const personalMain = privateBot?.isMain === true;
+  const visible =
     slotActive &&
     ready &&
-    !supervision &&
-    visible &&
-    !!uid &&
-    !!spaceId &&
-    !!botId &&
-    queryUid === uid;
-  const query = useQuery({
-    queryKey: ["torchling", "work-overview", uid, navigationKey(uid, spaceId), spaceId, botId],
-    enabled,
-    gcTime: 0,
-    retry: false,
-    queryFn: ({ signal }) => readBotOverview(spaceId, botId, signal),
-  });
-  const toggle = useMutation({
-    mutationFn: ({ space, workId, done }: { space: string; workId: string; done: boolean }) =>
-      done ? reopenQuickWork(space, workId) : completeQuickWork(space, workId),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["torchling", "work-overview"] });
-    },
-    onError: (error) => {
-      toast.error(workMessage(error));
-      if (error instanceof WorkApiError && (error.status === 401 || error.status === 403)) {
-        reportNavigationStatus(error.status);
-      }
-    },
-  });
-  const liveItems = ((query.data?.items ?? []) as LiveOverviewItem[]).filter(
-    (item) =>
-      item.spaceId === spaceId && (!item.leadBot || item.leadBot.id === botId) && isLiveTask(item),
-  );
-  const shown = liveItems.slice(0, 8);
-  const total = query.data?.nextCursor ? `${liveItems.length}+` : String(liveItems.length);
-  const listHref = `/w/tasks/list?spaceId=${encodeURIComponent(spaceId)}`;
+    space &&
+    (space.kind !== "private" || privateBot) &&
+    activeSpaceId === spaceId &&
+    uid &&
+    spaceId &&
+    botId &&
+    queryUid === uid &&
+    data.uid === uid &&
+    access.uid === uid;
   if (supervision) return null;
   return (
     <section
@@ -122,52 +75,111 @@ export function WorkbenchBotTasksCard({
       className="min-w-0 max-w-full space-y-2 overflow-x-hidden rounded-xl border bg-card/85 p-3.5 text-body-sm"
     >
       <p className="font-semibold text-foreground">在途任务</p>
-      {!visible ? (
-        <p className="text-label text-muted-foreground">当前空间的在途任务暂不可见</p>
-      ) : query.isError ? (
+      {access.blocked ? (
         <p className="text-label text-muted-foreground">在途任务暂时无法读取</p>
-      ) : query.isPending ? (
-        <p className="text-label text-muted-foreground">正在读取在途任务…</p>
-      ) : shown.length === 0 ? (
-        <p className="text-label text-muted-foreground">对话中交办的任务会出现在这里</p>
+      ) : !visible ? (
+        <p className="text-label text-muted-foreground">当前空间的在途任务暂不可见</p>
       ) : (
-        <ul className="divide-y divide-border/60">
-          {shown.map((item) => (
-            <TaskRow
-              key={item.workId}
-              uid={uid}
-              item={item}
-              pending={toggle.isPending}
-              onToggle={(done) => toggle.mutate({ space: item.spaceId, workId: item.workId, done })}
-            />
-          ))}
-        </ul>
+        <BotTasks
+          key={JSON.stringify([access.sessionEpoch, uid, spaceId, botId, personalMain])}
+          uid={uid}
+          spaceId={spaceId}
+          botId={botId}
+          personalMain={personalMain}
+        />
       )}
-      {visible && !query.isError ? (
-        <Link
-          to={listHref}
-          className="inline-flex min-w-0 text-label text-muted-foreground hover:text-foreground"
-        >
-          查看全部 {total} 项 →
-        </Link>
-      ) : null}
     </section>
   );
 }
 
-function TaskRow({
+function BotTasks({
   uid,
+  spaceId,
+  botId,
+  personalMain,
+}: {
+  uid: string;
+  spaceId: string;
+  botId: string;
+  personalMain: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const listId = useId();
+  const params = new URLSearchParams({ lockedSpaceId: spaceId, spaceId, limit: "100" });
+  // The bot filter excludes unassigned quick tasks. Only the private main bot represents them.
+  if (!personalMain) params.set("botId", botId);
+  // The count must include live rows beyond the first page of completed work.
+  const { data, error, reload } = useOverview(params.toString(), Number.MAX_SAFE_INTEGER);
+  const toggle = useMutation({
+    mutationFn: (workId: string) => completeQuickWork(spaceId, workId),
+    onSuccess: reload,
+    onError: (error) => {
+      toast.error(workMessage(error));
+      if (error instanceof WorkApiError && (error.status === 401 || error.status === 403)) {
+        reportNavigationStatus(error.status);
+      }
+    },
+  });
+  if (error || (data && (data.scope !== "locked" || data.lockedSpaceId !== spaceId))) {
+    return <p className="text-label text-muted-foreground">在途任务暂时无法读取</p>;
+  }
+  if (!data) return <p className="text-label text-muted-foreground">正在读取在途任务…</p>;
+  const liveItems = data.items.filter((item: LiveOverviewItem) => {
+    if (item.spaceId !== spaceId || !isLiveTask(item)) return false;
+    if (item.leadBot) return item.leadBot.id === botId;
+    return (
+      personalMain &&
+      item.leadBot === null &&
+      (item.assignee?.id ?? item.assigneeId) === uid &&
+      isPersonalLightweightTask(item, uid)
+    );
+  });
+  if (!liveItems.length) {
+    return <p className="text-label text-muted-foreground">对话中交办的任务会出现在这里</p>;
+  }
+  const shown = expanded ? liveItems : liveItems.slice(0, 8);
+  return (
+    <>
+      <ul id={listId} className="max-h-96 divide-y divide-border/60 overflow-y-auto">
+        {shown.map((item) => (
+          <TaskRow
+            key={item.workId}
+            item={item}
+            expanded={expanded}
+            pending={toggle.isPending}
+            onToggle={() => toggle.mutate(item.workId)}
+          />
+        ))}
+      </ul>
+      <Button
+        type="button"
+        variant="text"
+        size="xs"
+        aria-controls={listId}
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+      >
+        {expanded ? "收起" : `查看全部 ${liveItems.length} 项`}
+        <ChevronDown aria-hidden="true" className={expanded ? "rotate-180" : undefined} />
+      </Button>
+    </>
+  );
+}
+
+function TaskRow({
+  expanded,
   item,
   pending,
   onToggle,
 }: {
-  uid: string;
+  expanded: boolean;
   item: LiveOverviewItem;
   pending: boolean;
-  onToggle: (done: boolean) => void;
+  onToggle: () => void;
 }) {
-  const personal = isPersonalLightweightTask(item, uid);
-  const done = item.businessState === "approved";
+  const actions: readonly string[] = item.allowedActions;
+  const canComplete = actions.includes("complete");
+  const textStyle = expanded ? "[overflow-wrap:anywhere]" : "truncate";
   const note = blockerLine(item);
   const title = previewText(item.title);
   const reviewHref = `/w/tasks/list?${new URLSearchParams({ spaceId: item.spaceId, workId: item.workId })}`;
@@ -175,14 +187,14 @@ function TaskRow({
     item.allowedActions?.includes("approve") || item.businessState === "pending_review";
   return (
     <li className="flex min-w-0 items-start gap-2 py-2">
-      {personal ? (
+      {canComplete ? (
         <Checkbox
           className="mt-0.5"
-          checked={done}
+          checked={false}
           disabled={pending}
-          aria-label={done ? `重开任务：${title}` : `完成任务：${title}`}
+          aria-label={`完成任务：${title}`}
           onCheckedChange={() => {
-            if (!pending) onToggle(done);
+            if (!pending) onToggle();
           }}
         />
       ) : (
@@ -192,14 +204,24 @@ function TaskRow({
         />
       )}
       <div className="min-w-0 flex-1">
-        <p className="truncate font-medium" title={title}>
+        <p className={`font-medium ${textStyle}`} title={title}>
           {title}
         </p>
         {note ? (
-          <p className="truncate text-caption text-muted-foreground" title={note}>
+          <p className={`text-caption text-muted-foreground ${textStyle}`} title={note}>
             {note}
           </p>
         ) : null}
+        {expanded && (
+          <p className="text-caption text-muted-foreground">
+            {businessLabels[item.businessState]}
+            {item.dueLocalDate && (
+              <time className="ms-2" dateTime={item.dueLocalDate}>
+                {item.dueLocalDate} 截止
+              </time>
+            )}
+          </p>
+        )}
       </div>
       {item.followupRoutineId ? (
         <Clock
@@ -207,7 +229,7 @@ function TaskRow({
           className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
         />
       ) : null}
-      {!personal && canReview ? (
+      {!canComplete && canReview ? (
         <Link to={reviewHref} className="shrink-0 text-caption text-action-fill hover:underline">
           去验收
         </Link>
