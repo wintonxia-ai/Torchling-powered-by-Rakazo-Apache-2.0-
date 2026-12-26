@@ -75,6 +75,31 @@ async function measure(fill: boolean) {
   return rows;
 }
 
+it("keeps both embedded mail button groups on one scrollable row at 390px", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const button = (label: string) =>
+      `<button class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs whitespace-nowrap shrink-0"><svg class="w-3.5 h-3.5 shrink-0"></svg>${label}</button>`;
+    await page.setContent(`<!doctype html><style>body{margin:0}${hostCss}${vendorCss}</style>
+      <div data-mail-workspace><div class="torchlink-mount-root flex flex-col">
+        <div data-testid="torchling-embedded-workspace-bar" class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+          <div class="flex items-center gap-1" role="tablist">${button("邮件")}${button("联系人")}</div>
+          <div class="flex items-center gap-1.5 shrink-0">${button("邮件模板")}${button("企业名片与记录")}</div>
+        </div>
+      </div></div>`);
+    const bar = page.getByTestId("torchling-embedded-workspace-bar");
+    const rows = await bar
+      .locator("button")
+      .evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().top));
+    expect(new Set(rows).size).toBe(1);
+    expect(await bar.evaluate((el) => getComputedStyle(el).overflowX)).toBe("auto");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  } finally {
+    await browser.close();
+  }
+});
+
 it("records the empty-inbox reading pane share before host fill", async () => {
   const rows = await measure(false);
   const wide = Object.fromEntries(rows.map((row) => [row.width, row]));

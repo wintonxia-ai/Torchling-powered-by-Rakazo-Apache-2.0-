@@ -220,6 +220,8 @@ it("keeps cancellation above a late invitation result and closes after one confi
   await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
   const writes = send.mock.calls.filter(([url]) => String(url).endsWith("/cancel"));
   expect(writes).toHaveLength(1);
+  expect(writes[0]?.[1]?.method).toBe("POST");
+  expect(new Headers(writes[0]?.[1]?.headers).get("x-rakazo-space-id")).toBe("space");
   expect(JSON.parse(String(writes[0]?.[1]?.body))).toMatchObject({
     eventId: event.id,
     baseRevision: 1,

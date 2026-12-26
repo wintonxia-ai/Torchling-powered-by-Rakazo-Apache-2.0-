@@ -25,6 +25,7 @@ import {
   neutralizeSpeakerLabels,
 } from "../../runtime/context/history-speakers.js";
 import { loadAgentScratchpadContext } from "../../runtime/context/scratchpad-context.js";
+import { sanitizeSensitiveText } from "../../runtime/pi/pi-runtime-errors.js";
 import { mapTurnTranscript, readTurnTranscript } from "../../runtime/pi/pi-runtime-transcript.js";
 import { skillReadResult } from "../../stage-a/intent/skill-read.js";
 import { loadAgentTicketContext } from "../../tasks/ticket-context.js";
@@ -50,12 +51,14 @@ const receiptTools = new Set([
 // Only complete, byte-identical built-in guides qualify. A skill name, version or
 // successful read alone cannot establish that a stored result contains no outside text.
 const guideResults = new Set(
-  [
-    creatorGuide,
-    enterpriseNormDesignerGuide,
-    ...officeSkillCatalog.filter((s) => s.skill === "builtin:torchling:guide"),
-  ].map(({ skill, name, version, body }) =>
-    JSON.stringify(skillReadResult({ name, ref: { id: skill, digest: version } }, body)),
+  [creatorGuide, enterpriseNormDesignerGuide, ...officeSkillCatalog].flatMap(
+    ({ skill, name, version, body }) => {
+      const receipt = JSON.stringify(
+        skillReadResult({ name, ref: { id: skill, digest: version } }, body),
+      );
+      // Storage redacts the "sk-" in task-breakdown. Derive both forms from trusted text only.
+      return [receipt, sanitizeSensitiveText(receipt)];
+    },
   ),
 );
 

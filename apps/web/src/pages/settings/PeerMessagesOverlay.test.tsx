@@ -9,12 +9,13 @@ import { createRoot } from "react-dom/client";
 import type { MockInstance } from "vitest";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ messages: vi.fn() }));
+const api = vi.hoisted(() => ({ messages: vi.fn(), scopedMessages: vi.fn() }));
 vi.mock("../../lib/query/rpc", () => {
   const client = { threads: api };
   return {
     rpc: client,
-    rpcForSpace: () => client,
+    rpcForSpace: (id: string) =>
+      id === "ai-org-space" ? { threads: { messages: api.scopedMessages } } : client,
     createSpaceRpc: () => client,
     selectedSpaceId: () => null,
   };
@@ -65,6 +66,7 @@ vi.mock("../../components/pages/PageBlockCard", () => ({
 }));
 
 import { spaceQueries } from "../../lib/query/query";
+import { SpaceRpcProvider } from "../../lib/query/space-rpc";
 import { PeerMessagesOverlay } from "./PeerMessagesOverlay";
 
 let scrollHeight: MockInstance<() => number>;
@@ -82,6 +84,7 @@ afterEach(() => {
   queryClient?.clear();
   document.body.innerHTML = "";
   api.messages.mockReset();
+  api.scopedMessages.mockReset();
 });
 
 function exchange(count: number) {
@@ -94,14 +97,18 @@ function exchange(count: number) {
   }));
 }
 
-async function open(onClose = () => undefined, cachedHistory?: ReturnType<typeof exchange>) {
+async function open(
+  onClose = () => undefined,
+  cachedHistory?: ReturnType<typeof exchange>,
+  spaceId?: string,
+) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   document.body.append(container);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   queryClient = client;
   if (cachedHistory) {
-    const queries = spaceQueries(null, null);
+    const queries = spaceQueries(null, spaceId ?? null);
     client.setQueryData(
       [
         ...queries.threads.messages.queryKey({ input: { botId: "chief", includePeerRuns: true } }),
@@ -114,15 +121,17 @@ async function open(onClose = () => undefined, cachedHistory?: ReturnType<typeof
   await act(async () =>
     root?.render(
       <QueryClientProvider client={client}>
-        <PeerMessagesOverlay
-          botId="chief"
-          botName="Chief"
-          botColor="blue"
-          peerBotId="peer"
-          peerBotName="Researcher"
-          peerBotColor="green"
-          onClose={onClose}
-        />
+        <SpaceRpcProvider spaceId={spaceId}>
+          <PeerMessagesOverlay
+            botId="chief"
+            botName="Chief"
+            botColor="blue"
+            peerBotId="peer"
+            peerBotName="Researcher"
+            peerBotColor="green"
+            onClose={onClose}
+          />
+        </SpaceRpcProvider>
       </QueryClientProvider>,
     ),
   );
@@ -149,6 +158,19 @@ async function refreshWithNewMessage(client: QueryClient) {
   await act(async () => client.refetchQueries());
   await settle();
 }
+
+it("loads every peer history page through the bound AI organization client", async () => {
+  api.scopedMessages
+    .mockResolvedValueOnce({ messages: exchange(1), olderCursor: 42 })
+    .mockResolvedValueOnce({ messages: [], olderCursor: null });
+  await open(undefined, undefined, "ai-org-space");
+  expect(api.messages).not.toHaveBeenCalled();
+  expect(api.scopedMessages).toHaveBeenCalledTimes(2);
+  expect(api.scopedMessages).toHaveBeenLastCalledWith(
+    { botId: "chief", includePeerRuns: true, before: 42 },
+    { signal: expect.any(AbortSignal) },
+  );
+});
 
 it("opens a long exchange at its latest message", async () => {
   scrollHeight.mockReturnValue(5_000);

@@ -147,7 +147,7 @@ function searchEntries(deferred: readonly ConnectorTool[]): CatalogEntry[] {
 
 function bridgeTools(deferred: readonly ConnectorTool[], paidServices: boolean) {
   return bridgeToolDefinitions(
-    formatNameIndexText(groupedNames(searchEntries(deferred))),
+    formatNameIndexText(groupedNames(searchEntries(deferred))).replaceAll(", ", ","),
     paidServices,
   );
 }

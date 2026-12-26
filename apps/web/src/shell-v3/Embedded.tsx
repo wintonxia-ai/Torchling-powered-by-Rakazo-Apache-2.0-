@@ -80,7 +80,14 @@ export function ModuleTabs({
           aria-current={active === id ? "page" : undefined}
           className={`flex shrink-0 items-center px-3 text-body-sm text-muted-foreground motion-safe:transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-[current=page]:font-medium aria-[current=page]:text-foreground ${compact ? "max-md:px-1.5" : ""}`}
         >
-          {text}
+          {tasksBar && id === "list" ? (
+            <>
+              <span className="md:hidden">{t`待办列表`}</span>
+              <span className="hidden md:inline">{text}</span>
+            </>
+          ) : (
+            text
+          )}
         </Link>
       ))}
       {!appsCatalog && children && (

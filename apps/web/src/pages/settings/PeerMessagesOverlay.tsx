@@ -27,7 +27,7 @@ import { TRANSCRIPT_CONTENT_PADDING } from "../../lib/chat/transcript-layout";
 import { transcriptIsNearEnd } from "../../lib/chat/transcript-scroll";
 import { desktopBridge, windowChromeKind } from "../../lib/platform/desktop";
 import { useSpaceQueries } from "../../lib/query/query";
-import { rpc } from "../../lib/query/rpc";
+import { useSpaceRpc } from "../../lib/query/space-rpc";
 import { ArtifactImage, ChartBlockView } from "../shell/chat/message-cards";
 import { ProductsBlockView } from "../shell/chat/products-block";
 
@@ -61,6 +61,7 @@ export function PeerMessagesOverlay({
   const chromeKind = windowChromeKind(desktop);
   const hasWindowChrome = chromeKind !== "none";
   const queries = useSpaceQueries();
+  const rpc = useSpaceRpc();
   const history = useQuery({
     queryKey: [
       ...queries.threads.messages.queryKey({

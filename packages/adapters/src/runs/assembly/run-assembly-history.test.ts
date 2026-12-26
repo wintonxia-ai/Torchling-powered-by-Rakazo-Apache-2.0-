@@ -1,10 +1,17 @@
+import { officeSkillCatalog } from "@rakazo/db/stage-a";
 import { afterEach, expect, it, vi } from "vitest";
+import { skillReadResult } from "../../stage-a/intent/skill-read.js";
 import { historyReplaysOutsideContent } from "../turn/tool-step-calls.js";
 import { readThreadHistory } from "./run-assembly-history.js";
 
 afterEach(() => vi.unstubAllEnvs());
 
-async function replay(tools: string[], topicThread = true, transcript?: string) {
+async function replay(
+  tools: string[],
+  topicThread = true,
+  transcript?: string,
+  result = "stored result",
+) {
   vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
   vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "company");
   const run = { trigger: "user", botId: "bot", userId: "owner", spaceId: "home" };
@@ -19,12 +26,12 @@ async function replay(tools: string[], topicThread = true, transcript?: string) 
       { kind: "text", text: "已提交" },
     ],
     toolHistory: JSON.stringify({
-      steps: tools.map((tool) => ({ tool, calls: [{ result: "stored result" }] })),
+      steps: tools.map((tool) => ({ tool, calls: [{ result }] })),
       transcript,
     }),
   };
   const args = [
-    { run, deps: { prisma: { $queryRaw: async () => [] } } },
+    { run, deps: { prisma: { $queryRaw: async () => (topicThread ? [{ start_seq: 1 }] : []) } } },
     {
       records: {
         bot: { id: run.botId },
@@ -37,6 +44,19 @@ async function replay(tools: string[], topicThread = true, transcript?: string) 
   ] as unknown as Parameters<typeof readThreadHistory>;
   return (await readThreadHistory(...args)).compactedHistory.history;
 }
+
+it("recognizes complete official skill receipts only in a private topic", async () => {
+  for (const { skill, name, version, body } of officeSkillCatalog) {
+    const receipt = JSON.stringify(
+      skillReadResult({ name, ref: { id: skill, digest: version } }, body),
+    );
+    const history = await replay(["skill_read"], true, undefined, receipt);
+    expect(historyReplaysOutsideContent(history), skill).toBe(false);
+    expect(history[0]?.content).toBe("已提交");
+    const outside = await replay(["skill_read"], false, undefined, receipt);
+    expect(historyReplaysOutsideContent(outside), skill).toBe(true);
+  }
+});
 
 it("keeps a private topic's reply without replaying an old video job into the next turn", async () => {
   const history = await replay(["generate_video"]);

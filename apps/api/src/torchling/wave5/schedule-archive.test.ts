@@ -122,7 +122,7 @@ describe("REST DELETE schedule events routes", () => {
       }
       if (sql.includes("FROM torchling_planner.native_events e")) {
         const eventId = String(params[3] ?? "");
-        const row = events.get(eventId);
+        const row = params[1] === spaceId && events.get(eventId);
         return row ? { rows: [{ ...row }], rowCount: 1 } : { rows: [], rowCount: 0 };
       }
       if (sql.includes("UPDATE torchling_planner.native_events SET")) {
@@ -134,6 +134,9 @@ describe("REST DELETE schedule events routes", () => {
           return { rows: [], rowCount: 0 };
         row.revision += 1;
         if (cancel) row.cancelled_at = new Date("2027-01-04T00:00:00Z");
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("torchling_planner.event_exceptions")) {
         return { rows: [], rowCount: 1 };
       }
       if (sql.includes("torchling_planner.event_reminders")) {
@@ -207,6 +210,50 @@ describe("REST DELETE schedule events routes", () => {
     });
     expect(events.get(id2)?.cancelled_at).not.toBeNull();
     expect(mutations).toHaveLength(2);
+  });
+
+  it("requires the origin and the owning space even for a member of both spaces", async () => {
+    const actor = { ...ownerActor, spaceId: "project-space" };
+    const { app, addEvent, events, mutations } = setupScheduleApp(actor);
+    const id = addEvent();
+    const event = events.get(id)!;
+    event.external_mail = true;
+    const remove = (headers: Record<string, string>) =>
+      app.request(`/api/torchling/schedule/events/${id}`, { method: "DELETE", headers });
+    const correct = { origin, "x-rakazo-space-id": spaceId };
+    // A valid project session still cannot see an event in the owner's private space.
+    expect((await remove({ origin, "x-rakazo-space-id": actor.spaceId })).status).toBe(403);
+    actor.spaceId = spaceId;
+    expect((await remove({ origin, "x-rakazo-space-id": "project-space" })).status).toBe(403);
+    expect((await remove({ origin })).status).toBe(403);
+    const noOrigin = await remove({ "x-rakazo-space-id": spaceId });
+    expect(noOrigin.status).toBe(403);
+    expect(await noOrigin.json()).toMatchObject({ code: "INVALID_ORIGIN" });
+    expect(mutations).toHaveLength(0);
+    expect(event.cancelled_at).toBeNull();
+    const response = await remove(correct);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      cancelled: true,
+      event: { id, source: "external_mail", tainted: true },
+    });
+    expect(mutations).toHaveLength(1);
+  });
+
+  it("cancels only the selected recurring occurrence through the unversioned alias", async () => {
+    const { app, addEvent, events } = setupScheduleApp(ownerActor);
+    const series_id = randomUUID();
+    const first = events.get(addEvent())!;
+    const next = events.get(addEvent())!;
+    Object.assign(first, { series_id, occurrence_key: first.start_at });
+    Object.assign(next, { series_id, occurrence_key: new Date("2027-01-12T02:00:00Z") });
+    const response = await app.request(`/api/torchling/schedule/events/${first.id}`, {
+      method: "DELETE",
+      headers: { origin, "x-rakazo-space-id": spaceId },
+    });
+    expect(response.status).toBe(200);
+    expect(first.cancelled_at).not.toBeNull();
+    expect(next.cancelled_at).toBeNull();
   });
 
   it("keeps body-based DELETE compatible on both unversioned and /v1 collection routes", async () => {

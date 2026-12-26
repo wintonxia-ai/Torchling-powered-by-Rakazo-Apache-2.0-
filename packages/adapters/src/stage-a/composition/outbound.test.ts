@@ -108,6 +108,7 @@ async function loopback(
     history: AgentRunRequest["history"],
     work = false,
     mutate?: (data: Payload) => void,
+    tools = useTool ? [tool] : [],
   ) {
     const position = await new PositionCache().resolve(
       scope,
@@ -139,7 +140,6 @@ async function loopback(
       prompt: initialPrompt,
       sourceMessageId,
     });
-    const tools = useTool ? [tool] : [];
     const step = buildStepRequest(
       StepLayersSchema.parse([
         "平台",
@@ -238,6 +238,25 @@ function received(raw: string) {
   );
   return messages.slice(1);
 }
+
+it("passes preflight with exactly the AI organization tools on a turn without paid tools", async () => {
+  const l = await loopback();
+  try {
+    const names = ["message_bot", "handoff_to_bot"];
+    await l.run(
+      [],
+      false,
+      undefined,
+      names.map((name) => ({ ...tool, name })),
+    );
+    expect(l.attempts).toHaveBeenCalledOnce();
+    expect(l.requests).toHaveLength(1);
+    const { tools } = JSON.parse(l.requests[0]!) as { tools: { function: { name: string } }[] };
+    expect(tools.map((t) => t.function.name).sort()).toEqual([...names].sort());
+  } finally {
+    l.close();
+  }
+}, 30000);
 
 it("seq=1 sends one current message and one six-field system slot", async () => {
   const l = await loopback();

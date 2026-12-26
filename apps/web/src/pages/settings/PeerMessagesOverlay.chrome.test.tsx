@@ -104,5 +104,5 @@ it("does not override RTL for application-rendered window controls", async () =>
   const view = await render();
   const header = view.firstElementChild!;
   expect(header.getAttribute("dir")).toBeNull();
-  expect(header.querySelector('button[aria-label="Minimize"]')).not.toBeNull();
+  expect(header.querySelector('button[aria-label="最小化窗口"]')).not.toBeNull();
 });

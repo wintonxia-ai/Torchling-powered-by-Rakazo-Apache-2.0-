@@ -32,6 +32,35 @@ async function choose(label: string) {
   await act(async () => option?.click());
 }
 
+it("keeps a long selected label in a shrinkable block with ellipsis", async () => {
+  const label = "Long workspace name ".repeat(4).trim();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <OptionSelect
+          aria-label="Workspace"
+          value="org"
+          options={[{ value: "org", label }]}
+          onValueChange={() => {}}
+        />,
+      ),
+    );
+    const trigger = container.querySelector('[role="combobox"]')!;
+    const value = trigger.querySelector('[data-slot="select-value"]')!;
+    expect(value.textContent).toBe(label);
+    expect([...value.classList]).toEqual(
+      expect.arrayContaining(["block", "min-w-0", "flex-1", "truncate"]),
+    );
+    expect(trigger.className).not.toMatch(/select-value\]:(flex|line-clamp-1)\b/);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});
+
 it("shows and picks an option whose value is empty", async () => {
   const container = document.createElement("div");
   document.body.append(container);

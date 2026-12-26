@@ -13,6 +13,7 @@ import {
   hasLocalSkillCode,
   isPlatformSkill,
   nextEnterpriseStandardVersion,
+  officeSkillCatalog,
   PLATFORM_DEFAULT_GOVERNANCE_SKILLS,
   projectSkills,
   readableProjection,
@@ -78,7 +79,7 @@ function normSkillReadJson() {
   );
 }
 
-async function replayGuideHistory(stored: string, transcriptResult = stored) {
+async function replayGuideHistory(stored: string, transcriptResult = stored, tool = "skill_read") {
   const run = { ...mainScope, trigger: "user", sourceMessageId: "current" };
   const transcript = JSON.stringify({
     version: 1,
@@ -86,7 +87,7 @@ async function replayGuideHistory(stored: string, transcriptResult = stored) {
     messages: [
       {
         role: "toolResult",
-        toolName: "skill_read",
+        toolName: tool,
         toolCallId: "read-norm-guide",
         isError: false,
         content: [{ type: "text", text: transcriptResult }],
@@ -117,12 +118,12 @@ async function replayGuideHistory(stored: string, transcriptResult = stored) {
       toolHistory: JSON.stringify({
         steps: [
           {
-            tool: "skill_read",
+            tool,
             calls: [
               {
                 result: keptToolResult(
                   {
-                    name: "skill_read",
+                    name: tool,
                     executionId: "read-norm-guide",
                     durationMs: 1,
                     result: { content: [{ type: "text", text: stored }] },
@@ -350,6 +351,35 @@ it("mounts builtin:enterprise-norm-designer only for enterprise admins on person
     enterpriseEvolutionEnabled: true,
   });
   expect(memberPos.content.text).not.toContain("torchling-enterprise-norm-designer");
+});
+
+it("keeps private organization proposals after an exact planning guide but blocks outside results", async () => {
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", mainScope.orgId);
+  vi.stubEnv("TORCHLING_AI_ORG_EVOLUTION_PROPOSALS", "1");
+  const { skill, version, name, body } = officeSkillCatalog.find(
+    (item) => item.skill === "builtin:office:task-breakdown",
+  )!;
+  const receipt = JSON.stringify(
+    skillReadResult({ name, ref: { id: skill, digest: version } }, body),
+  );
+  const clean = await replayGuideHistory(receipt);
+  expect(clean[0]).not.toHaveProperty("segments");
+  expect(clean[0]).not.toHaveProperty("transcript");
+  expect(historyReplaysOutsideContent(clean)).toBe(false);
+  const proposals = async (history: AgentRunRequest["history"]) =>
+    (await createGate({ admin: false, history }).equip()).tools.map((t) => t.name);
+  expect(await proposals(clean)).toContain("propose_ai_org");
+
+  for (const history of [
+    await replayGuideHistory(receipt.replace(name, "outside")),
+    await replayGuideHistory(receipt, "outside text"),
+    await replayGuideHistory("outside text", "outside text", "web_fetch"),
+    await replayGuideHistory(receipt, receipt, "web_search"),
+  ]) {
+    expect(historyReplaysOutsideContent(history)).toBe(true);
+    expect(await proposals(history)).not.toContain("propose_ai_org");
+  }
 });
 
 it("exempts skill_read of builtin:enterprise-norm-designer from taint and submits auto-versioned proposal", async () => {

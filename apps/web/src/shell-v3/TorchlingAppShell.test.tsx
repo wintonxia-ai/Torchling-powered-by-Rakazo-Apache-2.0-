@@ -1194,6 +1194,9 @@ it("R2-D-MOB-01 & R2-D-MOB-02 collapse the 54px rail to a bottom bar on <768px, 
   expect(primaryNav.className).toContain("md:flex-col");
 
   const tasksNav = host.querySelector('nav[aria-label="任务分类"]')!;
+  const list = tasksNav.querySelector('a[aria-current="page"]')!;
+  expect(list.querySelector(".md\\:hidden")?.textContent).toBe("待办列表");
+  expect(list.querySelector(".hidden.md\\:inline")?.textContent).toBe("任务");
   expect(tasksNav.className).toContain("max-md:flex-nowrap");
   expect(tasksNav.className).toContain("max-md:overflow-x-auto");
   expect(tasksNav.className).not.toContain("max-md:flex-wrap");

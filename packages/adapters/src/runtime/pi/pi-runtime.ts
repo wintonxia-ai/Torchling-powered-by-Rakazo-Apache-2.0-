@@ -64,7 +64,7 @@ import { captureTurnTranscript } from "./pi-runtime-transcript.js";
 import type { PiSessionHandle, PiSessionRecorder } from "./pi-session.js";
 import { PiJsonlSessionRecorder } from "./pi-session.js";
 import type { StageAPiHooks } from "./stage-a-bridge/hooks.js";
-import { resumedSystemPrompt, withdrawTool } from "./stage-a-bridge/hooks.js";
+import { resumedSystemPrompt } from "./stage-a-bridge/hooks.js";
 import { preparePiTurn } from "./stage-a-bridge/pi-turn.js";
 import { computerTarget, restoreComputerModels } from "./tools/pi-runtime-computer-mode.js";
 import type { ToolCallBudget, ToolHost } from "./tools/pi-runtime-tools.js";
@@ -274,7 +274,8 @@ export class PiAgentRuntime implements AgentRuntime {
           modelResponses: 0,
         };
         resumeHost = host;
-        const exact = !!this.stageA?.beforeOutbound && withdrawTool in request;
+        // Stage A checks the exact tool list even on turns without paid tools.
+        const exact = !!this.stageA?.beforeOutbound;
         const allTools = toAgentTools(toolDefs, host, exact);
         const toolsByAgentName = agentToolDefinitions(toolDefs, exact);
         // Replayed calls to tools the model no longer has say so in their results.
