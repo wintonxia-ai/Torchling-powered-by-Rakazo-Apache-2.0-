@@ -772,7 +772,9 @@ it("excludes the personal matrix from restricted assemble calls even with a comp
       );
       try {
         const { toolNames } = await bound.assemble(f.request, bound.ctx, signal);
-        expect(toolNames.filter(isPersonalTool), JSON.stringify(partial)).toEqual([]);
+        expect(toolNames.filter(isPersonalTool), JSON.stringify(partial)).toEqual(
+          "publicConversation" in partial ? ["web_search"] : [],
+        );
         if ("supervision" in partial)
           expect(
             toolNames.every((name) =>

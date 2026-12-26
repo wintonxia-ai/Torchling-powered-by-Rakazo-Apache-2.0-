@@ -37,6 +37,35 @@ describe("Volcengine Ark web search", () => {
       }),
     ).toEqual([{ url: "https://www.gsxt.gov.cn/", title: "公示", snippet: "" }]);
     expect(arkSearchHits({ output_text: "visit https://evil.test now" })).toEqual([]);
+    expect(
+      arkSearchHits({
+        output: [
+          {
+            type: "web_search_call",
+            action: { sources: [{ title: "企查查", url: "https://www.qcc.com" }] },
+          },
+        ],
+        references: [{ uri: "https://example.test/ref", title: "参考" }],
+      }),
+    ).toEqual([
+      { url: "https://example.test/ref", title: "参考", snippet: "" },
+      { url: "https://www.qcc.com/", title: "企查查", snippet: "" },
+    ]);
+    expect(
+      arkSearchHits({
+        choices: [
+          {
+            message: {
+              citations: [{ url: "https://example.test/cite", title: "引用" }],
+              content: "见 [公示](https://www.gsxt.gov.cn) 与 https://evil.test",
+            },
+          },
+        ],
+      }),
+    ).toEqual([
+      { url: "https://example.test/cite", title: "引用", snippet: "" },
+      { url: "https://www.gsxt.gov.cn/", title: "公示", snippet: "" },
+    ]);
   });
 
   it("calls the Responses API with web_search and the Ark alias", async () => {

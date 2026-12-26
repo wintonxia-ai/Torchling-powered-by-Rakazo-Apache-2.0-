@@ -13,6 +13,7 @@ import {
   runAsSystem,
   runAsSystemInTransaction,
 } from "@rakazo/db";
+import { getLogger } from "@rakazo/logging";
 import { enterpriseMediaPurpose } from "../models/enterprise-media-slots.js";
 import { isInteractiveTransactionClient } from "../models/model-roles.js";
 import { parseModelSecret } from "../models/model-secret.js";
@@ -159,25 +160,124 @@ export function enterpriseDomesticWebProvider(
             ),
         });
       }
-      if (!attempts.length) throw new Error(ENTERPRISE_WEB_SEARCH_UNCONFIGURED);
+      if (!attempts.length) {
+        logSearchDiagnostic({
+          candidateCount: 0,
+          outcome: "error",
+          hitCount: 0,
+          status: "no_provider",
+        });
+        throw new Error(ENTERPRISE_WEB_SEARCH_UNCONFIGURED);
+      }
 
       let lastError: unknown;
+      let sawEmpty = false;
       for (const attempt of attempts) {
         context.signal.throwIfAborted();
         request.signal?.throwIfAborted();
         try {
           const hits = await attempt.run();
+          if (hits.length) {
+            lastProviderId = attempt.id;
+            logSearchDiagnostic({
+              candidateCount: attempts.length,
+              provider: attempt.id,
+              httpStatus: 200,
+              outcome: "ok",
+              hitCount: hits.length,
+            });
+            return hits;
+          }
+          sawEmpty = true;
           lastProviderId = attempt.id;
-          return hits;
+          logSearchDiagnostic({
+            candidateCount: attempts.length,
+            provider: attempt.id,
+            httpStatus: 200,
+            outcome: "empty",
+            hitCount: 0,
+          });
         } catch (error) {
           context.signal.throwIfAborted();
           request.signal?.throwIfAborted();
           if (isQueryValidationError(error)) throw error;
           lastError = error;
+          const classified = classifySearchFailure(error);
+          logSearchDiagnostic({
+            candidateCount: attempts.length,
+            provider: attempt.id,
+            httpStatus: classified.httpStatus,
+            outcome: classified.outcome,
+            hitCount: 0,
+          });
         }
       }
+      if (sawEmpty) {
+        logSearchDiagnostic({
+          candidateCount: attempts.length,
+          outcome: "empty",
+          hitCount: 0,
+          status: "zero_hits",
+        });
+        return [];
+      }
+      logSearchDiagnostic({
+        candidateCount: attempts.length,
+        outcome: classifySearchFailure(lastError).outcome,
+        hitCount: 0,
+        status: "all_failed",
+      });
       throw sanitizedSearchError(lastError);
     },
+  };
+}
+
+type SearchDiagnostic = {
+  candidateCount: number;
+  provider?: string;
+  httpStatus?: number;
+  outcome: "ok" | "empty" | "error" | "timeout" | "parse";
+  hitCount: number;
+  status?: "zero_hits" | "no_provider" | "all_failed";
+};
+
+function logSearchDiagnostic(event: SearchDiagnostic): void {
+  getLogger().info("web.search.diagnostic", {
+    candidateCount: event.candidateCount,
+    ...(event.provider ? { provider: event.provider } : {}),
+    ...(typeof event.httpStatus === "number" ? { httpStatus: event.httpStatus } : {}),
+    outcome: event.outcome,
+    hitCount: event.hitCount,
+    ...(event.status ? { status: event.status } : {}),
+  });
+}
+
+function classifySearchFailure(error: unknown): {
+  outcome: "error" | "timeout" | "parse";
+  httpStatus?: number;
+} {
+  const record =
+    error && typeof error === "object" ? (error as Record<string, unknown>) : undefined;
+  const httpStatus =
+    typeof record?.httpStatus === "number"
+      ? record.httpStatus
+      : typeof record?.status === "number"
+        ? record.status
+        : undefined;
+  const message = error instanceof Error ? error.message : "";
+  const name = error instanceof Error ? error.name : "";
+  if (
+    name === "TimeoutError" ||
+    name === "AbortError" ||
+    /timed out|timeout|aborted/i.test(message)
+  )
+    return { outcome: "timeout", ...(httpStatus ? { httpStatus } : {}) };
+  if (/Invalid web search response/i.test(message))
+    return { outcome: "parse", ...(httpStatus ? { httpStatus } : {}) };
+  const matched = /HTTP (\d{3})/.exec(message);
+  return {
+    outcome: "error",
+    ...(httpStatus ? { httpStatus } : matched ? { httpStatus: Number(matched[1]) } : {}),
   };
 }
 

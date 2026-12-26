@@ -1,4 +1,5 @@
 import type { JsonWebSearch, WebSearchCallCredentials } from "../../../web/json-web-search.js";
+import { markdownCitationHits } from "../../../web/search-citation-hits.js";
 import { firstEnv } from "../../../web/web-search-env.js";
 
 const DEFAULT_ENDPOINT = "https://ark.cn-beijing.volces.com/api/v3/responses";
@@ -25,7 +26,7 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 function pushHit(hits: SearchHit[], value: unknown): void {
   const row = asRecord(value);
   if (!row) return;
-  const url = httpUrl(row.url ?? row.link ?? row.source_url);
+  const url = httpUrl(row.url ?? row.link ?? row.source_url ?? row.uri ?? row.href);
   if (!url) return;
   hits.push({
     url,
@@ -38,7 +39,9 @@ function pushHit(hits: SearchHit[], value: unknown): void {
           ? row.text
           : typeof row.content === "string"
             ? row.content
-            : "",
+            : typeof row.summary === "string"
+              ? row.summary
+              : "",
   });
 }
 
@@ -50,9 +53,31 @@ function walk(value: unknown, hits: SearchHit[], depth = 0): void {
   }
   const row = asRecord(value);
   if (!row) return;
-  if (row.type === "url_citation" || row.type === "web_search" || httpUrl(row.url)) {
+  if (
+    row.type === "url_citation" ||
+    row.type === "web_search" ||
+    row.type === "web_search_call" ||
+    httpUrl(row.url) ||
+    httpUrl(row.uri)
+  ) {
     pushHit(hits, row);
   }
+  for (const key of ["annotations", "citations", "references", "sources", "search_results"]) {
+    const nested = row[key];
+    if (Array.isArray(nested)) {
+      for (const item of nested) {
+        if (typeof item === "string") {
+          const url = httpUrl(item);
+          if (url) hits.push({ url, title: url, snippet: "" });
+        } else walk(item, hits, depth + 1);
+      }
+    }
+  }
+  for (const text of [row.text, row.content, row.output_text, row.summary]) {
+    hits.push(...markdownCitationHits(text));
+  }
+  const message = asRecord(row.message);
+  if (message) walk(message, hits, depth + 1);
   for (const nested of Object.values(row)) {
     if (nested && typeof nested === "object") walk(nested, hits, depth + 1);
   }

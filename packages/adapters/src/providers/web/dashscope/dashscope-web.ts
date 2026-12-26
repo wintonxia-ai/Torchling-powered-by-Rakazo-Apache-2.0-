@@ -1,4 +1,5 @@
 import type { JsonWebSearch, WebSearchCallCredentials } from "../../../web/json-web-search.js";
+import { markdownCitationHits } from "../../../web/search-citation-hits.js";
 import { firstEnv } from "../../../web/web-search-env.js";
 
 const DEFAULT_ENDPOINT = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions";
@@ -26,7 +27,7 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 function pushHit(hits: SearchHit[], value: unknown): void {
   const row = asRecord(value);
   if (!row) return;
-  const url = httpUrl(row.url ?? row.link ?? row.source_url);
+  const url = httpUrl(row.url ?? row.link ?? row.source_url ?? row.uri ?? row.href);
   if (!url) return;
   hits.push({
     url,
@@ -59,7 +60,33 @@ function dashscopeSearchEndpoint(baseUrl?: string): string {
   return url.href;
 }
 
-/** Collect only structured search sources. Never invent a URL from model prose. */
+function collectList(hits: SearchHit[], list: unknown): void {
+  if (!Array.isArray(list)) return;
+  for (const item of list) {
+    if (typeof item === "string") {
+      const url = httpUrl(item);
+      if (url) hits.push({ url, title: url, snippet: "" });
+      continue;
+    }
+    pushHit(hits, item);
+    const row = asRecord(item);
+    if (!row) continue;
+    collectList(hits, row.annotations);
+    collectList(hits, row.citations);
+    collectList(hits, row.references);
+  }
+}
+
+function collectMessageCitations(hits: SearchHit[], message: unknown): void {
+  const row = asRecord(message);
+  if (!row) return;
+  collectList(hits, row.annotations);
+  collectList(hits, row.citations);
+  collectList(hits, row.references);
+  hits.push(...markdownCitationHits(row.content));
+}
+
+/** Collect structured search sources and markdown citations. Never invent a URL from bare prose. */
 export function dashscopeSearchHits(payload: unknown): SearchHit[] {
   const root = asRecord(payload);
   if (!root) return [];
@@ -71,12 +98,24 @@ export function dashscopeSearchHits(payload: unknown): SearchHit[] {
     searchInfo?.search_sources,
     root.search_results,
     output?.search_results,
+    root.citations,
+    root.references,
+    output?.citations,
+    output?.references,
   ];
-  for (const list of lists) {
-    if (!Array.isArray(list)) continue;
-    for (const item of list) pushHit(hits, item);
-  }
-  return hits;
+  for (const list of lists) collectList(hits, list);
+  const choices = Array.isArray(root.choices)
+    ? root.choices
+    : Array.isArray(output?.choices)
+      ? output.choices
+      : [];
+  for (const choice of choices) collectMessageCitations(hits, asRecord(choice)?.message);
+  const seen = new Set<string>();
+  return hits.filter((hit) => {
+    if (seen.has(hit.url)) return false;
+    seen.add(hit.url);
+    return true;
+  });
 }
 
 export async function dashscopeSearch(
@@ -108,6 +147,10 @@ export async function dashscopeSearch(
       messages: [{ role: "user", content: query }],
       enable_search: true,
       search_options: { enable_source: true, search_strategy: "standard" },
+      extra_body: {
+        enable_search: true,
+        search_options: { enable_source: true, search_strategy: "standard" },
+      },
     }),
   });
   return dashscopeSearchHits(payload);

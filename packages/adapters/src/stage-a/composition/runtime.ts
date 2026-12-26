@@ -138,6 +138,28 @@ type RecordState = {
 
 import { checkBody, conversation, encodeConversation } from "./outbound.js";
 
+const canonicalWebSearch = builtinAgentTools.find((tool) => tool.name === "web_search");
+function isCanonicalServiceWebSearch(
+  channel: string,
+  isProjectBot: boolean | undefined,
+  def: {
+    name: string;
+    description?: string;
+    inputSchema: Record<string, unknown>;
+    route?: unknown;
+  },
+) {
+  return (
+    channel === "service" &&
+    !isProjectBot &&
+    def.name === "web_search" &&
+    !def.route &&
+    canonicalWebSearch !== undefined &&
+    def.description === canonicalWebSearch.description &&
+    isDeepStrictEqual(def.inputSchema, canonicalWebSearch.inputSchema)
+  );
+}
+
 const currentVersions = new Set([
   "",
   "latest",
@@ -546,6 +568,12 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
           (name === "post_space_write_draft" ||
             name === "post_space_append_ledger" ||
             name === "post_space_archive_receipt");
+        const isServiceWebSearch = (def: {
+          name: string;
+          description?: string;
+          inputSchema: Record<string, unknown>;
+          route?: unknown;
+        }) => isCanonicalServiceWebSearch(s.channel, choice.isProjectBot, def);
         const allowReadOnlyStorage =
           (s.channel === "native" || s.channel === "supervision") &&
           !greeting &&
@@ -724,6 +752,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                         (def.name === "work_request_decision" && canRequest) ||
                         (def.name === "skill_read" && ctx.skills.length) ||
                         isServicePostTool(def.name) ||
+                        isServiceWebSearch(def) ||
                         (await evolution.fresh(def)) ||
                         (def.name === "delegate_member" &&
                           order?.delegation?.delegateTool &&
@@ -923,6 +952,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                       t.name === "delegate_member" ||
                       t.name === "work_request_decision" ||
                       isServicePostTool(t.name) ||
+                      isServiceWebSearch(t) ||
                       evolution.permitted(t)),
               ),
               ...encodeConversation(step),
@@ -1121,8 +1151,16 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             guardSources(sources, args);
             const rules = currentPolicy(sources);
             const personal = mountedPersonalTool(ctx, currentStep(), input.name);
+            const serviceWebSearch =
+              !item.isProjectBot &&
+              ctx.scope.channel === "service" &&
+              input.name === "web_search" &&
+              currentStep().tools.some((t) =>
+                isCanonicalServiceWebSearch(ctx.scope.channel, item.isProjectBot, t),
+              );
             if (
               isPersonalTool(input.name) &&
+              !serviceWebSearch &&
               (!personal || !(await item.personal?.current(input.name, args, client)))
             )
               throw Error("个人工具授权已失效");
@@ -1182,7 +1220,8 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 bounded ||
                 storageRead ||
                 comfySkill ||
-                aiOrgCollab
+                aiOrgCollab ||
+                serviceWebSearch
                   ? { [fundedTool]: input.name }
                   : {}),
               },
@@ -1199,6 +1238,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 impact: input.phase,
                 reversible:
                   storageRead ||
+                  serviceWebSearch ||
                   (mountedProjectTool(input.name) &&
                     input.name !== "torchling_project_task_create") ||
                   (personal && personalReads.has(input.name)),
@@ -1224,6 +1264,13 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               item.isAiOrg === true &&
               AI_ORG_COLLAB_TOOL_NAMES.has(effect.action) &&
               currentStep().tools.some((t) => t.name === effect.action);
+            const serviceWebSearch =
+              !item.isProjectBot &&
+              ctx.scope.channel === "service" &&
+              effect.action === "web_search" &&
+              currentStep().tools.some((t) =>
+                isCanonicalServiceWebSearch(ctx.scope.channel, item.isProjectBot, t),
+              );
             return transaction(r.pool, ctx.scope, async (db) => {
               let comfySkill = false;
               if (
@@ -1267,6 +1314,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 ctx.selectedModel!,
                 mountedProjectTool(effect.action) ||
                   funded ||
+                  serviceWebSearch ||
                   (personal && "personalMain" in fresh && fresh.personalMain === true),
                 storageRead,
                 comfySkill,

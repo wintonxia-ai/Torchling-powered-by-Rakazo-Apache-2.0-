@@ -658,13 +658,16 @@ export function facts(
     Boolean(row.owner_id) &&
     row.owner_id === s.userId &&
     AI_ORG_COLLAB_TOOL_NAMES.has(effect.action);
+  const serviceWebSearch =
+    funded && s.channel === "service" && !project && effect.action === "web_search";
   const permitted =
     (["read", "send"].includes(effect.action) ||
       (funded && s.channel === "native" && !row.owner_id) ||
       projectAction ||
       authorizedComfySkill ||
       authorizedAiOrgCollab ||
-      readOnlyStorage) &&
+      readOnlyStorage ||
+      serviceWebSearch) &&
     sameRef(identity, effect.target);
   const target = {
     orgId: s.orgId,

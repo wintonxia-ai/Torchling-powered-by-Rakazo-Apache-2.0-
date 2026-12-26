@@ -30,6 +30,23 @@ describe("DashScope web search", () => {
     expect(
       dashscopeSearchHits({ choices: [{ message: { content: "see https://evil.test" } }] }),
     ).toEqual([]);
+    expect(
+      dashscopeSearchHits({
+        choices: [
+          {
+            message: {
+              annotations: [{ title: "必应", url: "https://cn.bing.com", snippet: "搜索" }],
+              citations: [{ url: "https://example.test/cite", title: "引用" }],
+              content: "参见 [新闻](https://example.test/news) 与 https://evil.test",
+            },
+          },
+        ],
+      }),
+    ).toEqual([
+      { url: "https://cn.bing.com/", title: "必应", snippet: "搜索" },
+      { url: "https://example.test/cite", title: "引用", snippet: "" },
+      { url: "https://example.test/news", title: "新闻", snippet: "" },
+    ]);
   });
 
   it("calls the compatible-mode endpoint with enable_search and the dedicated key", async () => {
@@ -46,6 +63,10 @@ describe("DashScope web search", () => {
         messages: [{ role: "user", content: "今日新闻" }],
         enable_search: true,
         search_options: { enable_source: true, search_strategy: "standard" },
+        extra_body: {
+          enable_search: true,
+          search_options: { enable_source: true, search_strategy: "standard" },
+        },
       });
       return Response.json({
         search_info: {

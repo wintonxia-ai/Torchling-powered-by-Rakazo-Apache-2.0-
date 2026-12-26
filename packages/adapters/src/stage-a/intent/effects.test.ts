@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { reference } from "./digest.js";
 import type { Arguments } from "./effects.js";
-import { classifyEffect, external, forwardData, requireApproval } from "./effects.js";
+import { classifyEffect, external, forwardData, fundedTool, requireApproval } from "./effects.js";
 
 const target = reference("doc", "2", "target");
 const policy = {
@@ -44,6 +44,19 @@ it.each([
 ] as const)("classifies %s at %i objects / %i bytes", (action, count, bytes, ask) => {
   const r = classifyEffect({ ...args, action, count, bytes, recipients: [] }, policy);
   expect(!!r.requiredApprovals.length).toBe(ask);
+});
+it("allows a funded service web_search without a mandatory control risk", () => {
+  const result = classifyEffect(
+    {
+      ...args,
+      scope: { ...args.scope, channel: "service" },
+      action: "web_search",
+      recipients: [],
+      reversible: true,
+    },
+    { ...policy, [fundedTool]: "web_search" },
+  );
+  expect(result.requiredApprovals).toEqual([]);
 });
 it("rejects substituted recipients, content, versions, quantities and expired or revoked decisions", () => {
   const result = classifyEffect(args, policy),

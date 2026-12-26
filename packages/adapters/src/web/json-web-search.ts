@@ -71,11 +71,12 @@ export function webWithJsonSearch(
         });
         if (!response.ok) {
           cancelResponseBody(response);
-          throw (
+          const error =
             webProviderBusy(response.status, {
               retryAfterMs: parseRetryAfter(response.headers.get("retry-after")),
-            }) ?? new Error(`Web search returned HTTP ${response.status}`)
-          );
+            }) ?? new Error(`Web search returned HTTP ${response.status}`);
+          Object.assign(error, { httpStatus: response.status });
+          throw error;
         }
         const bytes = await readResponseWithin(response, {
           maxBytes: 1024 * 1024,

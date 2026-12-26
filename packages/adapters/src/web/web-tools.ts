@@ -1,8 +1,24 @@
-import type { AdapterContext, WebFetchProvider, WebSearchProvider } from "@rakazo/adapter-kit";
+import type {
+  AdapterContext,
+  SecretStore,
+  WebFetchProvider,
+  WebProvider,
+  WebSearchProvider,
+} from "@rakazo/adapter-kit";
+import type { PrismaClient } from "@rakazo/db";
 import { imageToolResult } from "../media/tool-result-image.js";
+import { webSearchProviderForRun } from "./enterprise-web-search.js";
 import { clampMaxChars, clampMaxResults, clampOffset } from "./web-limits.js";
-import { auditWebTool, domainOf, takeWebSearchSlot } from "./web-search-limit.js";
+import {
+  auditWebTool,
+  domainOf,
+  resetWebSearchTracking,
+  takeWebSearchSlot,
+  WEB_SEARCH_LIMIT_MESSAGE,
+} from "./web-search-limit.js";
 import { markWebTaint } from "./web-taint.js";
+
+export { resetWebSearchTracking, WEB_SEARCH_LIMIT_MESSAGE };
 
 function webAuditRunId(context: AdapterContext): string {
   return context.runId ?? context.operationId;
@@ -38,6 +54,26 @@ export async function webSearchFromTool(
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/** Run organization search for the current tenant caller, including public service bots. */
+export async function authorizedWebSearchFromTool(
+  base: WebProvider,
+  deps: {
+    prisma: PrismaClient;
+    secretStore: Pick<SecretStore, "load">;
+    registerSecrets?: (values: string[]) => void;
+  },
+  context: AdapterContext,
+  args: Record<string, unknown>,
+) {
+  const search = await webSearchProviderForRun(base, {
+    prisma: deps.prisma,
+    secretStore: deps.secretStore,
+    context,
+    registerSecrets: deps.registerSecrets,
+  });
+  return webSearchFromTool(search, context, args);
 }
 
 /** A picture comes back as image input when the run's model can see, and as a short note when not. */

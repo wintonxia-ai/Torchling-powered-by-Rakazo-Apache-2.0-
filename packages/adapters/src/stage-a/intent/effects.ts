@@ -102,6 +102,7 @@ export function classifyEffect(args: Arguments, policy: Policy) {
     policy[fundedTool] === action &&
     (((args.scope.channel === "service" || args.scope.channel === "supervision") &&
       isProjectTool(action)) ||
+      (args.scope.channel === "service" && action === "web_search") ||
       (args.scope.channel === "native" &&
         [
           "message_bot",

@@ -6,6 +6,7 @@ import type { Pool } from "@rakazo/db";
 import { expect, it, vi } from "vitest";
 import { runTorchlingTurn } from "../../models/torchling-router/route.js";
 import type { Deps } from "../../models/torchling-router/turn-routing.js";
+import { builtinAgentTools } from "../../tools/builtin.tool-definition.js";
 import { projectTools } from "../../tools/project-work/project-work.tool-definition.js";
 import { reference } from "../intent/digest.js";
 import type { PhaseOneServices } from "./mount.js";
@@ -92,11 +93,14 @@ const sandbox = (["write_draft", "append_ledger", "archive_receipt"] as const).m
   inputSchema: postInputs[op].toJSONSchema({ io: "input" }),
 }));
 const unknown = { name: "post_space_delete", description: "other", inputSchema: {} };
+const webSearch = builtinAgentTools.find((tool) => tool.name === "web_search")!;
 const dm = { publicConversation: "thread", dmTurnId: "thread:1", dmHolder: "holder", dmFence: "1" };
 
 const projectOffered = [
   ...projectTools,
   ...sandbox,
+  webSearch,
+  { ...webSearch, name: "web_fetch" },
   ...[
     "space_write",
     "attachment_read",
@@ -115,7 +119,7 @@ it.each([
     tools: projectOffered,
     expected: projectTools,
   },
-  { channel: "service-post", scope: dm, tools: projectOffered, expected: sandbox },
+  { channel: "service-post", scope: dm, tools: projectOffered, expected: [...sandbox, webSearch] },
   { channel: "native-project-tasks-denied", scope: {}, tools: projectTools.slice(2), expected: [] },
   { channel: "service", scope: dm, tools: [...sandbox, unknown], expected: sandbox },
   {
@@ -183,3 +187,63 @@ it.each([
     expect(sent.map((r) => r.tools)).toStrictEqual([expected]);
   },
 );
+
+it("lets an authorized public service bot execute mounted web_search and refuses web_fetch", async () => {
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+  verified.mockClear();
+  const executeTool = vi.fn(async (name: string) =>
+    name === "web_search"
+      ? { results: [{ title: "天气", url: "https://example.test/w" }] }
+      : { error: "no" },
+  );
+  const sent: AgentRunRequest[] = [];
+  const deps = {
+    prisma: { $queryRaw: async () => [] },
+    runtime: {
+      describe: () => ({ capabilities: { scripted: true } }),
+      async *run(request: AgentRunRequest) {
+        sent.push(request);
+        await expect(
+          request.executeTool!("web_search", { query: "天气" }, "search"),
+        ).resolves.toEqual({
+          results: [{ title: "天气", url: "https://example.test/w" }],
+        });
+        await expect(
+          request.executeTool!("web_fetch", { url: "https://example.test" }, "fetch"),
+        ).resolves.toMatchObject({ code: "FORBIDDEN" });
+        yield { type: "done", text: "ok" };
+      },
+    },
+  } as unknown as Deps;
+  const request: AgentRunRequest = {
+    runId: "thread:1",
+    threadId: "thread",
+    botId: "bot",
+    model: { provider: "test", id: model.id, contextWindow: 65536, maxTokens: 4096 },
+    prompt: "hello",
+    history: [],
+    instructions: "",
+    tools: [webSearch, { ...webSearch, name: "web_fetch" }],
+    executeTool,
+  };
+  await run(async () => {
+    for await (const event of runTorchlingTurn(
+      deps,
+      {
+        userId: "user",
+        spaceId: "space",
+        botId: "bot",
+        taskId: request.runId,
+        messageRef: "1",
+        ...dm,
+      },
+      request,
+      request.prompt,
+      { signal },
+    ))
+      expect(event.type).toBe("done");
+  });
+  expect(sent[0]?.tools.map((tool) => tool.name)).toEqual(["web_search"]);
+  expect(executeTool).toHaveBeenCalledWith("web_search", { query: "天气" }, "search");
+});

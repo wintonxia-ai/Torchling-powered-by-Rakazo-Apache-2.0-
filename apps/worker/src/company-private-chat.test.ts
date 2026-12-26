@@ -1,9 +1,10 @@
 import type { AgentRuntime, SecretStore } from "@rakazo/adapter-kit";
 import * as adapters from "@rakazo/adapters";
+import { resetWebSearchTracking, WEB_SEARCH_LIMIT_MESSAGE } from "@rakazo/adapters";
 import { readProjectRequest } from "@rakazo/adapters/stage-a";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import * as db from "@rakazo/db";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { PrivateLive } from "./company-private-chat.js";
 import {
   classifyPrivateFailure,
@@ -456,3 +457,151 @@ it.each(["read", "write", "offline"] as const)(
     });
   },
 );
+
+afterEach(() => {
+  resetWebSearchTracking();
+  vi.unstubAllEnvs();
+});
+
+async function runServiceTurn(options: {
+  project?: boolean;
+  authorize?: boolean;
+  admitted?: boolean;
+  execute?: (request: {
+    tools: { name: string }[];
+    executeTool?: (name: string, args: Record<string, unknown>, id: string) => Promise<unknown>;
+  }) => Promise<void>;
+}) {
+  const stop = new AbortController();
+  const turn = {
+    seq: "1",
+    conversation: "dm",
+    prompt: "hello",
+    bot: "bot",
+    member_id: "member",
+    org: "org",
+    space: "space",
+  };
+  const project = options.project === true;
+  const query = async (sql: string) => {
+    if (sql.includes("FOR UPDATE OF t")) return { rows: [turn] };
+    if (sql.includes(project ? db.projectChatAccessSql : "public_chat_state"))
+      return options.admitted === false
+        ? { rows: [], rowCount: 0 }
+        : { rows: [{ space: turn.space, project }], rowCount: 1 };
+    return { rows: [] };
+  };
+  const pool = { query, connect: async () => ({ query, release: vi.fn() }) } as unknown as Pool;
+  const complete = vi.fn(async () => stop.abort());
+  const live: PrivateLive = {
+    claim: async () => ({
+      runRef: "run",
+      epoch: "1",
+      signal: stop.signal,
+      authorize: async () => options.authorize !== false,
+      emit: vi.fn(),
+      release: async () => true,
+      finish: async () => true,
+      complete,
+    }),
+  };
+  vi.spyOn(db, "boundTorchSkills").mockResolvedValue([]);
+  vi.spyOn(db, "recordUsage").mockResolvedValue(undefined);
+  vi.spyOn(adapters, "resolveOrganizationModelKey").mockResolvedValue({
+    connectionId: "organization:default",
+    billing: "organization",
+    redact: [],
+  });
+  let captured:
+    | {
+        tools: { name: string }[];
+        executeTool?: (name: string, args: Record<string, unknown>, id: string) => Promise<unknown>;
+      }
+    | undefined;
+  vi.spyOn(adapters, "runTorchlingTurn").mockImplementation(
+    async function* (_deps, _scope, request) {
+      captured = request;
+      if (options.execute) await options.execute(request);
+      yield { type: "done" as const, text: "ok" };
+    },
+  );
+  await runPrivateChats(
+    pool,
+    { describe: () => ({ capabilities: { scripted: true } }) } as unknown as AgentRuntime,
+    {
+      prisma: {} as PrismaClient,
+      secretStore: {} as SecretStore,
+      mcpAllowPrivateEndpoint: false,
+      live,
+      leasePool: pool,
+    },
+    stop.signal,
+    () => {
+      throw Error("unexpected worker failure");
+    },
+  );
+  return captured;
+}
+
+it("mounts read-only web_search on an authorized public service bot", async () => {
+  const request = await runServiceTurn({});
+  expect(request?.tools.map((tool) => tool.name)).toEqual(["web_search"]);
+});
+
+it("does not mount web_search on a project bot", async () => {
+  vi.stubEnv("API_URL", "https://internal.invalid");
+  vi.stubEnv("ENCRYPTION_KEY", "local-fixture".repeat(6));
+  const request = await runServiceTurn({ project: true });
+  expect(request?.tools.some((tool) => tool.name === "web_search")).toBe(false);
+});
+
+it("refuses public web_search when the caller is no longer authorized", async () => {
+  await runServiceTurn({
+    authorize: false,
+    execute: async (request) => {
+      await expect(request.executeTool!("web_search", { query: "天气" }, "search")).rejects.toThrow(
+        "本轮已停止",
+      );
+    },
+  });
+});
+
+it("does not start a public bot turn for an out-of-audience caller", async () => {
+  const request = await runServiceTurn({ admitted: false });
+  expect(request).toBeUndefined();
+});
+
+it("executes public web_search and enforces the five-call turn limit", async () => {
+  const search = vi
+    .spyOn(adapters, "authorizedWebSearchFromTool")
+    .mockImplementation(async (_base, _deps, context, args) =>
+      adapters.webSearchFromTool(
+        {
+          describe: () => ({
+            id: "fake",
+            contractVersion: "1",
+            adapterVersion: "0",
+            capabilities: { search: true, fetch: false, readability: false },
+          }),
+          search: async () => [{ title: "Hit", url: "https://example.test/hit", snippet: "ok" }],
+        },
+        context,
+        args,
+      ),
+    );
+  const results: unknown[] = [];
+  await runServiceTurn({
+    execute: async (request) => {
+      for (let i = 0; i < 6; i += 1) {
+        results.push(await request.executeTool!("web_search", { query: `q${i}` }, `s${i}`));
+      }
+      results.push(await request.executeTool!("web_fetch", { url: "https://example.test" }, "f"));
+    },
+  });
+  expect(search).toHaveBeenCalledTimes(6);
+  expect(
+    results.slice(0, 5).every((item) => item && typeof item === "object" && "results" in item),
+  ).toBe(true);
+  expect(results[5]).toEqual({ error: WEB_SEARCH_LIMIT_MESSAGE });
+  expect(results[6]).toEqual({ error: "此会话未提供该工具" });
+});

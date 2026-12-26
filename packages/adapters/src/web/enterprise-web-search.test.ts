@@ -696,4 +696,93 @@ describe("enterprise domestic web search", () => {
     expect(JSON.stringify(info.mock.calls)).not.toContain(DASHSCOPE_KEY);
     info.mockRestore();
   });
+
+  it("falls back when the first provider returns 200 with no usable hits", async () => {
+    enableCompanyMode();
+    const calls: string[] = [];
+    const fetchMock: typeof fetch = async (input) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("volces.com")) return Response.json({ output: [] });
+      return Response.json(dashscopePayload());
+    };
+    const provider = enterpriseDomesticWebProvider(
+      new KeylessHttpWebProvider({ fetch: fetchMock }),
+      {
+        prisma: {} as never,
+        secretStore: { load: async () => "" },
+        context,
+        fetch: fetchMock,
+        loadCredentials: async () => [
+          { family: "volcengine-ark", apiKey: ARK_KEY, model: "ep-search" },
+          { family: "dashscope", apiKey: DASHSCOPE_KEY, model: "qwen-plus" },
+        ],
+      },
+    );
+    const hits = await provider.search({ query: "新闻" }, context);
+    expect(hits[0]?.url).toBe("https://example.test/news");
+    expect(calls.some((url) => url.includes("volces.com"))).toBe(true);
+    expect(calls.some((url) => url.includes("dashscope.aliyuncs.com"))).toBe(true);
+    expect(provider.describe().id).toBe("dashscope");
+  });
+
+  it("returns zero hits after every configured provider answers empty", async () => {
+    enableCompanyMode();
+    const info = vi.spyOn(getLogger(), "info");
+    const fetchMock: typeof fetch = async () => Response.json({ output: [], search_info: {} });
+    const provider = enterpriseDomesticWebProvider(
+      new KeylessHttpWebProvider({ fetch: fetchMock }),
+      {
+        prisma: {} as never,
+        secretStore: { load: async () => "" },
+        context,
+        fetch: fetchMock,
+        loadCredentials: async () => [
+          { family: "volcengine-ark", apiKey: ARK_KEY, model: "ep-search" },
+          { family: "dashscope", apiKey: DASHSCOPE_KEY, model: "qwen-plus" },
+        ],
+      },
+    );
+    await expect(provider.search({ query: "无结果查询" }, context)).resolves.toEqual([]);
+    const logged = JSON.stringify(info.mock.calls);
+    expect(logged).toContain("zero_hits");
+    expect(logged).not.toContain("无结果查询");
+    expect(logged).not.toContain(ARK_KEY);
+    expect(logged).not.toContain("volces.com");
+    info.mockRestore();
+  });
+
+  it("distinguishes missing providers from total provider failure", async () => {
+    enableCompanyMode();
+    const info = vi.spyOn(getLogger(), "info");
+    const missing = enterpriseDomesticWebProvider(new KeylessHttpWebProvider(), {
+      prisma: {} as never,
+      secretStore: { load: async () => "" },
+      context,
+      loadCredentials: async () => [],
+    });
+    await expect(missing.search({ query: "新闻" }, context)).rejects.toThrow(
+      "当前企业未配置可用的国内联网搜索",
+    );
+    expect(JSON.stringify(info.mock.calls)).toContain("no_provider");
+
+    const failing = enterpriseDomesticWebProvider(new KeylessHttpWebProvider(), {
+      prisma: {} as never,
+      secretStore: { load: async () => "" },
+      context,
+      fetch: async () => new Response("down", { status: 503 }),
+      loadCredentials: async () => [
+        { family: "volcengine-ark", apiKey: ARK_KEY, model: "ep-search" },
+        { family: "dashscope", apiKey: DASHSCOPE_KEY, model: "qwen-plus" },
+      ],
+    });
+    await expect(failing.search({ query: "新闻" }, context)).rejects.toThrow(
+      ENTERPRISE_WEB_SEARCH_UNAVAILABLE,
+    );
+    const logged = JSON.stringify(info.mock.calls);
+    expect(logged).toContain("all_failed");
+    expect(logged).not.toContain("新闻");
+    expect(logged).not.toContain(ARK_KEY);
+    info.mockRestore();
+  });
 });

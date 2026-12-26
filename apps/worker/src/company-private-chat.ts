@@ -30,18 +30,21 @@ import type {
   SecretStore,
 } from "@rakazo/adapter-kit";
 import {
+  authorizedWebSearchFromTool,
   builtinAgentTools,
+  createWebProvider,
   resolveOrganizationModelKey,
   runTorchlingTurn,
   turnHistory,
 } from "@rakazo/adapters";
-import { abortableDelay, deadlineSignal } from "@rakazo/core";
+import { abortableDelay, deadlineSignal, redactSecrets } from "@rakazo/core";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import {
   boundTorchSkills,
   projectChatAccessSql,
   readTorchRoleSkill,
   recordUsage,
+  runAsTenant,
 } from "@rakazo/db";
 import {
   directBoundaryOrder,
@@ -397,14 +400,19 @@ export async function runPrivateChats(
                     ? project
                       ? [...projectTools]
                       : []
-                    : eligible.size
-                      ? builtinAgentTools.filter((t) => t.name === "skill_read")
-                      : [];
+                    : [
+                        ...builtinAgentTools.filter(
+                          (t) =>
+                            t.name === "web_search" ||
+                            (eligible.size > 0 && t.name === "skill_read"),
+                        ),
+                      ];
 
                   const sandbox = bot.project
                     ? null
                     : await postSandbox(pool, { ...row, space: bot.space }, holder);
                   if (sandbox) tools.push(...sandbox.tools);
+                  const searchSecrets: string[] = [];
                   let measured = false,
                     sequence = 0;
                   async function account(event: Extract<AgentRuntimeEvent, { type: "usage" }>) {
@@ -484,6 +492,41 @@ export async function runPrivateChats(
                           : undefined
                         : async (name, args) => {
                             irreversible = true;
+                            if (name === "web_fetch") return { error: "此会话未提供该工具" };
+                            if (name === "web_search") {
+                              stop.throwIfAborted();
+                              if (!(await holder.authorize())) throw Error("本轮已停止");
+                              const found = await runAsTenant(
+                                { userId: row.member_id, spaceId: bot.space },
+                                () =>
+                                  authorizedWebSearchFromTool(
+                                    createWebProvider(),
+                                    {
+                                      prisma: deps.prisma,
+                                      secretStore: deps.secretStore,
+                                      registerSecrets: (values) => {
+                                        for (const value of values) {
+                                          if (value && !searchSecrets.includes(value))
+                                            searchSecrets.push(value);
+                                        }
+                                      },
+                                    },
+                                    {
+                                      operationId: runId,
+                                      traceId: runId,
+                                      spaceId: bot.space,
+                                      userId: row.member_id,
+                                      botId: row.bot,
+                                      runId,
+                                      signal: stop,
+                                    },
+                                    args,
+                                  ),
+                              );
+                              return JSON.parse(
+                                redactSecrets(JSON.stringify(found), searchSecrets),
+                              ) as unknown;
+                            }
                             if (name !== "skill_read" && sandbox) {
                               stop.throwIfAborted();
                               return sandbox.execute(name, args);
@@ -494,7 +537,7 @@ export async function runPrivateChats(
                                 ? typeof args.skillId !== "string" || !versions.has(args.skillId)
                                 : typeof args.name !== "string" || !eligible.has(args.name))
                             )
-                              return { error: "此会话未提供该技能" };
+                              return { error: "此会话未提供该工具" };
                             stop.throwIfAborted();
                             if (!(await holder.authorize())) throw Error("本轮已停止");
                             const result = await readTorchRoleSkill(deps.prisma, turn, {
