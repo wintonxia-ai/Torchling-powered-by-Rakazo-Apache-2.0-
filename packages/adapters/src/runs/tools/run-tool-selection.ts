@@ -32,6 +32,12 @@ import {
   COMFY_IMAGE_TO_3D_TOOL,
   COMFY_SKILL_TOOL_NAMES,
 } from "../../tools/comfy-skill.tool-definition.js";
+import { privateMain } from "../../tools/native-work/bridge.js";
+import {
+  isNativeTool,
+  nativeReads,
+  nativeTools,
+} from "../../tools/native-work/native-work.tool-definition.js";
 import {
   filterBuiltinToolsForRun,
   filterBuiltinToolsForThread,
@@ -52,8 +58,40 @@ import { USER_COMPUTER_SCREEN_TOOLS, USER_COMPUTER_TOOLS } from "./run-tools-use
 import { boundOrders } from "./run-tools-work-decision.js";
 
 export { selectStorageTools } from "../../storage/run-storage.js";
-export { storageNames };
+export { isNativeTool, storageNames };
+
+export async function selectNativeTools(
+  hold: RunHold,
+  records: RunRecords,
+  ownerStartedRun: boolean,
+  workOrderBound: boolean,
+) {
+  const { run, deps } = hold;
+  const { bot, conversationThread: thread } = records;
+  if (
+    !ownerStartedRun ||
+    workOrderBound ||
+    records.ownerComputerRoutine ||
+    records.nonOwnerChatRun ||
+    records.channelId ||
+    records.unknownChannelSourceId ||
+    thread.groupId ||
+    thread.externalConversationId ||
+    run.delegatedFromRunId ||
+    (run.trigger !== "user" && run.trigger !== "follow_up") ||
+    thread.id !== run.threadId ||
+    thread.botId !== run.botId ||
+    thread.userId !== run.userId ||
+    bot.userId !== run.userId ||
+    bot.parentBotId ||
+    bot.spawnKey ||
+    !(await privateMain(deps.prisma, run))
+  )
+    return [];
+  return nativeTools.filter((t) => !bot.disabledBuiltinTools.includes(t.name));
+}
 export const READ_ONLY_AGENT_TOOLS = new Set([
+  ...nativeReads,
   ...spaceTools.filter((t) => t.readOnly).map((t) => t.name),
   "computer_observe",
   "list_files",
@@ -106,6 +144,7 @@ const EMAIL_INBOX_TOOL_NAMES = new Set(["read_email", "delete_email"]);
 const PURCHASE_TOOL_NAMES = new Set(["request_purchase", "purchase_status", "paid_request"]);
 
 export const BUILTIN_AGENT_TOOL_NAMES = new Set([
+  ...nativeTools.map((t) => t.name),
   ...storageNames,
   ...COMFY_SKILL_TOOL_NAMES,
   ...builtinAgentTools.map((tool) => tool.name),
@@ -172,6 +211,7 @@ const BACKGROUND_DROPPED_TOOL_NAMES: ReadonlySet<string> = new Set([
 
 /** Delegation stays one level deep; account settings and direct replies remain the parent's. */
 export const SUBAGENT_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
+  ...nativeTools.map((t) => t.name),
   "run_subagent",
   "spawn_bot",
   "message_user",

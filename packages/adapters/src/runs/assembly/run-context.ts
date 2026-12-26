@@ -234,6 +234,7 @@ export interface RunState {
    * can take several steps there without asking each time (see userComputerGate).
    */
   taintedBeyondOwnComputer?: boolean;
+  taintSource?: "external_mail";
   /**
    * The text of the outside content this run read (tool results, the task of a run someone else
    * started, replayed history), normalized and capped, so Auto Review can tell which targets of a call only that

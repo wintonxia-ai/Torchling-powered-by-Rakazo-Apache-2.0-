@@ -9,6 +9,7 @@ import {
 import type { CalendarPrivacy } from "@rakazo/core";
 import { isPersonalCalendarWrite, privateCalendarWrite, toolRequiresApproval } from "@rakazo/core";
 import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
+import { isNativeTool } from "../../tools/native-work/native-work.tool-definition.js";
 import { digest } from "../intent/digest.js";
 import {
   isStageRead,
@@ -97,6 +98,7 @@ export function evaluatePolicy(input: PolicyEvaluation) {
     decision = stricterPolicy(decision, policy.approvalFloor);
   if (
     !action.trim() ||
+    (isNativeTool(action) && (!input.personal || input.group || input.connector)) ||
     expired ||
     ![count, bytes].every((n) => Number.isSafeInteger(n) && n >= 0) ||
     matches(policy.deny) ||

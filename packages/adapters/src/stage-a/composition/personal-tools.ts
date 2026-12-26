@@ -14,6 +14,11 @@ import { readOnlyStorageNames, spaceTools } from "../../storage/storage.tool-def
 import { builtinAgentTools } from "../../tools/builtin.tool-definition.js";
 import { searchHistoryThisChat } from "../../tools/builtin-memory.tool-definition.js";
 import { scheduleCreateWithTeammates } from "../../tools/builtin-work.tool-definition.js";
+import {
+  nativeReads,
+  nativeTools,
+  nativeWrites,
+} from "../../tools/native-work/native-work.tool-definition.js";
 import { MANAGED_DESKTOP_ACTION_TOOLS, MANAGED_DESKTOP_READ_ONLY_TOOLS } from "./paid-tools.js";
 
 // Only these reads can cross the one-level background delegation boundary.
@@ -29,12 +34,14 @@ const helperReads = new Set([
 ]);
 export const personalReads: ReadonlySet<string> = new Set([
   ...helperReads,
+  ...nativeReads,
   "ask_user",
   "message_user",
   "render_plot",
   "run_subagent",
 ]);
 export const personalWrites: ReadonlySet<string> = new Set([
+  ...nativeWrites,
   "schedule_create",
   "schedule_update",
   "schedule_cancel",
@@ -77,7 +84,13 @@ export function isHelperRead(name: string) {
   return helperReads.has(name);
 }
 export function isOutsideRead(name: string) {
-  return ["web_search", "web_fetch", "space_read", "attachment_read"].includes(name);
+  return [
+    "torchling_mail_list",
+    "web_search",
+    "web_fetch",
+    "space_read",
+    "attachment_read",
+  ].includes(name);
 }
 
 type Definition = Pick<ConnectorTool, "name" | "inputSchema" | "description"> & { route?: unknown };
@@ -88,6 +101,7 @@ function canonical(def: Definition) {
     def.description === tool.description &&
     isDeepStrictEqual(def.inputSchema, tool.inputSchema);
   return (
+    nativeTools.some(matches) ||
     builtinAgentTools.some(matches) ||
     spaceTools.some(matches) ||
     matches(searchHistoryThisChat) ||
@@ -132,6 +146,13 @@ export function explicitLocalIntent(prompt: string) {
   );
 }
 
+export function markMailRead(ctx: RunContext) {
+  ctx.state.tainted = true;
+  ctx.state.taintedBeyondOwnComputer = true;
+  ctx.state.markedOutsideContent = true;
+  ctx.state.taintSource = "external_mail";
+}
+
 // Constructed by the authenticated worker only. Neither prompt markers nor model
 // arguments establish main-bot ownership, pairing, a tool offer or a disk grant.
 export function personalTurn(ctx: RunContext, paired: boolean, files: boolean) {
@@ -142,7 +163,6 @@ export function personalTurn(ctx: RunContext, paired: boolean, files: boolean) {
     !source.ownerStartedRun ||
     source.ownerComputerRoutine ||
     source.messagingChannelRun ||
-    source.meetingChat ||
     thread.groupId ||
     thread.externalConversationId ||
     bot.userId !== run.userId ||
@@ -178,7 +198,7 @@ export function personalTurn(ctx: RunContext, paired: boolean, files: boolean) {
       (!localComputerTools.has(t.name) || local),
   );
 
-  return (s: Scope, runId: string, trigger: string | undefined) => {
+  const authorize = (s: Scope, runId: string, trigger: string | undefined) => {
     if (
       s.orgId !== companyWorkspaceOrg() ||
       run.id !== runId ||
@@ -270,6 +290,7 @@ export function personalTurn(ctx: RunContext, paired: boolean, files: boolean) {
       },
     };
   };
+  return Object.assign(authorize, { markMailRead: () => markMailRead(ctx) });
 }
 export type PersonalTurn = NonNullable<ReturnType<typeof personalTurn>>;
 export type PersonalTools = {

@@ -54,6 +54,7 @@ import { MANAGED_DESKTOP_ACTION_TOOLS } from "../../stage-a/composition/paid-too
 import {
   isHelperRead,
   isOutsideRead,
+  markMailRead,
   mountedPersonalTool,
   personalReads,
 } from "../../stage-a/composition/personal-tools.js";
@@ -63,6 +64,13 @@ import { executeStorageTool } from "../../storage/run-storage.js";
 import { storageNames } from "../../storage/storage.tool-definition.js";
 import { COMFY_SKILL_TOOL_NAMES } from "../../tools/comfy-skill.tool-definition.js";
 import { hasUntrustedMailRef } from "../../tools/meta-creation-guard.js";
+import { nativeWorkTool } from "../../tools/native-work/handler.js";
+import {
+  isNativeTool,
+  nativeInputs,
+  nativeTools,
+  nativeWrites,
+} from "../../tools/native-work/native-work.tool-definition.js";
 import type { RunContext } from "../assembly/run-context.js";
 import {
   isRunTainted,
@@ -160,6 +168,7 @@ const TOOL_HANDLERS = new Map<string, ToolHandler>([
   [PHONE_APP_USAGE_TOOL, phoneAppUsage],
   ...[...PAGE_BROWSER_TOOL_NAMES].map((name) => [name, pageBrowserTool] as const),
   ...Object.entries(localBrowserToolHandlers),
+  ...nativeTools.map(({ name }) => [name, nativeWorkTool] as const),
 ]);
 
 export function toolHandler(name: string): ToolHandler {
@@ -185,6 +194,19 @@ export async function applyTool(
     (!isHelperRead(name) || !mountedPersonalTool(access.initial.ctx, access.initial.step, name))
   )
     return refusal("helper_tool_unavailable", "后台助手仅可调用本轮授权的只读工具");
+  if (isNativeTool(name)) {
+    if (
+      !access ||
+      !companyWorkspaceOrg() ||
+      _route ||
+      ctx.tools.connector.has(name) ||
+      !mountedPersonalTool(access.initial.ctx, access.initial.step, name)
+    )
+      return refusal("tool_not_offered", "个人工具未授权");
+    if (!nativeInputs[name].safeParse(args).success)
+      return refusal("invalid_arguments", "请检查个人工具参数。");
+    if (name === "torchling_mail_list") markMailRead(ctx);
+  }
   if (access && isOutsideRead(name)) {
     // Set the flag before the first await. A parallel write must not race the read's result.
     ctx.state.tainted = true;
@@ -597,6 +619,7 @@ async function dispatchTool(
     );
   if (
     draftTool &&
+    !isNativeTool(name) &&
     !storageNames.has(name) &&
     name !== "project_draft_append" &&
     !coordinatorMessage &&
@@ -778,6 +801,9 @@ async function dispatchTool(
         calendar: calendar?.proof,
         group: !!ctx.thread.groupId,
         tainted,
+        sources: ctx.state.taintSource
+          ? [{ source: ctx.state.taintSource, tainted: true }]
+          : undefined,
         write,
         connector: !builtin,
         requiresApproval: request.heldForApproval || !!connector?.explicitApproval,
@@ -822,7 +848,7 @@ async function dispatchTool(
       ? !targets ||
         hasUntrustedMailRef(result) ||
         !isBotDispatchReceipt(request.name, result, targets)
-      : toolResultTaintsRun(request.name);
+      : !nativeWrites.includes(request.name) && toolResultTaintsRun(request.name);
   noteComputerTaskStep(ctx.state.reply, request.name);
   const invoke = async () => {
     if (orgId && (manual || auto))

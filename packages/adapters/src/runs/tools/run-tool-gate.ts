@@ -65,6 +65,8 @@ import { mountedPersonalTool } from "../../stage-a/composition/personal-tools.js
 import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
 import { RAKAZO_DOCS_URLS } from "../../tools/builtin-skills.prompt.js";
 import { CATALOG_LOAD, CATALOG_SEARCH } from "../../tools/lazy-tool-catalog.js";
+import { nativeEndpoint, nativeNotReady } from "../../tools/native-work/bridge.js";
+import { isNativeTool } from "../../tools/native-work/native-work.tool-definition.js";
 import { watchFromTool } from "../../tools/schedule-tools.js";
 import type { RunContext } from "../assembly/run-context.js";
 import {
@@ -878,6 +880,9 @@ function createToolCall(
     finish: async (result) =>
       (await call.persistEffectResult(result)) ? result : uncertainEffectResult(name, args),
     claimOrReturn: async (from) => {
+      // Approved replays and bypassed calls can claim here before the native handler runs.
+      if (isNativeTool(name) && !nativeEndpoint())
+        return from === "approved" ? nativeNotReady : call.finish(nativeNotReady);
       const claimed = guard
         ? await guard.claim(call, applied!.effect.id, from)
         : await claimEffect(deps, ctx.runId, applied!.effect.id, from);

@@ -785,6 +785,7 @@ export async function selectRunTools(
     Boolean(parts.turnContext.turnBlocks?.some((b) => b.kind === "file")) ||
     parts.turnContext.historyMessages.some((m) => m.blocks.some((b) => b.kind === "file"));
   const builtins = [
+    ...(await selection.selectNativeTools(hold, parts.records, ownerStartedRun, workOrderBound)),
     ...(ownerStartedRun &&
     !ownerComputerRoutine &&
     !conversationThread.groupId &&
@@ -867,7 +868,11 @@ export async function selectRunTools(
   // Keep connector and MCP results away from owner-only computers.
   const exposedConnectorTools = ownerComputerRoutine
     ? []
-    : discovered.filter((tool) => !builtinAgentTools.some((builtin) => builtin.name === tool.name));
+    : discovered.filter(
+        (tool) =>
+          !selection.isNativeTool(tool.name) &&
+          !builtinAgentTools.some((builtin) => builtin.name === tool.name),
+      );
   const strategicConnectorTools = filterStrategicInitiativeTools(exposedConnectorTools, {
     trigger: run.trigger,
     clientNonce: run.clientNonce,
@@ -934,7 +939,8 @@ export async function selectRunTools(
     ? strategicBuiltins.filter(
         (tool) =>
           !tool.route &&
-          (selection.storageNames.has(tool.name) ||
+          (selection.isNativeTool(tool.name) ||
+            selection.storageNames.has(tool.name) ||
             tool.name === "project_draft_append" ||
             (workOrderBound && tool.name === "work_request_decision") ||
             (personalChat?.main && tool.name === "message_bot") ||

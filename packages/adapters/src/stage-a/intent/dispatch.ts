@@ -494,6 +494,8 @@ export async function* dispatch(
                               ? "DELEGATION_DEPTH_LIMIT"
                               : "FORBIDDEN",
                         };
+                      // Mark the run before any async revalidation can let a parallel write overtake the read.
+                      if (name === "torchling_mail_list") scope.personalTurn?.markMailRead();
                       await live();
                       if (paid?.permits(name) && !(await paid.current(name)))
                         throw Error("付费工具授权已失效");

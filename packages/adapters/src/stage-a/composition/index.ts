@@ -1,5 +1,12 @@
 export { compileHarness, HarnessEnvelopeCompiler, lintPolicy } from "@rakazo/contracts/stage-a";
 export { reviewTerminalWrite, type TerminalReviewer } from "../../approvals/auto-review.js";
+export {
+  type NativeRequest,
+  nativePath,
+  privateMain,
+  readNativeRequest,
+} from "../../tools/native-work/bridge.js";
+export { nativeInputs } from "../../tools/native-work/native-work.tool-definition.js";
 export { checkAction } from "../access/check-action.js";
 export { type AuthorizedTurn, stageAHooks, withAuthorizedTurn } from "../access/dispatch-guard.js";
 export { type AccessSource, createAccess } from "../access/resolve.js";

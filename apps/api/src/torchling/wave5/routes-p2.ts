@@ -80,7 +80,7 @@ import { requireSealPool } from "./pool-role.js";
 import type { ReminderChannel } from "./reminder-scheduler.js";
 import { dispatchReminder } from "./reminder-scheduler.js";
 import { commitMoves, previewMove } from "./reschedule-preview.js";
-import { wave5BHosts, wave5Execution } from "./routes-p1.js";
+import { wave5BHosts, wave5Execution, wave5ScheduleHosts } from "./routes-p1.js";
 import { backfillWorkSchedules, workItems } from "./schedule-projection.js";
 
 export type Wave5P2Options = {
@@ -167,6 +167,7 @@ export function mountWave5P2(app: Hono, opt: Wave5P2Options) {
       return saved;
     }),
   );
+  wave5ScheduleHosts.add(app);
   const action = (path: string, op: (ctx: Context, b: unknown) => Promise<unknown>) =>
     app.on(
       "POST",

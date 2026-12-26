@@ -17,6 +17,7 @@ import type { AccessFacts, AccessSubject } from "@rakazo/db";
 import { governs, resources, visible } from "@rakazo/db";
 
 import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
+import { isNativeTool } from "../../tools/native-work/native-work.tool-definition.js";
 import { evaluatePolicy } from "../composition/effective-policy.js";
 import { MANAGED_DESKTOP_ACTION_TOOLS } from "../composition/paid-tools.js";
 import { isStageRead } from "../composition/personal-tools.js";
@@ -120,6 +121,11 @@ function confirm(c: AccessSubject, f: PolicyFacts, e: Effect, now: number): Gate
     c.scope.channel === "native"
       ? target.calendar
       : undefined;
+  if (
+    isNativeTool(e.action) &&
+    (c.purpose !== "chat" || !f.member || f.object.spaceId !== c.scope.spaceId)
+  )
+    return deny("个人业务工具仅限本人私人会话");
   const meeting = c.scope.channel === "live_meeting";
   if (
     meeting &&

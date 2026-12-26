@@ -28,6 +28,7 @@ const hosts = new WeakMap<
 >();
 // Detail must advertise capabilities only after their routes are mounted on this app.
 export const wave5BHosts = new WeakSet<Hono>();
+export const wave5ScheduleHosts = new WeakSet<Hono>();
 export function wave5Execution(app: Hono) {
   return hosts.get(app)?.execution;
 }
