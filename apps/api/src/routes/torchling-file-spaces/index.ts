@@ -3,7 +3,15 @@ import { storageInput } from "@rakazo/adapters";
 import type { PrismaClient } from "@rakazo/db";
 import { runAsTenant } from "@rakazo/db";
 import type { Fence } from "@rakazo/db/doc-engine";
-import { DocError, fenceSource, requireDoc } from "@rakazo/db/doc-engine";
+import {
+  audit,
+  DocError,
+  engineTx,
+  fenceSource,
+  memberContext,
+  requireDoc,
+  sealRooms,
+} from "@rakazo/db/doc-engine";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { readBoundedBody } from "../../http/http-body.js";
@@ -22,6 +30,7 @@ const operations = new Set([
   "rename",
   "trash",
   "restore",
+  "purge",
 ]);
 const local = new Set([
   ...operations,
@@ -55,6 +64,53 @@ function download(c: Context, data: unknown) {
   return c.body(new Uint8Array(Buffer.from(file.content, "base64")));
 }
 
+const purged = z.object({ id: z.uuid(), entryIds: z.array(z.uuid()), hasDocuments: z.boolean() });
+
+// Only the document engine may write assets. Use the IDs returned by the locked
+// tree deletion, never document IDs or descendants supplied by the client.
+async function retireDiskDocuments(
+  org: string,
+  user: string,
+  sess: string,
+  space: string,
+  result: unknown,
+) {
+  const { id, entryIds, hasDocuments } = purged.parse(result);
+  const d = configured(org);
+  if (hasDocuments) requireDoc(d, "DOC_ENGINE_UNAVAILABLE", 503);
+  if (d && entryIds.length) {
+    const actor = await identify(d, user, sess);
+    await engineTx(d.pool, org, async (tx) => {
+      await memberContext(tx, actor);
+      const { rows } = await tx.query<{ id: string }>(
+        `UPDATE a_doc_assets SET deleted_at=clock_timestamp(),deleted_by=$4,updated_at=clock_timestamp()
+         WHERE org=$1 AND source_file_space_id=$2 AND source_kind='file_space_entry'
+           AND legacy_ref=ANY($3::text[]) AND deleted_at IS NULL RETURNING id`,
+        [org, space, entryIds, user],
+      );
+      if (!rows.length) return;
+      const ids = rows.map((row) => row.id);
+      await tx.query(
+        "UPDATE a_doc_access_grants SET revoked_at=clock_timestamp(),revoke_reason='deleted' WHERE org=$1 AND doc_id=ANY($2::uuid[]) AND revoked_at IS NULL",
+        [org, ids],
+      );
+      await tx.query(
+        "UPDATE a_doc_acl_epochs SET revocation_epoch=revocation_epoch+1,last_event_kind='deleted',updated_by=$3 WHERE org=$1 AND doc_id=ANY($2::uuid[])",
+        [org, ids, user],
+      );
+      await tx.query(
+        "UPDATE a_doc_open_tickets SET revoked_at=clock_timestamp(),revoke_reason='deleted' WHERE org=$1 AND doc_id=ANY($2::uuid[]) AND revoked_at IS NULL",
+        [org, ids],
+      );
+      for (const docId of ids) {
+        await sealRooms(tx, org, docId);
+        await audit(tx, actor, docId, "soft_deleted");
+      }
+    });
+  }
+  return { id, ok: true };
+}
+
 export function mountFileSpaces(
   app: Hono,
   org: string,
@@ -78,6 +134,11 @@ export function mountFileSpaces(
       !["read", "thumbnail", "catalog", "list", "members", "mention-search"].includes(op)
     )
       return c.notFound();
+    if (
+      op === "purge" &&
+      (!session.sessionId || req.headers.has("x-bot-token") || req.headers.has("x-api-key"))
+    )
+      return c.json({ error: "请使用本人账号登录后操作" }, 403);
     const raw = write ? await readBoundedBody(req, 23_000_000) : "";
     if (raw === null) return c.json({ error: "文件超过 16 MiB" }, 413);
     try {
@@ -85,15 +146,22 @@ export function mountFileSpaces(
         const sess = session.sessionId;
         const user = session.actor.userId;
         const scoped = async (action: string, values: object, keys: Fence[]) =>
-          prisma.$transaction(async (tx) => {
-            await tx.$executeRaw`select set_config('app.org_id',${org},true),set_config('app.user_id',${user},true),set_config('app.rls_bypass','off',true)`;
-            const [row] = await tx.$queryRaw<
-              { result: object }[]
-            >`SELECT torchling_governance.files(${org},${sess},${action},${JSON.stringify(values)}::jsonb) AS result`;
-            requireDoc(row);
-            await fenceSource(tx, org, keys, user, "file_access_changed");
-            return row.result;
-          });
+          prisma.$transaction(
+            async (tx) => {
+              await tx.$executeRaw`select set_config('app.org_id',${org},true),set_config('app.user_id',${user},true),set_config('app.rls_bypass','off',true)`;
+              const [row] = await tx.$queryRaw<
+                { result: object }[]
+              >`SELECT torchling_governance.files(${org},${sess},${action},${JSON.stringify(values)}::jsonb) AS result`;
+              requireDoc(row);
+              await fenceSource(tx, org, keys, user, "file_access_changed");
+              if (action === "purge") {
+                const { space } = z.object({ space: z.uuid() }).parse(values);
+                return retireDiskDocuments(org, user, sess, space, row.result);
+              }
+              return row.result;
+            },
+            action === "purge" ? { timeout: 30000 } : undefined,
+          );
         const query = c.req.query();
         if (op === "mention-search" || op === "mention-resolve") {
           if (
@@ -272,9 +340,19 @@ export function mountFileSpaces(
           return c.json(result);
         }
         if (op === "read" && !write && query.preview === "1") delete query.preview;
-        const parsed = inputSchema.safeParse(write ? JSON.parse(raw) : query);
+        const body = write ? JSON.parse(raw) : query;
+        if (
+          op === "purge" &&
+          !z
+            .strictObject({ space: z.uuid(), id: z.uuid(), parent: z.uuid().nullish() })
+            .safeParse(body).success
+        )
+          return c.json({ error: "请核对回收站条目" }, 400);
+        const parsed = inputSchema.safeParse(body);
         if (!parsed.success) return c.json({ error: "请检查名称和参数" }, 400);
         const x = parsed.data;
+        // PostgreSQL UUIDs are case-insensitive, document source IDs and fences are text.
+        if (op === "purge" && x.space) x.space = x.space.toLowerCase();
         if (!local.has(op)) return c.notFound();
         // Bypass mutable document projections for an append-only disk. A direct read
         // rechecks membership and reflects every committed CSV append.
@@ -296,7 +374,7 @@ export function mountFileSpaces(
             return op === "list" ? c.json(record.result) : download(c, record.result);
           }
         }
-        if (["grant", "revoke", "trash", "restore", "move"].includes(op)) {
+        if (["grant", "revoke", "trash", "restore", "purge", "move"].includes(op)) {
           requireDoc(x.space, "SPACE_REQUIRED", 400);
           const keys: Fence[] = [["file_space", x.space]];
           if (x.type === "user" && x.subject) keys.push(["user_all", x.subject]);

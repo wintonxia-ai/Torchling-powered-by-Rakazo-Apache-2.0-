@@ -6,8 +6,39 @@ DECLARE who text:=current_setting('app.user_id',true); member_role text; rights 
  sid uuid:=nullif(x->>'space','')::uuid; eid uuid:=nullif(x->>'id','')::uuid;
  dest uuid:=nullif(x->>'parent','')::uuid; nm text:=btrim(x->>'name');
  subject text:=x->>'subject'; typ text:=x->>'type'; desired text:=x->>'role'; prior text;
- result jsonb; payload bytea; is_write boolean:=op IN ('upload','mkdir','rename','move','trash','restore','edit');
+ prior_org text:=current_setting('app.org_id',true); public_mount boolean; result jsonb; payload bytea; is_write boolean:=op IN ('upload','mkdir','rename','move','trash','restore','purge','edit');
 BEGIN
+ IF op='purge' AND (agent IS NOT NULL OR current_setting('app.rls_bypass',true) IS DISTINCT FROM 'off'
+  OR (nullif(prior_org,'') IS NOT NULL AND prior_org IS DISTINCT FROM o)) THEN RAISE insufficient_privilege; END IF;
+ -- The hybrid installation wraps files() to restrict public mounts to ledger roots.
+ -- Keep that boundary when this definition replaces the wrapper on an existing DB.
+ public_mount:=EXISTS(SELECT FROM file_spaces WHERE id=sid AND kind='public-bot');
+ IF public_mount OR op IN ('catalog','catalog_existing') THEN PERFORM set_config('app.org_id',o,true); END IF;
+ IF public_mount THEN
+  IF op IS NULL OR op NOT IN ('list','read','thumbnail','catalog','catalog_existing')
+  OR current_setting('app.rls_bypass',true) IS DISTINCT FROM 'off'
+  OR (agent IS NULL AND org_role(o,sess) IS NULL) OR (agent IS NOT NULL AND NOT file_caller(o,who,agent,rid))
+  OR NOT EXISTS(SELECT FROM file_rights(o,who,agent) r WHERE r.id=sid AND r.permission='access')
+  THEN RAISE insufficient_privilege; END IF;
+  IF op IN ('read','thumbnail') AND NOT EXISTS(SELECT FROM space_entries e JOIN space_entries d ON d.id=e.parent_id
+    WHERE e.space_id=sid AND e.id=(x->>'id')::uuid AND d.name IN ('ledgers','finalized') AND d.parent_id IS NULL)
+  THEN RAISE insufficient_privilege; END IF;
+  IF op='list' THEN
+   IF nullif(x->>'parent','') IS NOT NULL AND NOT EXISTS(SELECT FROM space_entries WHERE space_id=sid
+     AND id=(x->>'parent')::uuid AND folder AND name IN ('ledgers','finalized') AND parent_id IS NULL)
+    THEN RAISE insufficient_privilege; END IF;
+   WITH roots AS (SELECT id FROM space_entries WHERE space_id=sid AND folder AND name IN ('ledgers','finalized') AND parent_id IS NULL),
+   visible AS (SELECT e.id,e.name,e.parent_id AS parent,e.folder,e.modified,e.media,coalesce(octet_length(e.content),0) AS size,
+     rv.viewed,true AS active FROM space_entries e LEFT JOIN recent_views rv ON rv.entry_id=e.id AND rv.uid=who
+     WHERE e.space_id=sid AND e.trashed IS NULL AND (e.id IN (SELECT id FROM roots) OR e.parent_id IN (SELECT id FROM roots)))
+   SELECT jsonb_build_object('folders',coalesce(jsonb_agg(to_jsonb(i) ORDER BY name) FILTER(WHERE folder),'[]'),
+    'rows',coalesce(jsonb_agg(to_jsonb(i) ORDER BY folder DESC,name) FILTER(WHERE coalesce(x->>'view','')<>'trash' AND
+    (CASE WHEN x->>'view'='recent' THEN i.viewed IS NOT NULL ELSE coalesce(x->>'q','')<>'' OR i.parent IS NOT DISTINCT FROM dest END)
+    AND strpos(lower(i.name),lower(coalesce(x->>'q','')))>0),'[]')) INTO result FROM visible i;
+   PERFORM set_config('app.org_id',coalesce(prior_org,''),true);
+   RETURN result;
+  END IF;
+ END IF;
  IF agent IS NULL THEN
   member_role:=org_role(o,sess);
   IF member_role IS NULL THEN RAISE insufficient_privilege; END IF;
@@ -30,6 +61,7 @@ BEGIN
   SELECT jsonb_build_object('org',o,'uid',who,'createCompany',coalesce(member_role IN ('owner','admin'),false),
    'spaces',coalesce(jsonb_agg(to_jsonb(r)||jsonb_build_object('used',coalesce((SELECT sum(octet_length(e.content))
      FROM space_entries e WHERE e.space_id=r.id),0)) ORDER BY r.kind,r.name,r.id),'[]')) INTO result FROM file_rights(o,who,agent) r WHERE r.kind<>'private' OR agent IS NULL OR private_run_allowed(r.id,agent,rid);
+  PERFORM set_config('app.org_id',coalesce(prior_org,''),true);
   RETURN result;
  END IF;
  IF op='create' AND member_role IN ('owner','admin') THEN
@@ -40,7 +72,8 @@ BEGIN
  IF is_write OR op='grant' THEN PERFORM FROM file_spaces WHERE id=sid AND org=o FOR UPDATE; END IF;
  SELECT * INTO rights FROM file_rights(o,who,agent) r WHERE r.id=sid
   AND (r.kind<>'private' OR agent IS NULL OR private_run_allowed(r.id,agent,rid));
- IF NOT FOUND OR (is_write AND rights.permission<>'manage') THEN RAISE insufficient_privilege; END IF;
+ IF public_mount THEN PERFORM set_config('app.org_id',coalesce(prior_org,''),true); END IF;
+ IF rights.id IS NULL OR (is_write AND rights.permission IS DISTINCT FROM 'manage') THEN RAISE insufficient_privilege; END IF;
  IF op IN ('grant','members') THEN
   IF NOT rights.authority OR agent IS NOT NULL THEN RAISE insufficient_privilege; END IF;
   IF op='members' THEN
@@ -80,6 +113,25 @@ BEGIN
    AND strpos(lower(i.name),lower(coalesce(x->>'q','')))>0),'[]')) INTO result FROM items i;
   RETURN result;
  END IF;
+ IF op='purge' THEN
+  -- The disk row lock above serializes trash/restore/move with this traversal.
+  -- Children hidden by a trashed folder need not carry their own trash timestamp.
+  WITH RECURSIVE tree AS (
+   SELECT e.id,e.folder FROM space_entries e WHERE e.space_id=sid AND e.id=eid AND e.trashed IS NOT NULL
+   UNION
+   SELECT e.id,e.folder FROM tree p JOIN space_entries e ON p.folder AND e.parent_id=p.id AND e.space_id=sid
+  ), cleared AS (
+   DELETE FROM recent_views rv USING tree t WHERE rv.entry_id=t.id
+  ), removed AS (
+   DELETE FROM space_entries e USING tree t WHERE e.space_id=sid AND e.id=t.id
+   RETURNING e.id,e.folder,e.media
+  )
+  SELECT jsonb_build_object('id',eid,'entryIds',coalesce(jsonb_agg(id) FILTER(WHERE NOT folder),'[]'),
+    'hasDocuments',bool_or(media='application/x-torchling-document'))
+   INTO result FROM removed HAVING count(*)>0;
+  IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+  RETURN result;
+ END IF;
  IF op='restore' THEN
   UPDATE space_entries SET trashed=NULL,modified=clock_timestamp() WHERE id=eid AND space_id=sid AND trashed IS NOT NULL;
   IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
@@ -113,6 +165,6 @@ BEGIN
  IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
  RETURN jsonb_build_object('id',eid);
 END $$;
-REVOKE ALL ON FUNCTION files(text,text,text,jsonb,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION files(text,text,text,jsonb,text,text) TO rakazo_app;
+REVOKE ALL ON FUNCTION torchling_governance.files(text,text,text,jsonb,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION torchling_governance.files(text,text,text,jsonb,text,text) TO rakazo_app;
 COMMIT;

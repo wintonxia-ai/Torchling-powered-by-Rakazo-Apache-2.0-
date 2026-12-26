@@ -11,7 +11,7 @@ import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), get: vi.fn() }));
+const api = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), get: vi.fn(), update: vi.fn() }));
 const organization = vi.hoisted(() => ({ id: "org-1", role: "member" }));
 const memoryApi = vi.hoisted(() => ({
   list: vi.fn(async () => []),
@@ -288,10 +288,11 @@ it("badges built-in skills and leaves plugin skills to their plugin", async () =
   };
   try {
     await show(root, <AgentSkills />);
-    expect(button("方案与变更独立审校").textContent).toContain("Built-in");
+    expect(button("方案与变更独立审校").textContent).toContain("官方");
     expect(button("方案与变更独立审校").textContent).toContain("只读审校变更。");
     // Plugin skills are listed by their plugin in the Skills dialog, not one by one here.
     expect(container.textContent).not.toContain("Triage mail");
+    expect(button("greeting").textContent).toContain("自建");
     expect(button("greeting").textContent).not.toContain("Built-in");
     expect(button("greeting").textContent).not.toContain("Plugin");
     await act(async () => button("方案与变更独立审校").click());
@@ -311,7 +312,7 @@ it("badges built-in skills and leaves plugin skills to their plugin", async () =
     raw.querySelector("summary")!.click();
     expect(raw.open).toBe(true);
     expect(raw.querySelector("pre")?.textContent).toContain("name: 指南");
-    expect(container.textContent).toContain("Built-in");
+    expect(container.textContent).toContain("官方");
     expect(container.textContent).not.toContain("Delete");
     await act(async () =>
       button(import.meta.env.VITE_TORCHLING_V3 === "1" ? "返回技能列表" : "Close").click(),
@@ -808,6 +809,83 @@ it("previews partial drafts and never discards invalid source on return", async 
     expect(api.create).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("sends expectedUpdatedAt when saving a custom skill opened through displayLane", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const skill = {
+    id: "custom-1",
+    name: "我的纪要",
+    description: "个人纪要",
+    source: "user" as const,
+    readOnly: false,
+    content: "旧正文",
+    createdAt: "2026-12-26T00:00:00.000Z",
+    updatedAt: "2026-12-26T01:00:00.000Z",
+  };
+  api.list.mockReset().mockResolvedValue([skill]);
+  api.get.mockReset().mockResolvedValue(skill);
+  api.update.mockReset().mockResolvedValue({ ...skill, content: "新正文" });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const button = (text: string) => {
+    const found = [...container.querySelectorAll("button")].find((entry) =>
+      entry.textContent?.includes(text),
+    );
+    if (!found) throw new Error(`Missing button: ${text}`);
+    return found;
+  };
+  try {
+    await show(root, <AgentSkills displayLane="custom" />);
+    await act(async () => button("我的纪要").click());
+    const editor = container.querySelector("textarea")!;
+    edit(editor, "新正文");
+    await act(async () => button("Save").click());
+    await settle();
+    expect(api.update).toHaveBeenCalledWith({
+      skillId: "custom-1",
+      content: "新正文",
+      expectedUpdatedAt: "2026-12-26T01:00:00.000Z",
+    });
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps plugin skills out of the enterprise display lane", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  api.list.mockReset().mockResolvedValue([
+    {
+      id: "plugin:mail",
+      name: "Triage mail",
+      description: "Sort the inbox",
+      source: "plugin",
+      readOnly: true,
+    },
+    {
+      id: "org-upload-1",
+      name: "企业上传的设计规范",
+      description: "托管规范",
+      source: "user",
+      organization: true,
+      readOnly: false,
+    },
+  ]);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await show(root, <AgentSkills displayLane="enterprise" />);
+    expect(container.textContent).toContain("企业上传的设计规范");
+    expect(container.textContent).not.toContain("Triage mail");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
     vi.unstubAllGlobals();
   }
 });

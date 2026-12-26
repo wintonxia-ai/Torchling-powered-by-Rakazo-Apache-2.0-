@@ -95,8 +95,13 @@ it("keeps the training result, version and evaluation together in one row", asyn
   });
 });
 
-it("opens the built-in skills by default in Skill Center and lets the user collapse them", async () => {
-  request.mockResolvedValueOnce(Response.json({ items: [] }));
+it("opens official skills by default in Skill Center without a builtin fold", async () => {
+  request.mockImplementation(async (input) => {
+    const url =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes("/api/v1/torchling/skill-center")) return Response.json({ items: [] });
+    return Response.json([]);
+  });
   await act(async () =>
     root.render(
       <QueryUserProvider value="owner">
@@ -106,14 +111,16 @@ it("opens the built-in skills by default in Skill Center and lets the user colla
   );
   await vi.waitFor(async () => {
     await act(flush);
-    expect(host.textContent).toContain("暂无官方技能");
+    expect(host.textContent).toContain("官方技能");
+    expect(host.textContent).toContain("企业技能");
+    expect(host.textContent).toContain("建立 AI 组织");
+    expect(host.querySelector('[data-testid="skill-lane-count"]')?.textContent).toMatch(/[1-9]/);
   });
-  const toggle = [...host.querySelectorAll("button")].find(
-    (button) => button.textContent === "平台基础内置技能",
-  )!;
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  await act(async () => toggle.click());
-  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(host.textContent).not.toContain("暂无官方技能");
+  expect(host.textContent).not.toContain("平台基础内置技能");
+  expect(host.textContent).not.toContain("官方与内置");
+  const tabs = [...host.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
+  expect(tabs).toEqual(["官方技能", "企业技能", "自建技能", "Bot 自训练"]);
 });
 
 it("retries only the missing engineering guide and renders the returned document", async () => {

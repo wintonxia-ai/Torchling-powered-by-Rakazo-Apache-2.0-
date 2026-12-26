@@ -1,5 +1,6 @@
 import { useTimeout } from "@rakazo/chat-ui/hooks";
 import type { ThreadMessage } from "@rakazo/contracts";
+import { stripBuiltinSkillName } from "@rakazo/contracts";
 import { governanceSkillCatalog } from "@rakazo/contracts/stage-a";
 import type { ReactNode } from "react";
 import {
@@ -17,7 +18,9 @@ import { watch } from "../../stage-a/live/transport";
 
 import { detectSpoofedSkillReceipt } from "./skill-receipt-detector";
 
-const builtins = new Map(governanceSkillCatalog.map(({ skill, name }) => [skill, name]));
+const builtins = new Map(
+  governanceSkillCatalog.map(({ skill, name }) => [skill, stripBuiltinSkillName(name)]),
+);
 const reasons = {
   invalidated: "读取凭据已失效",
   failed: "读取失败",
@@ -296,7 +299,7 @@ export function SkillReadReceipt({ message }: { message: ThreadMessage }) {
     [
       i.skillId &&
         (builtins.get(i.skillId) ??
-          i.skillLabel ??
+          (i.skillLabel ? stripBuiltinSkillName(i.skillLabel) : undefined) ??
           (/\p{Script=Han}/u.test(i.skillId) ? i.skillId : reads.length ? "另一项技能" : null)),
       reasons[i.kind],
     ]
@@ -327,7 +330,9 @@ export function SkillReadReceipt({ message }: { message: ThreadMessage }) {
           <summary className="cursor-pointer py-2.5 focus-visible:outline-2 focus-visible:outline-foreground">
             技能读取已验证{" "}
             <span>
-              {builtins.get(r.skillId) ?? r.skillLabel ?? r.skillId}（{r.digest.slice(0, 12)}）
+              {builtins.get(r.skillId) ??
+                (r.skillLabel ? stripBuiltinSkillName(r.skillLabel) : r.skillId)}
+              （{r.digest.slice(0, 12)}）
             </span>
           </summary>
           <div className="max-sm:text-caption max-sm:break-all">

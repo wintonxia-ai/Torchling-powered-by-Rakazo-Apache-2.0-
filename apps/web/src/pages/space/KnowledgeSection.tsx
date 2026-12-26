@@ -1,8 +1,15 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { ORPCError } from "@orpc/client";
 import { useLinkPrompt } from "@rakazo/chat-ui/web";
-import type { AgentSkill, AgentSkillCatalogEntry, MemoryDocument } from "@rakazo/contracts";
+import type {
+  AgentSkill,
+  AgentSkillCatalogEntry,
+  MemoryDocument,
+  SkillBusinessTag,
+  SkillDisplayLane,
+} from "@rakazo/contracts";
 import {
+  classifySkillDisplay,
   isDeletableMemoryDocument,
   isEmptyBotMemory,
   MEMORY_DOCUMENT_MAX_BYTES,
@@ -707,7 +714,7 @@ function SkillReader({ skill }: { skill: AgentSkill }) {
                   {children}
                 </a>
               ) : (
-                <>{children}</>
+                children
               ),
             img: ({ alt }) => <>{alt}</>,
           }}
@@ -790,14 +797,22 @@ export function AgentSkills({
   actionSlot,
   onViewChange,
   sourceFilter,
+  displayLane,
+  displayTag,
   trainedIds,
+  hideEmpty = false,
+  onStatusChange,
 }: {
   search?: string;
   canCreate?: boolean;
   actionSlot?: HTMLElement | null;
   onViewChange?: (viewing: boolean) => void;
   sourceFilter?: "builtin" | "user";
+  displayLane?: SkillDisplayLane;
+  displayTag?: SkillBusinessTag | "";
   trainedIds?: string[];
+  hideEmpty?: boolean;
+  onStatusChange?: (state: { count: number; loading: boolean }) => void;
 } = {}) {
   const organizationList = useOrganizations();
   const canShare = canShareWithOrganization(activeOrganizationForSpace(organizationList));
@@ -822,9 +837,30 @@ export function AgentSkills({
         .toLowerCase()
         .includes(search.trim().toLowerCase()) &&
       (!trainedIds || trainedIds.includes(skill.id)) &&
-      (sourceFilter ? skill.source === sourceFilter : skill.source !== "plugin"),
+      (displayLane
+        ? (() => {
+            if (skill.source === "plugin") return false;
+            const classified = classifySkillDisplay({
+              id: skill.id,
+              name: skill.name,
+              source: skill.source,
+              organization: skill.organization,
+              sourceKind: trainedIds?.includes(skill.id) ? "trained" : undefined,
+            });
+            return (
+              classified.lane === displayLane && (!displayTag || classified.tag === displayTag)
+            );
+          })()
+        : sourceFilter
+          ? skill.source === sourceFilter
+          : skill.source !== "plugin"),
   );
   const loading = listQuery.isPending;
+  const statusRef = useRef(onStatusChange);
+  statusRef.current = onStatusChange;
+  useEffect(() => {
+    statusRef.current?.({ count: skills.length, loading });
+  }, [skills.length, loading]);
   const [open, setOpen] = useState<AgentSkill | null>(null);
   const [creating, setCreating] = useState(false);
   const [fields, setFields] = useState(emptySkill);
@@ -942,7 +978,7 @@ export function AgentSkills({
         await rpc.agentSkills.update({
           skillId: open.id,
           content: draft,
-          ...(sourceFilter === "user" ? { expectedUpdatedAt: open.updatedAt } : {}),
+          ...(open.source === "user" ? { expectedUpdatedAt: open.updatedAt } : {}),
         });
       }
       setOpen(null);
@@ -997,7 +1033,7 @@ export function AgentSkills({
         </Notice>
       )}
       {loading ? <Skeleton className="h-10 w-full" /> : null}
-      {!loading && skills.length === 0 && !editorOpen && !error ? (
+      {!hideEmpty && !loading && skills.length === 0 && !editorOpen && !error ? (
         <div className="px-2.5 py-1 text-body text-muted-foreground">
           <Trans>No skills yet</Trans>
         </div>
@@ -1005,7 +1041,13 @@ export function AgentSkills({
       {!editorOpen ? (
         <div className="flex flex-wrap items-stretch gap-3 [&>*]:min-w-0 [&>*]:max-w-full [&>*]:grow [&>*]:basis-80">
           {skills.map((entry) => (
-            <SkillCard key={entry.id} entry={entry} busy={busy} openSkill={openSkill} />
+            <SkillCard
+              key={entry.id}
+              entry={entry}
+              busy={busy}
+              openSkill={openSkill}
+              sourceKind={trainedIds?.includes(entry.id) ? "trained" : undefined}
+            />
           ))}
         </div>
       ) : null}
@@ -1051,11 +1093,12 @@ export function AgentSkills({
               >
                 {open.source === "user" ? open.name : catalogText(open.name)}
               </div>
-              {open.organization ? (
-                <Trans>Organization</Trans>
-              ) : (
-                <SkillSourceBadge source={open.source} />
-              )}
+              <SkillSourceBadge
+                source={open.source}
+                id={open.id}
+                organization={open.organization}
+                sourceKind={trainedIds?.includes(open.id) ? "trained" : undefined}
+              />
               {open.source === "user" && !open.organization ? (
                 <div className="ms-auto">
                   <AvailabilityControl
@@ -1167,7 +1210,12 @@ export function AgentSkills({
             ) : null}
           </div>
         </div>
-      ) : !canCreate || (sourceFilter === "builtin" && !actionSlot) || trainedIds ? null : (
+      ) : !canCreate ||
+        ((sourceFilter === "builtin" ||
+          displayLane === "official" ||
+          displayLane === "enterprise") &&
+          !actionSlot) ||
+        trainedIds ? null : (
         renderAction(
           <Button
             type="button"

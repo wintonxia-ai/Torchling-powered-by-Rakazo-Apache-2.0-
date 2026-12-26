@@ -1,6 +1,5 @@
-import { GROUP_MEMBER_MAX } from "@rakazo/contracts";
 import type { Context, Group, Invite, Participant } from "./model.js";
-import { check, manager, requireManagementOpen } from "./model.js";
+import { botMemberLimit, check, manager, requireManagementOpen } from "./model.js";
 import type { InviteRow } from "./reads.js";
 import { botCount, canInviteBot, invitation } from "./reads.js";
 import { bots, bump, lockGroup, member, person } from "./store.js";
@@ -58,7 +57,7 @@ async function inviteBot(ctx: Context, g: Group, inviter: Participant, targetId:
   check(bot, 404);
   check(!bot.participant_id);
   check(canInviteBot(bot), 403);
-  check((await botCount(ctx, g)) < GROUP_MEMBER_MAX);
+  check((await botCount(ctx, g)) < botMemberLimit(ctx));
   const { tx, org, spaceId, userId } = ctx;
   const {
     rows: [row],

@@ -204,7 +204,7 @@ test("memory and skills are readable and editable in the app", async ({ page }, 
   const knowledge = skillsDialog.getByTestId("your-skills");
   const builtinSkill = knowledge.getByRole("button", { name: /方案与变更独立审校/ });
   await expect(builtinSkill).toBeVisible();
-  await expect(builtinSkill.getByText("Built-in", { exact: true })).toBeVisible();
+  await expect(builtinSkill.getByText("官方", { exact: true })).toBeVisible();
   await knowledge.getByRole("button", { name: "New skill", exact: true }).click();
   const editor = knowledge.locator("textarea");
   await editor.fill(
@@ -222,7 +222,7 @@ test("memory and skills are readable and editable in the app", async ({ page }, 
   const skillRow = knowledge.getByRole("button", { name: /greet-politely/ });
   await expect(skillRow).toBeVisible();
   await expect(knowledge.getByText("Say hello before anything else.")).toBeVisible();
-  await expect(builtinSkill.getByText("Built-in", { exact: true })).toBeVisible();
+  await expect(builtinSkill.getByText("官方", { exact: true })).toBeVisible();
   const listedShot = testInfo.outputPath("82-knowledge-skill-listed.png");
   await knowledge.screenshot({ animations: "disabled", caret: "hide", path: listedShot });
   await testInfo.attach("82-knowledge-skill-listed", {

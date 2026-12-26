@@ -48,8 +48,11 @@ it("refuses a multiline condition even without a verbatim match", () =>
   ).toThrow(/提炼/));
 
 import type { PoolClient } from "@rakazo/db";
+import { startPrivateWorkflow } from "@rakazo/db";
 import { scope } from "../access/fixture.js";
 import { baselinePolicy, platformFloor } from "../access/position.prompt.js";
+import { reviewPort } from "../intent/review.js";
+import { reviewServices } from "./review.js";
 import {
   activeSources,
   defaultPolicy,
@@ -57,6 +60,7 @@ import {
   platformSlot,
   sourceBasis,
 } from "./source-guard.js";
+import type { Runtime } from "./tenant.js";
 
 function sourceDB(rows: object[], meta: object[] | Error) {
   let first = true;
@@ -774,4 +778,129 @@ it("keeps a freshly tainted approved replay from executing", async () => {
     expect(await run.call(true, false, true)).toMatchObject({ error: expect.any(String) });
     expect(run.order).not.toContain("executing");
   });
+});
+
+function crossReview(
+  space: string,
+  options: { policies?: unknown; missing?: boolean; member?: boolean; otherSession?: boolean } = {},
+) {
+  const org = scope.orgId,
+    actor = scope.userId;
+  const row = {
+    ...publication,
+    origin: "enterprise_custom",
+    artifact_columns: 5,
+    compiled_rules: { ...compiledRules, origin: "enterprise_custom" },
+  };
+  const reviewRows: unknown[][] = [];
+  const result = (...rows: unknown[]) => ({ rows, rowCount: rows.length });
+  const query = async (sql: string, args: unknown[] = []) => {
+    if (sql.includes("current_user as role")) return result({ role: "rakazo_app", zone: "UTC" });
+    if (sql.includes("as space_role"))
+      return result({ space_role: options.member === false ? null : "owner", policy: true });
+    if (sql.includes("pg_attribute"))
+      return result(
+        ...(options.missing ? [] : [row]),
+        ...(space === "ai"
+          ? [{ id: "charter", revision: "3", content: "仅在本组织内执行已授权的设计复核。" }]
+          : []),
+      );
+    if (sql.includes("compiled_rules")) return result(row);
+    if (sql.includes("SELECT revision,version"))
+      return options.missing ? result() : result(...current);
+    if (sql.includes("visible_workspaces")) {
+      expect(args).toEqual([org, actor, space]);
+      expect(sql).toContain("v.kind IN ('private','project')");
+      return ["private", "project"].includes(space) ? result({}) : result();
+    }
+    if (sql.includes("INSERT INTO torchling_governance.a_intent_review")) reviewRows.push(args);
+    if (sql.includes("INSERT INTO torchling_governance.a_event"))
+      return result({ event_id: "event", seq: "1" });
+    return result();
+  };
+  const runtime = {
+    org,
+    signal: new AbortController().signal,
+    reviewPolicies: options.policies,
+    caller: async () => ({
+      sessionId: "session",
+      actor: { userId: actor, spaceId: options.otherSession ? "foreign" : space },
+    }),
+    pool: { connect: async () => ({ query, release: () => {} }) },
+  } as unknown as Runtime;
+  const review = reviewServices(runtime, async () => {
+    throw Error("unexpected reservation");
+  });
+  const nodes = [space, space === "private" ? "ai" : "private"].map((spaceId, i) => ({
+    nodeId: "n" + i,
+    spaceId,
+    spaceKind: spaceId === "ai" ? "ai_org" : "space",
+    partyKey: "space/" + spaceId,
+    title: "步骤" + i,
+    duty: "核实交付",
+    assigneeBotId: null,
+    assigneeUserId: actor,
+    joinMode: "all",
+    initiatorPolicy: i === 0 ? { mode: "start_space_members", principalIds: [] } : null,
+    x: i * 200,
+    y: 0,
+  }));
+  const edges = [
+    {
+      edgeId: "e1",
+      fromNodeId: "n0",
+      toNodeId: "n1",
+      contract: "交接",
+      allowedFields: ["title"],
+      conditionLabel: "",
+      requireReview: true,
+    },
+  ];
+  const run = () =>
+    startPrivateWorkflow.intent.checkEntry(
+      {
+        kind: "workflow",
+        org,
+        actor,
+        space,
+        trigger: "05",
+        phase: "confirm",
+        data: {
+          title: "联合评审",
+          name: "联合评审",
+          action: "create",
+          description: "",
+          publishImmediately: true,
+          graph: { nodes, edges },
+        },
+      },
+      { resolve: review.resolveEntry, ports: { reviewDraft: reviewPort(...review.review) } },
+    );
+  return { run, reviewRows };
+}
+it.each(["private", "project", "ai"])(
+  "reviews and persists a cross-space workflow from %s against live custom policy",
+  async (space) => {
+    const { run, reviewRows } = crossReview(space, {
+      policies: space === "private" ? undefined : { org: scope.orgId, standards: [] },
+    });
+    const decision = await run();
+    expect(decision?.status).toBe("pass");
+    expect(new Set(decision?.constraints.map((c) => c.id)).size).toBe(12);
+    expect(reviewRows.map((row) => row.slice(0, 4))).toEqual([
+      [scope.orgId, space, scope.userId, "workflow"],
+    ]);
+  },
+);
+it.each([
+  { missing: true },
+  { member: false },
+  { otherSession: true },
+  { policies: { org: "foreign", standards: [] } },
+  { policies: { org: scope.orgId, standards: "broken" } },
+  { policies: { org: scope.orgId, standards: [{ digest: "unmatched", rules: [] }] } },
+])("fails closed before persisting an unauthorized workflow %#", async (options) => {
+  const { run, reviewRows } = crossReview("private", options);
+  await expect(run()).rejects.toMatchObject({ kind: expect.stringMatching(/FORBIDDEN|CONFLICT/) });
+  expect(reviewRows).toEqual([]);
 });

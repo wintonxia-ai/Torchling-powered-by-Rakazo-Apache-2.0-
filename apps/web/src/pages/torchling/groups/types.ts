@@ -76,6 +76,7 @@ export interface GroupPermissions {
 
 export interface Detail {
   botsPaused?: boolean;
+  botMentionLimit?: number;
   me: Ref;
   space: Ref;
   group: Group;

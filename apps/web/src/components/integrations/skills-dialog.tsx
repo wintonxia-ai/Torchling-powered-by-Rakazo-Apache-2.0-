@@ -1,6 +1,10 @@
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import type { Bot, CapabilityInstall, PluginMarketplaceEntry } from "@rakazo/contracts";
-import { PluginPreviewSchema } from "@rakazo/contracts";
+import {
+  classifySkillDisplay,
+  PluginPreviewSchema,
+  stripBuiltinSkillName,
+} from "@rakazo/contracts";
 import { governanceSkillCatalog } from "@rakazo/contracts/stage-a";
 import {
   installedPluginParts,
@@ -36,32 +40,41 @@ const NO_ENTRIES: PluginMarketplaceEntry[] = [];
 const NO_SERVERS: never[] = [];
 const NOT_ASSIGNED = new Set<string>();
 
-function GovernanceSkills({ search }: { search: string }) {
+function GovernanceSkills({ search, lane }: { search: string; lane?: "official" | "enterprise" }) {
   const term = search.trim().toLowerCase();
   const matches = governanceSkillCatalog.filter(
-    ({ skill, name, shortPurpose, guide, description }) =>
-      [skill, name, shortPurpose, guide, description].some((text) =>
+    ({ skill, name, shortPurpose, guide, description }) => {
+      const classified = classifySkillDisplay({ id: skill, name, source: "builtin" });
+      if (lane && classified.lane !== lane) return false;
+      return [skill, name, shortPurpose, guide, description].some((text) =>
         text.toLowerCase().includes(term),
-      ),
+      );
+    },
   );
   if (!matches.length) return null;
   return (
-    <details open={!!term} aria-label="平台内置治理技能" className="px-2.5">
+    <details open={!!term} aria-label="组织规则与审批说明" className="px-2.5">
       <summary className="mb-2 cursor-pointer py-2 text-body-sm font-medium">
         组织规则与审批说明（只读）
       </summary>
       <div className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {matches.map(({ skill, name, description, guide }) => (
-          <details key={skill} className="rounded-xl border bg-card p-4">
-            <summary className="cursor-pointer text-body font-medium">
-              {name.replace("【平台内置】", "")}
-              <span className="mt-1 block text-body-sm font-normal text-muted-foreground">
-                {description}
-              </span>
-            </summary>
-            <p className="mt-3 text-body-sm leading-relaxed">{guide}</p>
-          </details>
-        ))}
+        {matches.map(({ skill, name, description, guide }) => {
+          const classified = classifySkillDisplay({ id: skill, name, source: "builtin" });
+          return (
+            <details key={skill} className="rounded-xl border bg-card p-4">
+              <summary className="cursor-pointer text-body font-medium">
+                {stripBuiltinSkillName(name)}
+                <span className="ms-2 text-caption font-normal text-muted-foreground">
+                  {classified.badge}
+                </span>
+                <span className="mt-1 block text-body-sm font-normal text-muted-foreground">
+                  {description}
+                </span>
+              </summary>
+              <p className="mt-3 text-body-sm leading-relaxed">{guide}</p>
+            </details>
+          );
+        })}
       </div>
     </details>
   );
@@ -123,8 +136,10 @@ function SkillsContent({
     if (document.visibilityState === "visible") refreshSkills();
   });
   const center = import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1";
-  const [source, setSource] = useState<"官方" | "第三方" | "自建" | "Bot 自训练">("官方");
-  const [category, pick] = useState<"全部" | "官方与内置" | "我的技能" | "三方发现">("全部");
+  const [source, setSource] = useState<"官方" | "企业" | "第三方" | "自建" | "Bot 自训练">("官方");
+  const [category, pick] = useState<"全部" | "官方技能" | "企业技能" | "我的技能" | "三方发现">(
+    "全部",
+  );
   const [viewingSkill, setViewingSkill] = useState(false);
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const discover = canImport && (center || category === "全部" || category === "三方发现");
@@ -244,7 +259,8 @@ function SkillsContent({
           </form>
         </div>
       );
-    if (center && source === "官方") return <OfficialSkills />;
+    if (center && source === "官方") return <OfficialSkills lane="official" />;
+    if (center && source === "企业") return <OfficialSkills lane="enterprise" />;
     if (center && source === "Bot 自训练")
       return <BotTrainingIndex bots={bots} activeBotId={activeBotId} openChat={openChat} />;
     if (center && source === "自建")
@@ -252,7 +268,7 @@ function SkillsContent({
         <AgentSkills
           key="user-skills"
           canCreate={canImport}
-          sourceFilter="user"
+          displayLane="custom"
           onViewChange={setViewingSkill}
         />
       );
@@ -271,20 +287,33 @@ function SkillsContent({
                 canCreate={canImport}
                 actionSlot={slot}
                 search={query}
-                sourceFilter={
+                displayLane={
                   category === "我的技能"
-                    ? "user"
-                    : category === "官方与内置"
-                      ? "builtin"
-                      : undefined
+                    ? "custom"
+                    : category === "官方技能"
+                      ? "official"
+                      : category === "企业技能"
+                        ? "enterprise"
+                        : undefined
                 }
               />
             </div>
           </section>
         )}
-        {!viewingSkill && !center && (category === "全部" || category === "官方与内置") && (
-          <GovernanceSkills search={query} />
-        )}
+        {!viewingSkill &&
+          !center &&
+          (category === "全部" || category === "官方技能" || category === "企业技能") && (
+            <GovernanceSkills
+              search={query}
+              lane={
+                category === "官方技能"
+                  ? "official"
+                  : category === "企业技能"
+                    ? "enterprise"
+                    : undefined
+              }
+            />
+          )}
         {!viewingSkill && discover && (
           <>
             {installs.isLoadingError ? (
@@ -419,7 +448,7 @@ function SkillsContent({
               className="flex max-w-full flex-wrap gap-1 rounded-xl bg-muted p-1"
               aria-label="技能分类"
             >
-              {(["全部", "官方与内置", "我的技能", "三方发现"] as const)
+              {(["全部", "官方技能", "企业技能", "我的技能", "三方发现"] as const)
                 .filter((c) => canImport || c !== "三方发现")
                 .map((c) => (
                   <Button
@@ -455,7 +484,7 @@ function SkillsContent({
               aria-label="技能来源"
               className="flex max-w-full flex-wrap items-center gap-1 rounded-xl border bg-muted p-1"
             >
-              {(["官方", "第三方", "自建", "Bot 自训练"] as const)
+              {(["官方", "企业", "第三方", "自建", "Bot 自训练"] as const)
                 .filter((tab) => canImport || tab !== "第三方")
                 .map((tab) => (
                   <Button

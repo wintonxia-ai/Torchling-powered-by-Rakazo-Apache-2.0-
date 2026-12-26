@@ -621,10 +621,67 @@ it("drops stale results and clears drawers on account, org, space change and sig
   await render({ ...identity, userId: null });
   expect(host.textContent).toBe("");
 });
+it("keeps creation editable after a policy 409 and displays the server reason", async () => {
+  await mount({ ...active, flows: [] });
+  await ready("新建工作流");
+  await click("新建工作流");
+  await ready("添加第一个节点");
+  await input("工作流名称", "联合交付");
+  for (const [index, name] of ["起点", "终点"].entries()) {
+    await click(index ? "添加节点" : "添加第一个节点");
+    await input("节点名称", name);
+    await input("职责", "核对资料");
+    if (index) {
+      await act(async () => {
+        document.querySelector<HTMLElement>('[aria-label="所属空间"]')!.click();
+        await flush();
+      });
+      const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) =>
+        el.textContent?.includes("研发交付中心"),
+      );
+      await act(async () => {
+        option!.click();
+        await flush();
+      });
+    }
+    await click("添加到画布");
+  }
+  await click("从起点连线");
+  await click("终点");
+  await input("交接要求", "提交已核实资料");
+  await click("建立连线");
+  api.mockResolvedValueOnce(
+    Response.json({ code: "REVIEW_UNAVAILABLE", message: "规范审查未通过" }, { status: 409 }),
+  );
+  await click("启用流程");
+  await ready("规范审查未通过");
+  expect(lastPost()).toMatchObject({ action: "create", publishImmediately: true });
+  expect(find("刷新最新画布")).toBeUndefined();
+  expect(find("启用流程")?.disabled).toBe(false);
+});
+it("only locks an update on a stale revision code", async () => {
+  await mount(active);
+  await ready("联合交付验收");
+  await click("需求立项与拆分");
+  await input("节点名称", "复核需求");
+  await click("应用修改");
+  api.mockResolvedValueOnce(
+    Response.json({ code: "CONFLICT", message: "当前策略不允许" }, { status: 409 }),
+  );
+  await click("保存并启用");
+  await ready("当前策略不允许");
+  expect(find("刷新最新画布")).toBeUndefined();
+  api.mockResolvedValueOnce(
+    Response.json({ code: "STALE_REVISION", message: "版本过期" }, { status: 409 }),
+  );
+  await click("保存并启用");
+  await ready("刷新最新画布");
+  expect(lastPost()?.action).toBe("update");
+});
 it("clears on forbidden save while conflict offers an authoritative reload", async () => {
   await mount(peer);
   await ready("确认启用");
-  api.mockResolvedValueOnce(Response.json({}, { status: 409 }));
+  api.mockResolvedValueOnce(Response.json({ code: "STALE_REVISION" }, { status: 409 }));
   await click("确认启用");
   await ready("刷新最新画布");
   await click("刷新最新画布");

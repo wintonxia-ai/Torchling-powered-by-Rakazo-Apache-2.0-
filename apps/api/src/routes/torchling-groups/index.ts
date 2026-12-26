@@ -87,6 +87,36 @@ async function transact<T>(
   }
 }
 
+export async function ensureOrganizationGroup(
+  pool: Pool,
+  prisma: PrismaClient,
+  identity: Identity,
+  teamId: string,
+  sessionId: string,
+) {
+  const { org, spaceId, userId } = identity;
+  await runAsTenant({ spaceId, userId }, () =>
+    transact(pool, prisma, identity, async (ctx) => {
+      await ctx.tx.query("SELECT set_config('app.org_id',$1,true)", [org]);
+      const { rows } = await ctx.tx.query<{ id: string }>(
+        `SELECT d.id FROM torchling_governance.org_member_directory($1,$2::uuid) d
+         WHERE d."membershipKind"='native' ORDER BY d.id`,
+        [sessionId, teamId],
+      );
+      check(ctx.aiOrganization && rows.length, 403);
+      const created = await createGroup(ctx, {
+        name: `${ctx.space.name} · 协作群`,
+        createSpaceId: spaceId,
+        requestId: teamId,
+      });
+      // Creation and admission commit together. Never re-add manually removed seats on retry.
+      if (created.replayed) return;
+      const group = await lockGroup(ctx, created.groupId, true);
+      for (const seat of rows) await invite(ctx, group, { kind: "bot", targetId: seat.id });
+    }),
+  );
+}
+
 async function input(c: HttpContext, webOrigin: string) {
   const params = new URL(c.req.url).searchParams;
   if (c.req.method === "POST") {
@@ -282,7 +312,13 @@ export function mountTorchlingGroups(
           for (const item of data.invitees) {
             if (item.kind === "bot") {
               const b = (await bots(ctx, g)).find((b) => b.id === item.targetId);
-              check(b && (b.bot_kind === "public" || b.own_private), 403);
+              check(
+                b &&
+                  (b.bot_kind === "public" ||
+                    b.own_private ||
+                    (ctx.aiOrganization && b.bot_kind === "project")),
+                403,
+              );
               if (b.own_private && !b.share_id) await share(ctx, g, b.id);
             }
             await invite(ctx, g, item);
@@ -304,6 +340,19 @@ export function mountTorchlingGroups(
             [ctx.org, ctx.spaceId, ctx.userId],
           )
         ).rows;
+        if (ctx.aiOrganization) {
+          const { rows } = await ctx.tx.query(
+            `SELECT b.id,b.name,'project' AS "botKind" FROM torchling_governance.ai_organizations a
+             JOIN torchling_governance.ai_org_members m ON m.ai_org=a.id AND m.link_space_id IS NULL
+             JOIN public.bots b ON b.id=m.bot AND b."spaceId"=a.space_id AND b."userId"=a.owner_id
+             WHERE a.org=$1 AND a.space_id=$2 AND a.owner_id=$3 AND a.service_scope='internal'
+              AND a.archived_at IS NULL AND a.paused_at IS NULL AND b."archivedAt" IS NULL
+              AND b."spawnKey" IS NULL AND b."parentBotId" IS NULL
+              AND torchling_governance.bot_principal_active($1,b.id) ORDER BY b.name,b.id`,
+            [ctx.org, ctx.spaceId, ctx.userId],
+          );
+          return { humans, bots: rows };
+        }
         const bots = (
           await ctx.tx.query(
             'SELECT id,name,kind AS "botKind" FROM torchling_discussion.candidates($1,$2)',

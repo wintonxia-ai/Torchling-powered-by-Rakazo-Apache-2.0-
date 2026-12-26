@@ -229,20 +229,33 @@ BEGIN
         ON a.id=s.owner_id AND a.member_key=s.owner_key
       WHERE s.org=p_org AND s.space_id=p_space AND s.group_id=p_group AND s.revoked_at IS NULL
         AND torchling_governance.group_share_valid(s.group_id,s.share_id)
+    ), ai_scope AS MATERIALIZED (
+      SELECT v.id FROM torchling_governance.visible_workspaces(p_org,caller) v
+      WHERE v.id=p_space AND v.kind='ai-organization'
     ), visible AS MATERIALIZED (
       SELECT b.id,b.name,
         CASE WHEN h.uid IS NOT NULL THEN 'private' WHEN r.bot IS NOT NULL THEN 'public' ELSE 'project' END AS category,
-        (h.uid IS NOT NULL AND h.uid=caller) AS mine,s.share_id
+        (h.uid IS NOT NULL AND h.uid=caller) AS mine,s.share_id,ai.id IS NOT NULL AS team_seat
       FROM public.bots b
       JOIN public.spaces ws ON ws.id=b."spaceId" AND ws."organizationId"=p_org
       JOIN torchling_governance.company_workspaces c ON c.org=p_org
       JOIN public.spaces catalog ON catalog.id=c.shared AND catalog."organizationId"=p_org
       LEFT JOIN torchling_governance.personal_workspaces h ON h.org=p_org AND h.space=ws.id AND h.uid=b."userId"
       LEFT JOIN shares s ON s.bot_id=b.id AND s.owner_id=h.uid
+      LEFT JOIN ai_scope ai ON ai.id=ws.id
       LEFT JOIN torchling_governance.public_bot_resource_spaces r ON r.org=p_org AND r.space=ws.id AND r.bot=b.id
       WHERE b."archivedAt" IS NULL AND b."parentBotId" IS NULL AND b."spawnKey" IS NULL
         AND ws."pausedAt" IS NULL AND ws."deletingAt" IS NULL
-        AND ((h.uid IS NOT NULL AND r.bot IS NULL AND (h.uid=caller OR s.share_id IS NOT NULL)
+        AND ((ai.id IS NOT NULL AND ws.id=p_space AND h.uid IS NULL AND r.bot IS NULL
+              AND coalesce(nullif(current_setting('app.org_id',true),''),p_org)=p_org
+              AND EXISTS (SELECT FROM torchling_governance.ai_organizations a
+                JOIN torchling_governance.ai_org_members m ON m.ai_org=a.id AND m.bot=b.id AND m.link_space_id IS NULL
+                WHERE a.org=p_org AND a.space_id=p_space AND a.owner_id=caller AND b."userId"=a.owner_id
+                  AND a.archived_at IS NULL AND a.paused_at IS NULL AND a.service_scope='internal')
+              AND torchling_governance.bot_principal_active(p_org,b.id)
+              AND torchling_governance.bot_access_workspace(p_org,caller,b.id,ws.id)=p_space)
+          OR (NOT EXISTS (SELECT FROM ai_scope) AND (
+             (h.uid IS NOT NULL AND r.bot IS NULL AND (h.uid=caller OR s.share_id IS NOT NULL)
               AND torchling_governance.bot_access_workspace(p_org,h.uid,b.id,ws.id)=ws.id)
           OR (r.bot IS NOT NULL AND h.uid IS NULL AND catalog."pausedAt" IS NULL AND catalog."deletingAt" IS NULL
               AND EXISTS (SELECT 1 FROM torchling_governance.public_bot_catalog pub
@@ -255,12 +268,13 @@ BEGIN
           OR (r.bot IS NULL AND h.uid IS NULL AND ws.id=p_space
               AND EXISTS (SELECT 1 FROM torchling_governance.visible_workspaces(p_org,caller) v
                           WHERE v.id=p_space AND v.kind='project')
-              AND torchling_governance.bot_access_workspace(p_org,caller,b.id,ws.id)=p_space))
+              AND torchling_governance.bot_access_workspace(p_org,caller,b.id,ws.id)=p_space))))
       ORDER BY b.id FOR SHARE OF b,ws,catalog
     )
     SELECT v.id,v.name,v.category,v.mine,v.share_id,
       torchling_governance.group_management_open(p_org,p_space,p_group) AND
-        CASE WHEN v.category='private' THEN v.share_id IS NOT NULL
+        CASE WHEN v.team_seat THEN true
+             WHEN v.category='private' THEN v.share_id IS NOT NULL
              WHEN v.category='public' THEN EXISTS (SELECT FROM torchling_discussion.candidates(p_org,p_space) d WHERE d.kind='public' AND d.id=v.id)
              ELSE EXISTS (SELECT 1 FROM permitted a WHERE a.bot_kind=v.category) END,
       p.participant_id,p.joined_at
@@ -270,6 +284,8 @@ BEGIN
     ORDER BY p.joined_at,v.id;
 END;
 $$;
+REVOKE ALL ON FUNCTION torchling_governance.group_bots(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION torchling_governance.group_bots(text,text,text) TO rakazo_app;
 
 -- Limit the owner-side closure path to an authenticated owner or project applicant.
 DO $close$

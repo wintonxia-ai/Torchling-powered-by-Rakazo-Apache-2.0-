@@ -45,7 +45,7 @@ export async function planDelegation(tx: Tx, org: string, run: Origin, target: T
     LEFT JOIN LATERAL (
       SELECT a.id AS ai_org_id,a.leader FROM torchling_governance.ai_organizations a
        JOIN torchling_governance.ai_org_members am ON am.ai_org=a.id AND am.bot=r."botId"
-       WHERE ${target.kind}='bot' AND a.org=${org} AND a.owner_id=r."userId" AND a.space_id=r."spaceId" AND a.archived_at IS NULL FOR SHARE OF a,am
+       WHERE ${target.kind}='bot' AND a.org=${org} AND a.owner_id=r."userId" AND a.space_id=r."spaceId" AND a.archived_at IS NULL AND a.paused_at IS NULL
     ) team ON true
     JOIN public.member m ON m."organizationId"=${org} AND m."userId"=r."userId" AND m.role IN ('owner','admin','member')
     JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
@@ -67,9 +67,11 @@ export async function planDelegation(tx: Tx, org: string, run: Origin, target: T
   const [executor] = source.ai_org_id
     ? await tx.$queryRaw<{ space: string }[]>`SELECT b."spaceId" AS space FROM public.bots b
         JOIN torchling_governance.ai_org_members tm ON tm.ai_org=${source.ai_org_id} AND tm.bot=b.id
+        JOIN torchling_governance.ai_organizations o ON o.id=tm.ai_org AND o.org=${org}
+          AND o.space_id=b."spaceId" AND o.owner_id=b."userId" AND o.archived_at IS NULL AND o.paused_at IS NULL
         WHERE b.id=${target.id} AND b.id<>${run.botId} AND b."archivedAt" IS NULL
         AND ${target.kind}='bot' AND b."spaceId"=${run.spaceId} AND b."userId"=${run.userId}
-        AND torchling_governance.bot_access_workspace(${org},${run.userId},b.id,b."spaceId") IS NOT NULL FOR SHARE OF b,tm`
+        AND torchling_governance.bot_access_workspace(${org},${run.userId},b.id,b."spaceId") IS NOT NULL FOR SHARE OF b`
     : await tx.$queryRaw<{ space: string }[]>`SELECT b."spaceId" AS space FROM public.bots b
         WHERE b.id=${target.id} AND b.id<>${run.botId} AND b."archivedAt" IS NULL
         AND ((${target.kind}='bot' AND b."spaceId"=${run.spaceId} AND b."userId"=${run.userId})

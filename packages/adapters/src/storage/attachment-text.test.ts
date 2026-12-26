@@ -82,25 +82,26 @@ function buildSyntheticPdf(pageTexts: readonly string[]): Buffer {
 function build200RowFormulaWorkbook(): Buffer {
   const wb = XLSX.utils.book_new();
   const ws: XLSX.WorkSheet = {};
+  ws.A1 = { t: "s", v: "储能分项报价" };
   ["序号", "物料编码", "数量", "单价", "小计", "备注"].forEach((h, idx) => {
-    ws[`${XLSX.utils.encode_col(idx)}1`] = { t: "s", v: h };
+    ws[`${XLSX.utils.encode_col(idx)}2`] = { t: "s", v: h };
   });
   for (let i = 1; i <= 200; i++) {
-    const row = i + 1;
+    const row = i + 2;
     ws[`A${row}`] = { t: "n", v: i };
     ws[`B${row}`] = {
       t: "s",
       v: row === 187 ? "PCS-DEEP-187" : `SKU-${String(i).padStart(4, "0")}`,
     };
-    ws[`C${row}`] = { t: "n", v: row >= 200 ? 2 : 1 };
-    ws[`D${row}`] = { t: "n", v: row >= 200 ? 17.0 : 1.5 };
+    ws[`C${row}`] = { t: "n", v: row >= 201 ? 2 : 1 };
+    ws[`D${row}`] = { t: "n", v: row >= 201 ? 17.0 : 1.5 };
     ws[`E${row}`] = { t: "n", f: `C${row}*D${row}` };
     ws[`F${row}`] = { t: "s", v: `标准采购明细条目说明-${String(i).padStart(4, "0")}` };
   }
-  ws.A202 = { t: "s", v: "合计" };
-  ws.C202 = { t: "n", f: "SUM(C2:C201)" };
-  ws.E202 = { t: "n", f: "SUM(E2:E201)" };
-  ws["!ref"] = "A1:F202";
+  ws.B203 = { t: "s", v: "含税总计（万元）" };
+  ws.C203 = { t: "n", f: "SUM(C3:C202)" };
+  ws.E203 = { t: "n", f: "IFERROR(ROUND(SUM(E3:E202),2),0)" };
+  ws["!ref"] = "A1:F203";
   XLSX.utils.book_append_sheet(wb, ws, "采购清单");
   const raw = XLSX.write(wb, { type: "buffer", bookType: "xlsx", compression: true });
   const entries = unzipSync(new Uint8Array(raw));
@@ -377,9 +378,9 @@ it("R1-C-02: parses 200-row uncached formula Excel with exact 365.00 sum and rea
     }>;
   }>;
   expect(parsed[0]?.artifactId).toBe(artifactId);
-  expect(parsed[0]?.totalRows).toBe(202);
+  expect(parsed[0]?.totalRows).toBe(203);
   expect(parsed[0]?.stats[0]?.numericColumns.find((c) => c.column === "E")?.sum).toBe(365);
-  expect(parsed[0]?.stats[0]?.summaryRows[0]?.cells.E202?.value).toBe(365);
+  expect(parsed[0]?.stats[0]?.summaryRows[0]?.cells.E203?.value).toBe(365);
 
   const finish = vi.fn(async (res: unknown) => res);
   const toolCtx = {
@@ -408,11 +409,26 @@ it("R1-C-02: parses 200-row uncached formula Excel with exact 365.00 sum and rea
   expect(rows187).toMatchObject({
     artifactId,
     kind: "xlsx",
-    totalRows: 202,
-    readRange: { rowStart: 185, rowEnd: 190, totalRows: 202 },
+    totalRows: 203,
+    preEvaluatedSummary: {
+      totalRows: 203,
+      sheets: [
+        {
+          name: "采购清单",
+          totalRows: 203,
+          unresolvedFormulaCount: 0,
+          numericColumns: expect.arrayContaining([
+            expect.objectContaining({ column: "E", header: "小计", sum: 365, numericCount: 200 }),
+          ]),
+          summaryRows: [{ row: 203, cells: { E203: { value: 365 } } }],
+        },
+      ],
+    },
+    note: expect.stringContaining("直接引用"),
+    readRange: { rowStart: 185, rowEnd: 190, totalRows: 203 },
     untrustedContent: true,
   });
-  expect(String(rows187.content)).toContain("R187: 186\tPCS-DEEP-187\t1\t1.5\t1.5");
+  expect(String(rows187.content)).toContain("R187: 185\tPCS-DEEP-187\t1\t1.5\t1.5");
 });
 
 it("allows attachmentText and attachment_read in AI organization spaces where composer_topic returns 0 rows, while still failing closed on unauthorized spaces", async () => {
@@ -510,4 +526,160 @@ it("allows attachmentText and attachment_read in AI organization spaces where co
   ]);
   expect(filesPrompt).toContain("attachment_read");
   expect(filesPrompt).toContain("Do NOT call `shell`");
+});
+
+function followup(access = { threadId: "thread", spaceId: "home", org: "org" }) {
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+  const bytes = Buffer.from("只读资料");
+  const row = {
+    id: "allowed",
+    name: "报价.txt",
+    mimeType: "text/plain",
+    storageKey: "store/allowed",
+    size: bytes.length,
+    hash: createHash("sha256").update(bytes).digest("hex"),
+  };
+  const files = [row];
+  const run = {
+    id: "second",
+    userId: "owner",
+    botId: "bot",
+    spaceId: "home",
+    threadId: "thread",
+    trigger: "user",
+  };
+  const topic = vi.fn(async () => [{ start_seq: 1 }]);
+  const get = vi.fn(async () => bytes);
+  const owner = { userId: run.userId, botId: run.botId, spaceId: run.spaceId, groupId: null };
+  const message = vi.fn(async ({ where }) => {
+    expect(where).toMatchObject({
+      threadId: run.threadId,
+      role: "user",
+      OR: [{ authorUserId: run.userId }, { authorUserId: null }],
+      thread: {
+        ...owner,
+        helperBotId: null,
+        externalConversationId: null,
+        space: {
+          organizationId: "org",
+          memberships: { some: { organizationId: "org", userId: run.userId } },
+        },
+      },
+    });
+    if (
+      where.threadId !== access.threadId ||
+      where.thread.spaceId !== access.spaceId ||
+      where.thread.space.organizationId !== access.org
+    )
+      return [];
+    return [
+      { id: "round-two", seq: 2, blocks: [{ kind: "text", text: "上一份资料" }] },
+      {
+        id: "round-one",
+        seq: 1,
+        blocks: files.map((f) => ({
+          kind: "file",
+          artifactId: f.id,
+          name: f.name,
+          mimeType: f.mimeType,
+          size: f.size,
+        })),
+      },
+    ];
+  });
+  const findFirst = vi.fn(async ({ where }) => {
+    expect(where).toEqual({ ...owner, id: row.id });
+    return row;
+  });
+  const findMany = vi.fn(async ({ where }) => {
+    expect(where).toEqual({ ...owner, id: { in: files.map((f) => f.id) } });
+    return files;
+  });
+  const ctx = {
+    run,
+    bot: { id: "bot" },
+    tools: { offered: spaceTools },
+    context: { signal: new AbortController().signal },
+    deps: {
+      prisma: {
+        message: { findMany: message },
+        artifact: { findFirst, findMany },
+        $queryRaw: topic,
+      },
+      artifacts: { get },
+    },
+  };
+  const read = (artifactId: string) =>
+    executeStorageTool(
+      ctx as never,
+      {
+        name: "attachment_read",
+        args: { artifactId },
+        finish: async (value: unknown) => value,
+      } as never,
+    );
+  return { read, get, row, files, topic, message, findFirst };
+}
+const attachmentDenied = { status: 403, error: "Attachment access denied" };
+it.each(["allowed", "attachments/allowed.txt", "报价.txt", "store/allowed"])(
+  "resolves %s from the previous turn and rechecks the same thread",
+  async (ref) => {
+    const f = followup();
+    expect(await f.read(ref)).toMatchObject({
+      status: 200,
+      artifactId: "allowed",
+      content: expect.stringContaining("只读资料"),
+    });
+    expect(f.message).toHaveBeenCalledTimes(2);
+    expect(f.get).toHaveBeenCalledWith(f.row.storageKey, expect.anything());
+  },
+);
+it.each([
+  { threadId: "other-thread", spaceId: "home", org: "org" },
+  { threadId: "thread", spaceId: "other-space", org: "org" },
+  { threadId: "thread", spaceId: "home", org: "other-org" },
+])(
+  "rejects references to a file outside the thread scope %# before fetching bytes",
+  async (access) => {
+    const f = followup(access);
+    for (const ref of [f.row.id, "attachments/allowed.txt", f.row.name, f.row.storageKey]) {
+      expect(await f.read(ref)).toEqual(attachmentDenied);
+    }
+    expect(f.get).not.toHaveBeenCalled();
+    expect(f.findFirst).not.toHaveBeenCalled();
+  },
+);
+it("refuses unknown references and paths with traversal or wrong extensions", async () => {
+  const f = followup();
+  for (const ref of [
+    "foreign",
+    "attachments/foreign.txt",
+    "foreign.txt",
+    "store/foreign",
+    "../报价.txt",
+    "attachments/allowed.pdf",
+  ]) {
+    expect(await f.read(ref)).toEqual(attachmentDenied);
+  }
+  expect(f.get).not.toHaveBeenCalled();
+  expect(f.findFirst).not.toHaveBeenCalled();
+});
+it("rejects ambiguous aliases, revoked topics, changed IDs during I/O and damaged bytes", async () => {
+  const f = followup();
+  f.files.push({ ...f.row, id: "second" });
+  expect(await f.read(f.row.name)).toEqual(attachmentDenied);
+  expect(await f.read(f.row.storageKey)).toEqual(attachmentDenied);
+  f.files.pop();
+  f.topic.mockResolvedValueOnce([{ start_seq: 2 }]);
+  expect(await f.read(f.row.name)).toEqual(attachmentDenied);
+  expect(f.get).not.toHaveBeenCalled();
+  f.get.mockImplementationOnce(async () => {
+    f.files[0] = { ...f.row, id: "switched" };
+    return Buffer.from("只读资料");
+  });
+  expect(await f.read(f.row.name)).toEqual(attachmentDenied);
+  f.files[0] = f.row;
+  f.row.hash = "0".repeat(64);
+  expect(await f.read("attachments/allowed.txt")).toEqual(attachmentDenied);
 });

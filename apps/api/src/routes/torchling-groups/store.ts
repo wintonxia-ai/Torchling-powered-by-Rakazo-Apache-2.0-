@@ -10,15 +10,19 @@ export async function authorize(
 ): Promise<Context> {
   const {
     rows: [actor],
-  } = await tx.query<Person & { can_create: boolean }>(
-    `SELECT p.*, EXISTS(SELECT FROM torchling_governance.visible_workspaces($1,$3) v WHERE v.id=$2 AND v.kind IN ('shared','project')) AS can_create FROM torchling_governance.group_people($1,$2,$3) p
-     WHERE id=NULLIF(current_setting('app.user_id',true),'')`,
+  } = await tx.query<Person & { can_create: boolean; ai_org: boolean }>(
+    `SELECT p.*, v.kind IN ('shared','project','ai-organization') AS can_create,
+       v.kind='ai-organization' AS ai_org
+     FROM torchling_governance.group_people($1,$2,$3) p
+     LEFT JOIN torchling_governance.visible_workspaces($1,$3) v ON v.id=$2
+     WHERE p.id=NULLIF(current_setting('app.user_id',true),'')`,
     [who.org, who.spaceId, who.userId],
   );
   check(actor?.id === who.userId && actor.member_key, 403);
   return {
     ...who,
     createScope: actor.can_create,
+    aiOrganization: actor.ai_org,
     tx,
     me: ref(actor),
     space: { id: who.spaceId, name: actor.space_name },

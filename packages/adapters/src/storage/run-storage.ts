@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import { attachmentComputerPath } from "@rakazo/core";
 import type { PrismaClient, Run } from "@rakazo/db";
-import { companyWorkspaceOrg, storedMessageBlocks } from "@rakazo/db";
+import { companyWorkspaceOrg, readMessageBlocks } from "@rakazo/db";
 import { z } from "zod";
 import type { ToolHandler } from "../runs/tools/run-tool-gate.js";
 import { extractText, verifyAttachmentTopicAccess } from "./attachment-text.js";
@@ -198,7 +199,7 @@ async function executeAttachmentRead(
 ) {
   const { run, deps } = ctx;
   const denied = { error: "Attachment access denied", status: 403 };
-  if (!deps.artifacts) return denied;
+  if (!deps.artifacts || !run.threadId || !run.userId || !run.spaceId || !run.botId) return denied;
 
   const parsed = attachmentReadInput.safeParse(rawArgs);
   if (!parsed.success) {
@@ -212,6 +213,7 @@ async function executeAttachmentRead(
     threadId: run.threadId,
   };
 
+  const owner = { userId: run.userId, spaceId: run.spaceId, botId: run.botId, groupId: null };
   const verifyScope = async () => {
     const messages = await deps.prisma.message.findMany({
       where: {
@@ -237,25 +239,44 @@ async function executeAttachmentRead(
       orderBy: { seq: "desc" },
       select: { id: true, seq: true, blocks: true },
     });
-    const matched = messages.find((m) =>
-      storedMessageBlocks(m).some((b) => b.kind === "file" && b.artifactId === args.artifactId),
-    );
-    if (!matched) return false;
-    return verifyAttachmentTopicAccess(deps.prisma, org, scope, matched.seq);
+    // The newest occurrence of an ID determines its topic. Aliases never query outside this set.
+    const files = new Map<string, number>();
+    for (const message of messages) {
+      const { blocks, intact } = readMessageBlocks(message);
+      if (!intact) return;
+      for (const block of blocks) {
+        if (block.kind !== "file") continue;
+        if (typeof block.artifactId !== "string" || !block.artifactId) return;
+        if (!files.has(block.artifactId)) files.set(block.artifactId, message.seq);
+      }
+    }
+    if (!files.size) return;
+    const ref = args.artifactId;
+    let id = ref;
+    if (!files.has(ref)) {
+      const candidates = await deps.prisma.artifact.findMany({
+        where: { ...owner, id: { in: [...files.keys()] } },
+        select: { id: true, storageKey: true, name: true, mimeType: true },
+      });
+      const matches = candidates.filter(
+        (file) =>
+          file.storageKey === ref ||
+          attachmentComputerPath(file.id, file.mimeType) === ref ||
+          (!/[\\/]/.test(ref) && file.name === ref),
+      );
+      if (matches.length !== 1) return;
+      id = matches[0]!.id;
+    }
+    const seq = files.get(id);
+    if (seq === undefined || !(await verifyAttachmentTopicAccess(deps.prisma, org, scope, seq)))
+      return;
+    return id;
   };
 
-  if (!(await verifyScope())) return denied;
-
-  const row = await deps.prisma.artifact.findFirst({
-    where: {
-      id: args.artifactId,
-      userId: run.userId,
-      spaceId: run.spaceId,
-      botId: run.botId,
-      groupId: null,
-    },
-  });
-  if (!row || row.size > MAX_XLSX_FILE_BYTES) return denied;
+  const id = await verifyScope();
+  if (!id) return denied;
+  const row = await deps.prisma.artifact.findFirst({ where: { ...owner, id } });
+  if (!row || row.id !== id || row.size > MAX_XLSX_FILE_BYTES) return denied;
 
   const bytes = await deps.artifacts.get(row.storageKey, ctx.context);
   if (
@@ -266,7 +287,7 @@ async function executeAttachmentRead(
   }
 
   // Recheck scope after I/O before returning any extracted text.
-  if (!(await verifyScope())) return denied;
+  if ((await verifyScope()) !== id) return denied;
 
   const isPDF = /\.pdf$/i.test(row.name) || row.mimeType === "application/pdf";
   const isXlsx =
@@ -333,6 +354,34 @@ async function executeAttachmentRead(
 
   if (isXlsx) {
     const workbook = extractXlsxWorkbook(bytes);
+    const stats = workbook.sheets.map((sheet) => sheet.stats);
+    const preEvaluatedSummary = {
+      totalRows: stats.reduce((rows, sheet) => rows + sheet.totalRows, 0),
+      sheets: stats.map(
+        ({ name, totalRows, numericColumns, summaryRows, unresolvedFormulaCount }) => ({
+          name,
+          totalRows,
+          unresolvedFormulaCount,
+          numericColumns: numericColumns.map(({ column, header, numericCount, sum }) => ({
+            column,
+            header,
+            numericCount,
+            sum,
+          })),
+          summaryRows: summaryRows.map(({ row, cells }) => ({ row, cells })),
+        }),
+      ),
+    };
+    const note = stats.some((sheet) => sheet.unresolvedFormulaCount)
+      ? "部分公式未求值，数值列统计仅包含已解析值，不能视为完整总价。无需调用 Shell 或 Python。"
+      : "各工作表总计已按全量行预求值，请直接引用，无需调用 Shell 或 Python 复算。";
+    const summary = {
+      preEvaluatedSummary,
+      note,
+      totalSheets: workbook.totalSheets,
+      sheetNames: workbook.sheetNames,
+      stats,
+    };
     const mode =
       args.mode ??
       (args.query
@@ -351,9 +400,7 @@ async function executeAttachmentRead(
         artifactId: row.id,
         name: row.name,
         kind: "xlsx",
-        totalSheets: workbook.totalSheets,
-        sheetNames: workbook.sheetNames,
-        stats: workbook.sheets.map((s) => s.stats),
+        ...summary,
         query: args.query,
         ...found,
         untrustedContent: true,
@@ -371,12 +418,10 @@ async function executeAttachmentRead(
       artifactId: row.id,
       name: row.name,
       kind: "xlsx",
-      totalSheets: workbook.totalSheets,
-      sheetNames: workbook.sheetNames,
+      ...summary,
       sheet: slice.sheet,
       totalRows: slice.stats.totalRows,
       readRange: slice.readRange,
-      stats: workbook.sheets.map((s) => s.stats),
       content: `${formatXlsxSheetStatsHeader(targetSheet)}\n${slice.content}`,
       truncated: slice.truncated,
       untrustedContent: true,
@@ -453,7 +498,8 @@ export const executeStorageTool: ToolHandler = async (ctx, call) => {
       return denied;
     const normalized = normalizeOptionalStorageArgs(call.args);
     if (call.name === "attachment_read") {
-      return executeAttachmentRead(ctx, org, normalized);
+      const result = await executeAttachmentRead(ctx, org, normalized);
+      return "error" in result ? result : { status: 200, ...result };
     }
     if (typeof normalized.space === "string" && !UUID_RE.test(normalized.space)) {
       return {

@@ -236,6 +236,65 @@ describe("REST DELETE schedule events routes", () => {
     }
   });
 
+  it.each(["/api/torchling", "/api/v1/torchling"])(
+    "shares the event routes and checks scope before mutation on %s",
+    async (base) => {
+      const { app, addEvent, events, mutations } = setupScheduleApp(ownerActor);
+      const path = base + "/schedule/events";
+      const id = addEvent();
+      const headers = { origin, "x-rakazo-space-id": spaceId, "content-type": "application/json" };
+      expect(
+        (
+          await app.request(path + "/?from=2027-01-01T00:00:00Z&to=2027-02-01T00:00:00Z", {
+            headers,
+          })
+        ).status,
+      ).toBe(200);
+      for (const suffix of ["", "/cancel", "/reschedule"]) {
+        expect(
+          (await app.request(path + suffix, { method: "POST", headers, body: "{}" })).status,
+        ).toBe(400);
+      }
+      expect(
+        (
+          await app.request(path + "/" + id, {
+            method: "DELETE",
+            headers: { "x-rakazo-space-id": spaceId },
+          })
+        ).status,
+      ).toBe(403);
+      events.get(id)!.own = false;
+      expect((await app.request(path + "/" + id, { method: "DELETE", headers })).status).toBe(403);
+      expect(mutations).toHaveLength(0);
+      expect(events.get(id)?.cancelled_at).toBeNull();
+      events.get(id)!.own = true;
+      const body = JSON.stringify({ eventId: id, baseRevision: 1, requestId: randomUUID() });
+      expect(
+        (
+          await app.request(path + "/" + randomUUID() + "/cancel", {
+            method: "POST",
+            headers,
+            body,
+          })
+        ).status,
+      ).toBe(400);
+      expect((await app.request(path + "/cancel", { method: "POST", headers, body })).status).toBe(
+        200,
+      );
+      expect(mutations).toHaveLength(1);
+      const another = addEvent();
+      expect(
+        (
+          await app.request(`${path}/${another}/`, {
+            method: "DELETE",
+            headers: { origin, "x-rakazo-space-id": spaceId },
+          })
+        ).status,
+      ).toBe(200);
+      expect(mutations).toHaveLength(2);
+    },
+  );
+
   it("enforces UUID validation, origin CSRF protection, space header match, content-type and session auth", async () => {
     const { app, addEvent } = setupScheduleApp(ownerActor);
     const eventId = addEvent();

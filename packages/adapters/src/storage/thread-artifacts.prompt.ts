@@ -14,7 +14,11 @@ function isInProcessReadableFile(file: MaterializedThreadFile): boolean {
 }
 
 function fileLine(file: MaterializedThreadFile): string {
-  return `- ${JSON.stringify(file.name)} (${file.mimeType}, ${file.size} bytes): ${JSON.stringify(file.path)}`;
+  const id =
+    file.artifactId && isInProcessReadableFile(file)
+      ? ` artifactId=${JSON.stringify(file.artifactId)}`
+      : "";
+  return `- ${JSON.stringify(file.name)}${id} (${file.mimeType}, ${file.size} bytes): ${JSON.stringify(file.path)}`;
 }
 
 export function currentTurnFilesInstruction(files: readonly MaterializedThreadFile[]): string {
@@ -35,13 +39,13 @@ export function recentThreadFilesInstruction(files: readonly MaterializedThreadF
   if (!files.length) return "";
   if (files.every(isInProcessReadableFile)) {
     return [
-      "Earlier PDF/Excel/CSV/text attachments in this conversation can be read on demand via the read-only `attachment_read` tool without starting the cloud computer:",
+      "Earlier PDF/Excel/CSV/text attachments in this conversation can be read on demand via the read-only `attachment_read` tool with the exact `artifactId` listed below, without starting the cloud computer:",
       ...files.map(fileLine),
     ].join("\n");
   }
   if (files.some(isInProcessReadableFile)) {
     return [
-      "Files attached earlier in this conversation (use `attachment_read` for PDF/Excel/CSV/text without starting the computer; other binary files are copied when needed):",
+      "Files attached earlier in this conversation (use `attachment_read` with the exact `artifactId` listed below for PDF/Excel/CSV/text without starting the computer; other binary files are copied when needed):",
       ...files.map(fileLine),
     ].join("\n");
   }

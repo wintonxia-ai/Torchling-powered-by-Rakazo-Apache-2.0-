@@ -785,3 +785,41 @@ it("only offers the sender a retry for the exact failed mention and hides untrus
     expect.objectContaining({ method: "POST", body: JSON.stringify({ generation: "100.123456" }) }),
   );
 });
+
+it.each([
+  { limit: 16, disabled: false },
+  { limit: undefined, disabled: true },
+])(
+  "respects the server's Bot mention limit for the fourth seat ($limit)",
+  async ({ limit, disabled }) => {
+    const members = Array.from({ length: 4 }, (_, i) => ({
+      id: `b${i}`,
+      name: `岗位${i}`,
+      kind: "bot",
+      participantId: `p${i + 2}`,
+      botKind: "project",
+    }));
+    request
+      .mockResolvedValueOnce(okList([]))
+      .mockResolvedValueOnce(okDetail({ members, botMentionLimit: limit }))
+      .mockResolvedValueOnce(okMessages([]));
+    await renderAt("/w/messages?group=tlg_abc&spaceId=s1");
+    await flush();
+    const field = container.querySelector("textarea")!;
+    for (const [index, seat] of members.entries()) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+          field,
+          field.value + "@",
+        );
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const option = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+      ).find((b) => b.textContent?.includes(seat.name))!;
+      expect(option.disabled).toBe(index === 3 && disabled);
+      await act(async () => option.click());
+    }
+    expect(field.value.includes("@岗位3")).toBe(!disabled);
+  },
+);

@@ -23,6 +23,7 @@ export function EventEditor({
   const client = useQueryClient();
   const [start, setStart] = useState(localInput(new Date(event.startAt))),
     [end, setEnd] = useState(localInput(new Date(event.endAt)));
+  const [expanded, setExpanded] = useState(false);
   const [range, setRange] = useState("single");
   const [showMeetings, show] = useState(false),
     [confirm, set] = useState(false);
@@ -80,27 +81,67 @@ export function EventEditor({
       <p role="status" className="text-body-sm text-muted-foreground">
         已开启：开始前 15 分钟站内提醒
       </p>
-      {!event.tainted && event.source !== "external_mail" && (
-        <EventInvitations
-          key={JSON.stringify([
-            scope.uid,
-            scope.spaceId,
-            event.id,
-            event.revision,
-            event.seriesRevision,
-          ])}
-          scope={scope}
-          event={event}
-        />
+      <Button
+        type="button"
+        variant="outline"
+        className="w-full"
+        data-testid="event-reschedule-toggle"
+        aria-expanded={expanded}
+        disabled={save.pending}
+        onClick={() => {
+          setExpanded(!expanded);
+          set(false);
+          setRange("single");
+          save.reset();
+        }}
+      >
+        调整时间或取消
+      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          data-testid={confirm ? "event-cancel-confirm-btn" : "event-cancel-btn"}
+          variant={confirm ? "destructive" : "destructive-secondary"}
+          disabled={save.pending}
+          onClick={() => {
+            if (confirm) save.run({ action: "cancel" });
+            else {
+              save.reset();
+              set(true);
+            }
+          }}
+        >
+          {confirm ? "确认仅取消本地日程" : "取消日程"}
+        </Button>
+        {confirm && (
+          <Button
+            variant="ghost"
+            disabled={save.pending}
+            onClick={() => {
+              set(false);
+              save.reset();
+            }}
+          >
+            放弃
+          </Button>
+        )}
+      </div>
+      {confirm && (
+        <p role="status" className="text-body-sm text-muted-foreground">
+          {event.tainted
+            ? "请再点一次确认取消该本地日程，或点击「放弃」保留。"
+            : "请再点一次确认取消本地日程，或点击「放弃」保留。如需通知邮箱收件人，请先在邮件邀请中发送取消通知。"}
+        </p>
       )}
-      <details>
-        <summary className="cursor-pointer">调整时间或取消</summary>
+
+      {expanded && (
         <div className="grid gap-3 py-2">
           {event.seriesId && (
             <OptionSelect
               aria-label="应用范围"
               value={range}
               onValueChange={(nextRange) => {
+                set(false);
                 setRange(nextRange);
                 save.reset();
               }}
@@ -152,41 +193,23 @@ export function EventEditor({
             >
               改期
             </Button>
-            <Button
-              variant="destructive-secondary"
-              disabled={save.pending}
-              onClick={() => {
-                if (confirm) save.run({ action: "cancel" });
-                else {
-                  save.reset();
-                  set(true);
-                }
-              }}
-            >
-              {confirm ? "确认仅取消本地日程" : "取消日程"}
-            </Button>
-            {confirm && (
-              <Button
-                variant="ghost"
-                disabled={save.pending}
-                onClick={() => {
-                  set(false);
-                  save.reset();
-                }}
-              >
-                放弃
-              </Button>
-            )}
           </div>
-          {confirm && (
-            <p role="status" className="text-body-sm text-muted-foreground">
-              {event.tainted
-                ? "请再点一次确认取消该本地日程，或点击「放弃」保留。"
-                : "请再点一次确认取消本地日程，或点击「放弃」保留。如需通知邮箱收件人，请先在邮件邀请中发送取消通知。"}
-            </p>
-          )}
         </div>
-      </details>
+      )}
+      {!event.tainted && event.source !== "external_mail" && (
+        <EventInvitations
+          key={JSON.stringify([
+            scope.uid,
+            scope.spaceId,
+            event.id,
+            event.revision,
+            event.seriesRevision,
+          ])}
+          scope={scope}
+          event={event}
+        />
+      )}
+
       {save.error && (
         <Notice tone="error">{save.error.message || "日程已变化，请核对后重试"}</Notice>
       )}

@@ -34,20 +34,31 @@ CREATE POLICY workflow_initial_gate ON torchling_governance.workflow_human_gates
 -- The existing deferred trigger runs as the migration owner. It sees the final roster.
 CREATE OR REPLACE FUNCTION torchling_governance.wf_init(p_team uuid) RETURNS void
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
-DECLARE a torchling_governance.ai_organizations; roster text[];
+DECLARE a torchling_governance.ai_organizations; roster text[]; workers int;
 BEGIN
  SELECT * INTO a FROM torchling_governance.ai_organizations WHERE id=p_team;
- IF NOT FOUND OR EXISTS(SELECT FROM torchling_governance.ai_org_internal_workflows WHERE team=p_team) THEN RETURN; END IF;
- SELECT array_agg(m.bot ORDER BY m.bot) INTO roster FROM torchling_governance.ai_org_members m
+ IF NOT FOUND OR a.service_scope IS DISTINCT FROM 'internal' OR EXISTS(SELECT FROM torchling_governance.ai_org_internal_workflows WHERE team=p_team) THEN RETURN; END IF;
+ SELECT array_agg(m.bot ORDER BY m.created_at,b."createdAt",m.bot) INTO roster FROM torchling_governance.ai_org_members m
  JOIN public.bots b ON b.id=m.bot AND b."spaceId"=a.space_id AND b."userId"=a.owner_id AND b."archivedAt" IS NULL
- WHERE m.ai_org=p_team AND m.bot<>a.leader AND m.link_space_id IS NULL;
+ WHERE m.ai_org=p_team AND m.bot<>a.leader AND m.link_space_id IS NULL
+ AND torchling_governance.bot_principal_active(a.org,m.bot);
+ workers:=coalesce(cardinality(roster),0);
+ -- A full 16-seat team has room for one leader node. Keep final sign-off and
+ -- include goal clarification in the first handoff instead of dropping a seat.
  INSERT INTO torchling_governance.ai_org_internal_workflows(team,version,nodes,author,reason)
  SELECT p_team,1,jsonb_agg(jsonb_build_object('nodeId',k,'name',n,'duty',d,'assigneeBotId',b,
- 'entry',e,'handoff',h) ORDER BY i),a.leader,'组织初始分工' FROM (VALUES
+ 'entry',e,'handoff',h) ORDER BY i),a.leader,'组织初始分工' FROM (
+ SELECT * FROM (VALUES
  (1,'goal','目标澄清与分工','确认目标、边界和验收标准',a.leader,'已收到任务','确认分工和验收标准'),
- (2,'build','方案与执行交付','按授权执行并记录依据',coalesce(roster[2],a.leader),'分工已确认','提交成果与证据'),
- (3,'verify','独立复核与把关','由独立复核人核对证据，不通过则退回',coalesce(roster[1],a.leader),'成果已提交','提交复核结论并请负责人签收'),
- (4,'deliver','汇总签收与归档','核对签收记录并归档',a.leader,'已复核并签收','交付并归档')
+ (2,'build',CASE WHEN workers=15 THEN '目标澄清与方案执行' ELSE '方案与执行交付' END,
+  '按授权执行并记录依据',CASE WHEN workers>=3 THEN roster[1] ELSE coalesce(roster[2],a.leader) END,
+  CASE WHEN workers=15 THEN '已收到任务' ELSE '分工已确认' END,'提交成果与证据'),
+ (workers+3,'verify','独立复核与把关','由独立复核人核对证据，不通过则退回',CASE WHEN workers>=3 THEN roster[workers] ELSE coalesce(roster[1],a.leader) END,'成果已提交','提交复核结论并请负责人签收'),
+ (workers+4,'deliver','汇总签收与归档','核对签收记录并归档',a.leader,'已复核并签收','交付并归档')
+ ) base(i,k,n,d,b,e,h) WHERE i<>1 OR workers<15
+ UNION ALL
+ SELECT j+1,'build-'||j,'协作交付 · '||j,'接续上一环节并补充交付证据',roster[j],'已收到上一步成果','提交协作成果与证据'
+ FROM generate_series(2,workers-1) j
  ) n(i,k,n,d,b,e,h) ON CONFLICT DO NOTHING;
  IF FOUND THEN
  INSERT INTO torchling_governance.workflow_human_gates(org,space_id,team,workflow_id,edition,node_id,reviewer_ref)

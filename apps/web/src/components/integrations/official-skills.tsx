@@ -1,8 +1,16 @@
 import type {
+  SkillBusinessTag,
   TorchSkillCatalog,
   TorchSkillDetail,
   TorchSkillPackage,
   TorchSkillSummary,
+} from "@rakazo/contracts";
+import {
+  classifySkillDisplay,
+  ENTERPRISE_BUSINESS_TAGS,
+  OFFICIAL_BUSINESS_TAGS,
+  SKILL_DISPLAY_SEED,
+  skillBusinessTagLabel,
 } from "@rakazo/contracts";
 import {
   Badge,
@@ -42,7 +50,7 @@ import {
   Search,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { useId, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import { useQueryUserId, useSave, useSpaceQueries } from "../../lib/query/query";
 import { selectedSpaceId } from "../../lib/query/rpc";
 import { errorText } from "../../lib/query/user-error";
@@ -53,13 +61,22 @@ import { TorchlingModal } from "../TorchlingModal";
 import { RoleBindings } from "./skill-role-bindings";
 
 const url = "/api/v1/torchling/skill-center";
-const categories: Record<string, string> = {
-  common: "通用工作",
-  enterprise_workflow: "企业工作流",
-  dynamic_organization: "动态组织",
-  software_development: "软件开发",
-  engineering: "工程协同",
-};
+type SkillLane = "official" | "enterprise";
+function laneTitle(lane: SkillLane) {
+  return lane === "enterprise" ? "企业技能" : "官方技能";
+}
+function laneTags(lane: SkillLane) {
+  return lane === "enterprise" ? ENTERPRISE_BUSINESS_TAGS : OFFICIAL_BUSINESS_TAGS;
+}
+function skillClass(item: { id: string; slug?: string; name?: string; category?: string }) {
+  return classifySkillDisplay({
+    id: item.id,
+    slug: item.slug,
+    name: item.name,
+    category: item.category,
+    source: "builtin",
+  });
+}
 const states: Record<string, string> = {
   draft: "草稿",
   submitted: "待审核",
@@ -156,7 +173,7 @@ function LibraryGuide({ space, back }: { space: string; back: () => void }) {
       <Back onClick={back} />
       <Card className="mx-auto max-w-3xl gap-3 p-5 text-body leading-relaxed">
         <SectionHeading variant="heading">技能开发与进化</SectionHeading>
-        <Badge variant="jade">内置指南</Badge>
+        <Badge variant="jade">官方指南</Badge>
         <ol className="list-decimal space-y-3 ps-5">
           <li>
             在官方技能中选择技能和版本，阅读适用场景、依赖与包文件，核对岗位需要的输入和输出。
@@ -201,14 +218,23 @@ const catalogKey = (user: string | null, space: string) => ["torch-skills", user
 
 export function OfficialSkills({
   defaultExpandBuiltins = false,
+  lane = "official",
 }: {
   defaultExpandBuiltins?: boolean;
+  lane?: SkillLane;
 }) {
+  void defaultExpandBuiltins;
   const space = selectedSpaceId() ?? "";
   const [query, setQuery] = useState(""),
     [category, setCategory] = useState(""),
     [selected, select] = useState<TorchSkillSummary | null>(null),
-    [guide, openGuide] = useState(false);
+    [guide, openGuide] = useState(false),
+    [agentState, setAgentState] = useState({ count: 0, loading: true });
+  const onAgentStatus = useCallback((state: { count: number; loading: boolean }) => {
+    setAgentState((previous) =>
+      previous.count === state.count && previous.loading === state.loading ? previous : state,
+    );
+  }, []);
   const user = useQueryUserId();
   const list = useQuery({
     queryKey: catalogKey(user, space),
@@ -225,37 +251,65 @@ export function OfficialSkills({
         selected={selected}
         back={() => select(null)}
         list={list}
+        lane={lane}
       />
     );
   const search = query.trim().toLowerCase();
   // The server orders versions newest first within each skill.
   const latest = new Map<string, TorchSkillSummary>();
   for (const item of list.data?.items ?? []) if (!latest.has(item.id)) latest.set(item.id, item);
-  const legacy = latest.get("SK-305");
-  const shown = [...latest.values()].filter(
-    (s) =>
-      s !== legacy &&
-      (!category || s.category === category) &&
+  const shown = [...latest.values()].filter((s) => {
+    const classified = skillClass(s);
+    return (
+      classified.lane === lane &&
+      (!category || classified.tag === category) &&
       (!search ||
-        [s.name, s.description, s.id, s.slug, categories[s.category]]
+        [s.name, s.description, s.id, s.slug, classified.tagLabel, classified.badge]
           .join(" ")
           .toLowerCase()
-          .includes(search)),
-  );
+          .includes(search))
+    );
+  });
+  const listedIds = new Set(shown.map((item) => item.id));
+  const seed = SKILL_DISPLAY_SEED.filter((item) => {
+    const classified = classifySkillDisplay(item);
+    return (
+      classified.lane === lane &&
+      !listedIds.has(item.id) &&
+      (!category || classified.tag === category) &&
+      (!search ||
+        [item.name, item.description, item.id, item.slug, classified.tagLabel, classified.badge]
+          .join(" ")
+          .toLowerCase()
+          .includes(search))
+    );
+  });
   const icons = {
     common: BookOpen,
     enterprise_workflow: ListChecks,
     dynamic_organization: BriefcaseBusiness,
     software_development: GitBranch,
   };
+  const title = laneTitle(lane);
+  const tags = laneTags(lane);
+  const count = shown.length + seed.length + agentState.count;
+  const catalogLoading = list.isPending;
+  const showEmpty =
+    shown.length + seed.length + agentState.count === 0 &&
+    !catalogLoading &&
+    !agentState.loading &&
+    !list.error;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SectionHeading>
-          炬灵官方技能
+          {title}
           {list.data && (
-            <span className="ms-2 text-body-sm text-muted-foreground">
-              {latest.size - (legacy ? 1 : 0)} 项
+            <span
+              className="ms-2 text-body-sm text-muted-foreground"
+              data-testid="skill-lane-count"
+            >
+              {count} 项
             </span>
           )}
         </SectionHeading>
@@ -272,14 +326,17 @@ export function OfficialSkills({
           />
           <Input
             className="rounded-full bg-card ps-9"
-            aria-label="搜索官方技能"
+            aria-label={`搜索${title}`}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索名称、用途或技能编号"
           />
         </div>
         <fieldset className="flex flex-wrap gap-1.5" aria-label="技能领域">
-          {Object.entries({ "": "全部", ...categories }).map(([key, label]) => (
+          {[
+            ["", "全部"] as const,
+            ...tags.map((tag) => [tag, skillBusinessTagLabel(tag)] as const),
+          ].map(([key, label]) => (
             <Button
               key={key}
               className="rounded-full aria-pressed:bg-accent aria-pressed:text-tone-jade aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-tone-jade/25"
@@ -304,6 +361,7 @@ export function OfficialSkills({
         >
           {shown.map((s) => {
             const Icon = icons[s.category as keyof typeof icons] ?? BookOpen;
+            const classified = skillClass(s);
             return (
               <button key={s.id} type="button" className={row} onClick={() => select(s)}>
                 <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-tone-jade/10 text-tone-jade">
@@ -317,6 +375,9 @@ export function OfficialSkills({
                   <span className="mt-1 block text-caption text-muted-foreground">
                     {s.id}
                     <span className="ms-2 text-muted-foreground">v{s.version}</span>
+                    <Badge className="ms-2" variant="secondary">
+                      {classified.badge}
+                    </Badge>
                     <Badge
                       className="ms-2"
                       variant={s.active ? "jade" : s.state === "approved" ? "sky" : "secondary"}
@@ -329,39 +390,44 @@ export function OfficialSkills({
               </button>
             );
           })}
-          {!shown.length && (
+          {seed.map((item) => (
+            <article key={item.id} className={row}>
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-tone-jade/10 text-tone-jade">
+                <BookOpen className="size-5" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-body font-medium">{item.name}</span>
+                <span className="mt-0.5 block text-body-sm text-muted-foreground">
+                  {item.description}
+                </span>
+                <span className="mt-1 block text-caption text-muted-foreground">
+                  {item.id}
+                  <Badge className="ms-2" variant="secondary">
+                    {classifySkillDisplay(item).badge}
+                  </Badge>
+                </span>
+              </span>
+            </article>
+          ))}
+          {showEmpty && (
             <Empty className="col-span-full" role="status">
               <EmptyTitle>
-                {category || search ? "没有符合条件的官方技能。" : "暂无官方技能"}
+                {category || search ? `没有符合条件的${title}。` : `暂无${title}`}
               </EmptyTitle>
               <EmptyDescription>
-                {category || search
-                  ? "请调整领域或搜索词。"
-                  : "可使用下方内置技能，或查看技能开发指南。"}
+                {category || search ? "请调整领域或搜索词。" : "可查看技能开发指南。"}
               </EmptyDescription>
             </Empty>
           )}
         </div>
       )}
-      {legacy &&
-        (!category || legacy.category === category) &&
-        (!search ||
-          [legacy.id, legacy.slug, legacy.name, legacy.description]
-            .join(" ")
-            .toLowerCase()
-            .includes(search)) && (
-          <Fold key={search ? "search" : "browse"} expanded={!!search} title="历史兼容技能">
-            <button type="button" className={row} onClick={() => select(legacy)}>
-              {legacy.name}
-              <span className="ms-2 text-muted-foreground">{legacy.id}</span>
-            </button>
-          </Fold>
-        )}
-      {!category && !query && (
-        <Fold title="平台基础内置技能" expanded={defaultExpandBuiltins}>
-          <AgentSkills sourceFilter="builtin" />
-        </Fold>
-      )}
+      <AgentSkills
+        displayLane={lane}
+        displayTag={(category || "") as SkillBusinessTag | ""}
+        search={query}
+        hideEmpty
+        onStatusChange={onAgentStatus}
+      />
     </div>
   );
 }
@@ -375,11 +441,13 @@ function Detail({
   selected,
   back,
   list,
+  lane,
 }: {
   space: string;
   selected: TorchSkillSummary;
   back: () => void;
   list: UseQueryResult<TorchSkillCatalog>;
+  lane: SkillLane;
 }) {
   const fieldId = useId();
   const [version, setVersion] = useState(selected.version),
@@ -436,7 +504,13 @@ function Detail({
     if (!busy) run({ action, extra });
   }
   return (
-    <TorchlingModal title="官方技能详情" size="lg" layout="reader" busy={pending} onClose={back}>
+    <TorchlingModal
+      title={`${laneTitle(lane)}详情`}
+      size="lg"
+      layout="reader"
+      busy={pending}
+      onClose={back}
+    >
       <div className="space-y-4 p-4">
         {failedRead && d && (
           <Notice tone="error">
@@ -475,10 +549,8 @@ function Detail({
                 <summary>技术信息</summary>
                 <p className="mt-2 text-caption text-muted-foreground">
                   {d.item.id}
-                  <span className="ms-2 text-muted-foreground">
-                    {categories[d.item.category] ?? "其他技能"}
-                  </span>
-                  <span className="ms-2 text-muted-foreground">炬灵官方</span>
+                  <span className="ms-2 text-muted-foreground">{skillClass(d.item).tagLabel}</span>
+                  <span className="ms-2 text-muted-foreground">{skillClass(d.item).badge}</span>
                   <span className="ms-2 text-muted-foreground">
                     源包 {d.item.manifest.metadata.status}
                   </span>

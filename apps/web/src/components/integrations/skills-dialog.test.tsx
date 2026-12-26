@@ -285,8 +285,8 @@ it("shows seven searchable read-only governance guides alongside the official sk
     act(() => {
       [...container.querySelectorAll("button")].find((b) => b.textContent === text)!.click();
     });
-  await choose("官方与内置");
-  const section = container.querySelector('[aria-label="平台内置治理技能"]')!;
+  await choose("全部");
+  const section = container.querySelector('[aria-label="组织规则与审批说明"]')!;
   expect(section.hasAttribute("open")).toBe(false);
   expect(section.querySelector("summary")?.textContent).toContain("组织规则与审批说明（只读）");
   const cards = [...section.querySelectorAll("details")];
@@ -520,7 +520,7 @@ describe("SkillsDialog installed packs", () => {
 it("hides the governance and discovery lists while working on a skill", async () => {
   api.catalog.mockResolvedValue(catalog);
   await render();
-  const cards = () => container.querySelectorAll('[aria-label="平台内置治理技能"] details');
+  const cards = () => container.querySelectorAll('[aria-label="组织规则与审批说明"] details');
   const click = (text: string) =>
     act(async () =>
       [...container.querySelectorAll("button")].find((b) => b.textContent === text)!.click(),

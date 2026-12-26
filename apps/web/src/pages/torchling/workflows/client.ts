@@ -1,4 +1,4 @@
-import { deadlineSignal, readBoundedJsonResponse } from "@rakazo/core";
+import { deadlineSignal, ResponseBodyTooLargeError, readBoundedJsonResponse } from "@rakazo/core";
 import { recheckSessionOnUnauthorized } from "../../../lib/query/rpc";
 import { displayText } from "../connected/wave5/schedule-work-api";
 import type { Command } from "./cross-org/schemas";
@@ -9,6 +9,7 @@ export class WorkflowError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -16,13 +17,7 @@ export class WorkflowError extends Error {
 export const denied = (error: unknown) =>
   error instanceof WorkflowError && [401, 403].includes(error.status);
 
-async function request(
-  path: string,
-  signal?: AbortSignal,
-  body?: object,
-  source?: string,
-  internal = false,
-) {
+async function request(path: string, signal?: AbortSignal, body?: object, source?: string) {
   const limit = deadlineSignal(15000, signal);
   const response = await fetch(endpoint + path, {
     method: body ? "POST" : "GET",
@@ -38,18 +33,23 @@ async function request(
   });
   if (response.status === 401) recheckSessionOnUnauthorized(401);
   if (!response.ok) {
-    const error =
-      internal && response.headers.get("content-type")?.includes("application/json")
-        ? await readBoundedJsonResponse<{ message?: string }>(response, 4096, limit)
-        : null;
+    let error: { code?: unknown; message?: unknown } | null = null;
+    if (response.headers.get("content-type")?.includes("application/json")) {
+      try {
+        error = await readBoundedJsonResponse(response, 4096, limit);
+      } catch (cause) {
+        if (!(cause instanceof SyntaxError || cause instanceof ResponseBodyTooLargeError))
+          throw cause;
+      }
+    }
     throw new WorkflowError(
       response.status,
-      error?.message ??
-        (response.status === 403
+      typeof error?.message === "string" && error.message.trim()
+        ? error.message
+        : response.status === 403
           ? "无权访问此工作流"
-          : response.status === 409
-            ? "流程已变化，请刷新最新画布"
-            : "暂时无法处理工作流"),
+          : "操作未完成，请重试。",
+      typeof error?.code === "string" ? error.code : undefined,
     );
   }
   return { response, limit };
@@ -66,7 +66,6 @@ export async function workflows<T>(
     signal,
     body,
     source,
-    true,
   );
   return readBoundedJsonResponse<T>(response, 4 * 1024 * 1024, limit);
 }

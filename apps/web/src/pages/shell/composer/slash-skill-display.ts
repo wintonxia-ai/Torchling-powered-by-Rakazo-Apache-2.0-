@@ -1,3 +1,4 @@
+import { classifySkillDisplay } from "@rakazo/contracts";
 import {
   enterpriseNormDesigner,
   governanceSkillCatalog,
@@ -111,7 +112,7 @@ function summarizeText(raw: string | undefined): string {
 
 function deriveChineseTitle(description: string | undefined): string {
   const cleaned = (description ?? "").replace(/\s+/g, " ").trim();
-  if (!cleaned || !HAS_HAN_RE.test(cleaned)) return "平台内置技能";
+  if (!cleaned || !HAS_HAN_RE.test(cleaned)) return "官方技能";
   const clause = cleaned.split(/[，,。！？；;：:]/u)[0]?.trim() ?? "";
   if (clause.length >= 2 && clause.length <= 20) return clause;
   return `${cleaned.slice(0, 18)}…`;
@@ -136,7 +137,9 @@ export function presentSlashSkill(skill: SlashSkillInput): SlashSkillDisplay {
     summary = summarizeText(rawDescription) || matched.summary;
   } else if (isInternalSkillSlug(rawName)) {
     title = deriveChineseTitle(rawDescription);
-    summary = summarizeText(rawDescription) || "当前岗位已装备的平台内置技能";
+    summary =
+      summarizeText(rawDescription) ||
+      `当前岗位已装备的${classifySkillDisplay({ id: rawId, slug: rawKey || rawName }).badge}技能`;
   } else {
     title = rawName || deriveChineseTitle(rawDescription);
     summary = summarizeText(rawDescription) || "当前会话可用的已装备技能";

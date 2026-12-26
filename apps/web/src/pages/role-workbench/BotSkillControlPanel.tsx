@@ -1,3 +1,5 @@
+import type { SkillDisplayLane } from "@rakazo/contracts";
+import { classifySkillDisplay } from "@rakazo/contracts";
 import { Badge, Button, Input, OptionSelect, Progress, SectionHeading } from "@rakazo/ui-web";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -129,17 +131,21 @@ type GroupedRow = Row & {
   lifecycleState: LifecycleState;
   canEvict: boolean;
 };
-const source = {
-  platform_builtin: "岗位默认",
-  official: "企业官方",
-  trained: "自建",
-  custom: "自建",
-};
 const isMountableBuiltin = (skill: string) => /^builtin:(?:torchling|office):/i.test(skill.trim());
 const version = (item: Item) =>
-  isMountableBuiltin(item.skill) && item.sourceKind === "official"
-    ? "官方内置"
-    : source[item.sourceKind];
+  classifySkillDisplay({
+    id: item.skill,
+    name: item.name,
+    sourceKind: item.sourceKind,
+    source: item.sourceKind === "custom" || item.sourceKind === "trained" ? "user" : "builtin",
+  }).badge;
+const LANE_ORDER: SkillDisplayLane[] = ["official", "enterprise", "custom", "trained"];
+const LANE_TITLE: Record<SkillDisplayLane, string> = {
+  official: "官方技能",
+  enterprise: "企业技能",
+  custom: "自建技能",
+  trained: "Bot 自训练",
+};
 
 type ProjectedSkill = {
   skill: string;
@@ -396,6 +402,20 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
     label: `${x.name} · ${version(x)}`,
     value: x.skill,
   }));
+  const catalogGroups = LANE_ORDER.map((lane) => ({
+    lane,
+    title: LANE_TITLE[lane],
+    items: catalog.filter(
+      (item) =>
+        classifySkillDisplay({
+          id: item.skill,
+          name: item.name,
+          sourceKind: item.sourceKind,
+          source:
+            item.sourceKind === "custom" || item.sourceKind === "trained" ? "user" : "builtin",
+        }).lane === lane,
+    ),
+  })).filter((group) => group.items.length);
   const adding = dialog?.action === "mount";
   const editing = dialog?.action === "update_params";
   const swappingResume = dialog?.action === "swap_resume";
@@ -408,7 +428,7 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
 
   const emptyCatalogHint =
     data.projection?.reason === "公共服务"
-      ? "暂无可添加的企业官方技能，请先在技能中心启用"
+      ? "暂无可添加的技能，请先在技能中心启用"
       : "当前暂无可添加的新技能";
 
   const dialogTitle = editing
@@ -662,27 +682,32 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
         {!catalog.length ? (
           <p className="text-body-sm text-muted-foreground">{emptyCatalogHint}</p>
         ) : (
-          <div className="space-y-2">
-            {catalog.map((item) => (
-              <article
-                key={[item.skill, item.version].join("/")}
-                className="flex flex-wrap items-center justify-between gap-3 border-b pb-2"
-              >
-                <div>
-                  <strong>{item.name}</strong>
-                  <p className="text-body-sm text-muted-foreground" title={item.version}>
-                    {version(item)}
-                  </p>
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => openMountDialog(item)}
-                >
-                  {isFull ? "替换或停用安装" : "安装"}
-                </Button>
-              </article>
+          <div className="space-y-4">
+            {catalogGroups.map((group) => (
+              <section key={group.lane} className="space-y-2" aria-label={group.title}>
+                <SectionHeading>{group.title}</SectionHeading>
+                {group.items.map((item) => (
+                  <article
+                    key={[item.skill, item.version].join("/")}
+                    className="flex flex-wrap items-center justify-between gap-3 border-b pb-2"
+                  >
+                    <div>
+                      <strong>{item.name}</strong>{" "}
+                      <Badge variant="secondary" title={item.version}>
+                        {version(item)}
+                      </Badge>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => openMountDialog(item)}
+                    >
+                      {isFull ? "替换或停用安装" : "安装"}
+                    </Button>
+                  </article>
+                ))}
+              </section>
             ))}
           </div>
         )}

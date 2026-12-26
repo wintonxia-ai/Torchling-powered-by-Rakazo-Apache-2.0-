@@ -7,7 +7,7 @@ import { bodyCodec } from "./codec.js";
 import { enqueue } from "./discussion.js";
 import { fenceGroup } from "./members.js";
 import type { Context, Cursor, Group, Page, Send } from "./model.js";
-import { check, ok } from "./model.js";
+import { botMentionLimit, check, ok } from "./model.js";
 import { roster } from "./reads.js";
 import { bump, member } from "./store.js";
 
@@ -47,7 +47,7 @@ export async function send(ctx: Context, g: Group, data: Send) {
         (p) => p.kind === "bot" && data.mentions.some((m) => m.participantId === p.participantId),
       )
       .map((p) => p.participantId);
-    check(botIds.length <= 3, 400);
+    check(botIds.length <= botMentionLimit(ctx), 400);
     if (botIds.length) check(!g.bots_paused && !g.management_frozen, 403);
     check(
       data.mentions.every((m) => targets.has(m.participantId)),

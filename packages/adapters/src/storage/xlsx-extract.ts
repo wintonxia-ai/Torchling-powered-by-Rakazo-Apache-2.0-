@@ -307,6 +307,41 @@ type EvalArg =
       endRow: number;
     };
 
+// Each bit is a reachable pattern position. Excel criteria are bounded, so one
+// scan handles even alternating stars/literals without regex backtracking.
+function wildcardMatcher(pattern: string) {
+  const chars = Array.from(pattern.toLowerCase().replace(/\*+/g, "*"));
+  if (chars.length > 255) throw new Error("UNSUPPORTED_FORMULA");
+  let stars = 0n,
+    any = 0n;
+  const literals = new Map<string, bigint>();
+  for (const [index, ch] of chars.entries()) {
+    const bit = 1n << BigInt(index);
+    if (ch === "*") stars |= bit;
+    else if (ch === "?") any |= bit;
+    else literals.set(ch, (literals.get(ch) ?? 0n) | bit);
+  }
+  const end = 1n << BigInt(chars.length);
+  return (value: string) => {
+    let state = 1n | ((1n & stars) << 1n);
+    for (const ch of value.toLowerCase()) {
+      const consumed = state & (any | (literals.get(ch) ?? 0n));
+      state = (state & stars) | (consumed << 1n);
+      state |= (state & stars) << 1n;
+      if (!state) return false;
+    }
+    return !!(state & end);
+  };
+}
+
+function sameShape(left: EvalArg, right: EvalArg) {
+  if (left.kind === "scalar" || right.kind === "scalar") return left.kind === right.kind;
+  return (
+    left.endRow - left.startRow === right.endRow - right.startRow &&
+    left.endCol - left.startCol === right.endCol - right.startCol
+  );
+}
+
 class FormulaEvaluator {
   private readonly cache = new Map<string, CellScalar>();
   private readonly visiting = new Set<string>();
@@ -430,6 +465,7 @@ class FormulaEvaluator {
       return nums;
     };
 
+    const wildcards = new Map<string, ReturnType<typeof wildcardMatcher>>();
     const matchesCriteria = (cellVal: CellScalar, criteria: CellScalar): boolean => {
       if (criteria === null) return cellVal === null || cellVal === "";
       if (typeof criteria === "number") {
@@ -462,12 +498,12 @@ class FormulaEvaluator {
         if (op === ">=") return lhsStr >= rhsStr;
       }
       if (text.includes("*") || text.includes("?")) {
-        const escaped = text
-          .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-          .replace(/\*/g, ".*")
-          .replace(/\?/g, ".");
-        const re = new RegExp(`^${escaped}$`, "i");
-        return re.test(cellVal === null ? "" : String(cellVal));
+        let match = wildcards.get(text);
+        if (!match) {
+          match = wildcardMatcher(text);
+          wildcards.set(text, match);
+        }
+        return match(String(cellVal ?? ""));
       }
       return (cellVal === null ? "" : String(cellVal)).toLowerCase() === text.toLowerCase();
     };
@@ -475,6 +511,28 @@ class FormulaEvaluator {
     const callFunction = (nameRaw: string, rawArgs: () => EvalArg[]): CellScalar => {
       const name = nameRaw.toUpperCase();
       this.tick();
+
+      if (name === "IFERROR") {
+        const start = pos;
+        let value: CellScalar;
+        try {
+          value = resolveScalar(parseComparison());
+        } catch (error) {
+          // Unsupported operations, cycles and resource limits are not Excel errors.
+          if (!(error instanceof Error) || !["DIV_ZERO", "VALUE_ERROR"].includes(error.message))
+            throw error;
+          pos = start;
+          skipArg();
+          if (next()?.kind !== "comma") throw new Error("UNSUPPORTED_FORMULA");
+          value = resolveScalar(parseComparison());
+          if (next()?.kind !== "rparen") throw new Error("UNSUPPORTED_FORMULA");
+          return value;
+        }
+        if (next()?.kind !== "comma") throw new Error("UNSUPPORTED_FORMULA");
+        skipArg();
+        if (next()?.kind !== "rparen") throw new Error("UNSUPPORTED_FORMULA");
+        return value;
+      }
 
       // Special lazy handling for IF so untaken branches don't divide-by-zero.
       if (name === "IF") {
@@ -557,6 +615,34 @@ class FormulaEvaluator {
         case "INT": {
           if (args.length < 1) throw new Error("UNSUPPORTED_FORMULA");
           return Math.floor(toNumber(resolveScalar(args[0]!)));
+        }
+        case "SUMPRODUCT": {
+          if (!args.length || !args.every((arg) => sameShape(args[0]!, arg)))
+            throw new Error("VALUE_ERROR");
+          const products = iterRange(args[0]!).map((v) => (typeof v === "number" ? v : 0));
+          for (const arg of args.slice(1)) {
+            const factors = iterRange(arg);
+            for (const [index, factor] of factors.entries()) {
+              products[index] = typeof factor === "number" ? products[index]! * factor : 0;
+            }
+          }
+          return normalizeFloat(products.reduce((a, b) => a + b, 0));
+        }
+        case "SUMIFS": {
+          if (args.length < 3 || args.length % 2 !== 1) throw new Error("UNSUPPORTED_FORMULA");
+          const sum = args[0]!;
+          const values = iterRange(sum);
+          for (let i = 1; i < args.length; i += 2) {
+            const range = args[i]!;
+            if (!sameShape(sum, range)) throw new Error("VALUE_ERROR");
+            const criteria = resolveScalar(args[i + 1]!);
+            for (const [index, cell] of iterRange(range).entries()) {
+              if (!matchesCriteria(cell, criteria)) values[index] = null;
+            }
+          }
+          let total = 0;
+          for (const value of values) if (typeof value === "number") total += value;
+          return normalizeFloat(total);
         }
         case "SUMIF": {
           if (args.length < 2 || args.length > 3) throw new Error("UNSUPPORTED_FORMULA");
@@ -855,17 +941,21 @@ export type XlsxWorkbookResult = {
   sheets: XlsxSheetData[];
 };
 
-function isSameColumnAggregateFormula(formula: string, colLetters: string): boolean {
+function aggregateRange(formula: string, column: string) {
   const clean = formula.trim().replace(/^=/, "").replace(/\$/g, "").toUpperCase();
-  const re = new RegExp(
-    `^(?:SUM|SUBTOTAL)\\s*\\([^)]*\\b${colLetters}\\d+\\s*:\\s*${colLetters}\\d+\\b`,
-  );
-  return re.test(clean);
-}
-
-function isAggregateFormula(formula: string): boolean {
-  const clean = formula.trim().replace(/^=/, "").toUpperCase();
-  return /^(?:SUM|SUBTOTAL|AVERAGE|SUMIF)\s*\(/.test(clean);
+  if (
+    !/^(?:(?:ROUND|ROUNDUP|ROUNDDOWN|IFERROR)\s*\(\s*)*(?:SUM|SUBTOTAL|AVERAGE|SUMIFS?|SUMPRODUCT)\s*\(/.test(
+      clean,
+    )
+  )
+    return false;
+  // A horizontal SUM on one line is detail, not a sheet total.
+  for (const [, from, first, to, last] of clean.matchAll(
+    /\b([A-Z]+)(\d+)\s*:\s*([A-Z]+)(\d+)\b/g,
+  )) {
+    if ((from === column && to === column) || first !== last) return true;
+  }
+  return false;
 }
 
 function formatCellDisplay(v: CellScalar): string {
@@ -994,11 +1084,16 @@ export function extractXlsxWorkbook(bytes: Uint8Array): XlsxWorkbookResult {
     const sortedRowNums = [...rowCells.keys()].sort((a, b) => a - b);
     const totalCols = maxCol + 1;
     const headers: string[] = [];
-    const firstRowMap = sortedRowNums.length > 0 ? rowCells.get(sortedRowNums[0]!) : undefined;
-    if (firstRowMap && sortedRowNums[0] === 1) {
-      for (let c = 0; c < totalCols; c++) {
-        headers.push(firstRowMap.get(c)?.display ?? "");
-      }
+    const headerRow = sortedRowNums.slice(0, 10).find((n) => {
+      const row = rowCells.get(n)!;
+      return (
+        row.size >= Math.min(totalCols, 2) &&
+        [...row.values()].every((cell) => typeof cell.value === "string" && !cell.formula)
+      );
+    });
+    if (headerRow !== undefined) {
+      const header = rowCells.get(headerRow)!;
+      for (let c = 0; c < totalCols; c++) headers.push(header.get(c)?.display ?? "");
     }
 
     const colAcc = new Map<
@@ -1022,6 +1117,13 @@ export function extractXlsxWorkbook(bytes: Uint8Array): XlsxWorkbookResult {
         if (c > highestColInRow) highestColInRow = c;
       }
       const values: string[] = [];
+      const labeledTotal =
+        rowNum !== headerRow &&
+        [0, 1, 2].some((c) =>
+          /(?:合计|总计|小计|汇总|总价|\b(?:total|sum)\b)(?:\s*[（(][^()（）]*[）)])?\s*[:：]?$/i.test(
+            cols.get(c)?.display ?? "",
+          ),
+        );
       let rowHasAggregate = false;
       const summaryCells: Record<string, { value: number | string | boolean; formula?: string }> =
         {};
@@ -1031,9 +1133,8 @@ export function extractXlsxWorkbook(bytes: Uint8Array): XlsxWorkbookResult {
         values.push(entry?.display ?? "");
         if (!entry) continue;
 
-        if (entry.formula && isAggregateFormula(entry.formula)) {
-          rowHasAggregate = true;
-        }
+        const aggregate = !!entry.formula && aggregateRange(entry.formula, entry.colStr);
+        if (aggregate) rowHasAggregate = true;
         if (entry.value !== null) {
           summaryCells[entry.ref] = {
             value: entry.value,
@@ -1041,10 +1142,12 @@ export function extractXlsxWorkbook(bytes: Uint8Array): XlsxWorkbookResult {
           };
         }
 
-        const isSameColAgg = Boolean(
-          entry.formula && isSameColumnAggregateFormula(entry.formula, entry.colStr),
-        );
-        if (typeof entry.value === "number" && Number.isFinite(entry.value) && !isSameColAgg) {
+        if (
+          typeof entry.value === "number" &&
+          Number.isFinite(entry.value) &&
+          !aggregate &&
+          !labeledTotal
+        ) {
           let acc = colAcc.get(c);
           if (!acc) {
             acc = {
@@ -1067,11 +1170,7 @@ export function extractXlsxWorkbook(bytes: Uint8Array): XlsxWorkbookResult {
       const text = `R${rowNum}: ${values.join("\t")}`;
       rows.push({ row: rowNum, values, text });
 
-      const firstCellText = values[0] ?? "";
-      if (
-        rowHasAggregate ||
-        (rowNum > 1 && /^(?:合计|总计|小计|汇总|total|grand total|sum)$/i.test(firstCellText))
-      ) {
+      if (rowHasAggregate || labeledTotal) {
         if (summaryRows.length < 20) {
           summaryRows.push({ row: rowNum, text, cells: summaryCells });
         }
@@ -1125,7 +1224,10 @@ export function formatXlsxSheetStatsHeader(sheet: XlsxSheetData): string {
           `${c.column}${c.header ? `(${c.header})` : ""}: sum=${c.sum}, min=${c.min}, max=${c.max}, count=${c.numericCount}`,
       )
       .join(" | ");
-    lines.push(`[全表数值列精确统计(100%行)] ${colText}`);
+    const label = stats.unresolvedFormulaCount
+      ? "[部分公式未求值，仅统计已解析值]"
+      : "[表级预求值总计] [全表数值列精确统计(100%行)]";
+    lines.push(`${label} ${colText}`);
   }
   if (stats.summaryRows.length > 0) {
     lines.push(`[汇总行精确值] ${stats.summaryRows.map((r) => r.text).join(" ; ")}`);

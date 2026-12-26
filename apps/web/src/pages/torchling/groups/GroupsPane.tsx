@@ -260,6 +260,7 @@ export function GroupsPane({
   const botCount = mentions.filter((m) =>
     memberCandidates.some((c) => c.participantId === m.participantId && c.kind === "bot"),
   ).length;
+  const mentionLimit = detail?.botMentionLimit ?? 3;
   const hasBotMention = botCount > 0;
   const blocked = hasBotMention && !!detail?.botsPaused;
   const sendSave = useSave<{ body: string; mentions: Mention[] }, unknown>({
@@ -628,8 +629,12 @@ export function GroupsPane({
                             key={c.participantId}
                             role="option"
                             className="flex w-full items-center gap-2 px-3 py-2 text-body-sm hover:bg-muted disabled:opacity-50"
-                            disabled={c.kind === "bot" && (detail.botsPaused || botCount >= 3)}
-                            aria-disabled={c.kind === "bot" && (detail.botsPaused || botCount >= 3)}
+                            disabled={
+                              c.kind === "bot" && (detail.botsPaused || botCount >= mentionLimit)
+                            }
+                            aria-disabled={
+                              c.kind === "bot" && (detail.botsPaused || botCount >= mentionLimit)
+                            }
                             onClick={() => insertMention(c)}
                           >
                             <span>{c.name}</span>
@@ -647,7 +652,7 @@ export function GroupsPane({
                       <div className="mb-2 flex flex-wrap gap-1">
                         {hasBotMention && (
                           <span className="text-caption text-muted-foreground">
-                            每条消息最多提及 3 个 Bot，各回复一次。正式立项请转任务。
+                            每条消息最多提及 {mentionLimit} 个 Bot，各回复一次。正式立项请转任务。
                           </span>
                         )}
                         {mentions.map((m) => (
@@ -944,6 +949,7 @@ export function CreateGroupDialog({
     retry: false,
     gcTime: 0,
   });
+  const teamSeats = choices.data?.bots.filter((b) => b.botKind === "project");
   const [selected, select] = useState<InviteInput[]>([]);
   const toggle = (kind: InviteInput["kind"], targetId: string) =>
     select((prev) => {
@@ -1003,6 +1009,15 @@ export function CreateGroupDialog({
       </div>
       {choices.isError ? (
         <FieldError>成员列表加载失败，可先建群后邀请。</FieldError>
+      ) : teamSeats?.length ? (
+        <CandidateList
+          label="本组织 Bot"
+          memberIds={new Set()}
+          candidates={teamSeats}
+          selectedId={selected.map((x) => x.targetId)}
+          onSelect={(id) => toggle("bot", id)}
+          emptyText="暂无可选成员"
+        />
       ) : (
         <div className="grid gap-3 sm:grid-cols-3">
           {(["同事", "已批准公共岗", "我的私人 Bot"] as const).map((label, i) => {
@@ -1027,9 +1042,11 @@ export function CreateGroupDialog({
           })}
         </div>
       )}
-      <p className="mt-3 text-caption text-muted-foreground">
-        同事接受邀请后加入。选中的私人 Bot 将分享给本群，可随时收回。
-      </p>
+      {!teamSeats?.length && (
+        <p className="mt-3 text-caption text-muted-foreground">
+          同事接受邀请后加入。选中的私人 Bot 将分享给本群，可随时收回。
+        </p>
+      )}
       {formError && <FieldError>{formError}</FieldError>}
     </TorchlingModal>
   );

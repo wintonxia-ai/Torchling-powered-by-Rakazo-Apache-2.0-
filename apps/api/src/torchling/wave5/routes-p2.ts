@@ -115,14 +115,20 @@ export function mountWave5P2(app: Hono, opt: Wave5P2Options) {
   // Only scheduler, goal and replan routes need the role-switching pool.
   // In particular cross-delegation creates a reviewed order as the application login.
   const routePool = (path: string) => (path.startsWith(work) ? undefined : pool);
+  const paths = (path: string) =>
+    path.startsWith("/schedule/")
+      ? [prefix, "/api/v1/torchling"].flatMap((base) => [base + path, base + path + "/"])
+      : [prefix + path];
   const get = (path: string, fn: Op) =>
-    app.get(
-      prefix + path,
+    app.on(
+      "GET",
+      paths(path),
       handle((c, b) => (ctx) => fn(ctx, c, b), routePool(path)),
     );
   const post = (path: string, fn: Op) =>
-    app.post(
-      prefix + path,
+    app.on(
+      "POST",
+      paths(path),
       requestBodyLimit(64 * 1024),
       handle(
         (c, b) => async (ctx) => {
@@ -141,17 +147,19 @@ export function mountWave5P2(app: Hono, opt: Wave5P2Options) {
       return hostAction(ctx, app, c.req.raw, b);
     }),
   );
-  const events = prefix + "/schedule/events";
-  app.get(
-    events,
+  const events = "/schedule/events";
+  app.on(
+    "GET",
+    paths(events),
     handle((c) => (ctx) => {
       const q = new URL(c.req.url).searchParams;
       check(q.size === new Set(q.keys()).size, 400);
       return listEvents(ctx, parse(eventWindow, Object.fromEntries(q)));
     }),
   );
-  app.post(
-    events,
+  app.on(
+    "POST",
+    paths(events),
     requestBodyLimit(64 * 1024),
     handle((c, b) => async (ctx) => {
       const saved = await saveEvent(ctx, parse(createEvent, b));
@@ -160,8 +168,9 @@ export function mountWave5P2(app: Hono, opt: Wave5P2Options) {
     }),
   );
   const action = (path: string, op: (ctx: Context, b: unknown) => Promise<unknown>) =>
-    app.post(
-      events + "/" + path,
+    app.on(
+      "POST",
+      paths(events + "/" + path),
       requestBodyLimit(64 * 1024),
       handle((c, b) => async (ctx) => {
         check(c.req.header("x-rakazo-space-id") === ctx.spaceId, 403);
@@ -170,6 +179,23 @@ export function mountWave5P2(app: Hono, opt: Wave5P2Options) {
     );
   action("reschedule", (ctx, b) => changeEvent(ctx, "reschedule", parse(rescheduleEvent, b)));
   action("cancel", (ctx, b) => changeEvent(ctx, "cancel", parse(eventChange, b)));
+  for (const op of ["cancel", "reschedule"] as const) {
+    app.on(
+      "POST",
+      paths(events + "/:id/" + op),
+      requestBodyLimit(64 * 1024),
+      handle((c, b) => (ctx) => {
+        check(c.req.header("x-rakazo-space-id") === ctx.spaceId, 403);
+        const eventId = id(c);
+        const body = parse(z.looseObject({ eventId: uuid.optional() }), b);
+        check(body.eventId === undefined || body.eventId === eventId, 400);
+        const payload = { ...body, eventId };
+        return op === "cancel"
+          ? changeEvent(ctx, op, parse(eventChange, payload))
+          : changeEvent(ctx, op, parse(rescheduleEvent, payload));
+      }),
+    );
+  }
   action("respond", (ctx, b) => changeEvent(ctx, "respond", parse(respondEvent, b)));
   action("meeting", (ctx, b) => changeEvent(ctx, "meeting", parse(eventMeeting, b)));
   action("busy", (ctx, b) => eventBusy(ctx, parse(busyRequest, b)));
@@ -182,8 +208,9 @@ export function mountWave5P2(app: Hono, opt: Wave5P2Options) {
       403,
     );
   }
-  app.get(
-    events + "/invite/status",
+  app.on(
+    "GET",
+    paths(events + "/invite/status"),
     handle((c) => (ctx) => {
       human(c);
       check(c.req.header("x-rakazo-space-id") === ctx.spaceId, 403);
@@ -193,8 +220,9 @@ export function mountWave5P2(app: Hono, opt: Wave5P2Options) {
     }),
   );
   const invitation = (suffix: string, op: (ctx: Context, b: unknown) => Promise<unknown>) =>
-    app.post(
-      events + "/invite/" + suffix,
+    app.on(
+      "POST",
+      paths(events + "/invite/" + suffix),
       requestBodyLimit(64 * 1024),
       handle((c, b) => (ctx) => {
         human(c);
@@ -209,18 +237,19 @@ export function mountWave5P2(app: Hono, opt: Wave5P2Options) {
   action("receipt", (ctx, b) =>
     reconcileEvent(ctx, parse(z.strictObject({ requestId: uuid }), b).requestId),
   );
-  app.get(
-    events + "/reminders",
+  app.on(
+    "GET",
+    paths(events + "/reminders"),
     handle((c) => (ctx) => {
       c.header("Cache-Control", "private, no-store");
       return upcomingReminders(ctx);
     }),
   );
-  app.get(
-    events + "/people",
+  app.on(
+    "GET",
+    paths(events + "/people"),
     handle(() => (ctx) => directory(ctx)),
   );
-  const v1Events = "/api/v1/torchling/schedule/events";
   const deleteEventByIdBody = z.strictObject({
     id: uuid.optional(),
     spaceId: z.string().trim().min(1).max(160).optional(),
@@ -241,10 +270,23 @@ export function mountWave5P2(app: Hono, opt: Wave5P2Options) {
     }
     return removeEvent(ctx, eventId);
   });
-  app.delete(events, requestBodyLimit(1024), deleteByBody);
-  app.delete(v1Events, requestBodyLimit(1024), deleteByBody);
-  app.delete(`${events}/:id`, requestBodyLimit(1024), deleteByParam);
-  app.delete(`${v1Events}/:id`, requestBodyLimit(1024), deleteByParam);
+  app.on("DELETE", paths(events), requestBodyLimit(1024), deleteByBody);
+  app.on(
+    "DELETE",
+    paths(events + "/:id"),
+    requestBodyLimit(1024),
+    async (c, next) => {
+      // The shared write handler recognizes empty DELETE bodies only on the canonical item path.
+      const path = c.req.path;
+      c.req.path = path.replace(/\/$/, "");
+      try {
+        await next();
+      } finally {
+        c.req.path = path;
+      }
+    },
+    deleteByParam,
+  );
   post("/schedule/backfill", (ctx) => backfillWorkSchedules(ctx));
   get("/schedule/work-items", async (ctx, c) => {
     const q = new URL(c.req.url).searchParams;

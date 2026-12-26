@@ -235,7 +235,12 @@ function Editor({
       if (denied(error)) clear();
     },
   });
-  const conflict = changed || (save.error instanceof WorkflowError && save.error.status === 409);
+  const conflict =
+    changed ||
+    (!creating &&
+      save.error instanceof WorkflowError &&
+      save.error.status === 409 &&
+      save.error.code === "STALE_REVISION");
   const disabled = busy || save.pending || conflict;
   const send: Send = (command) => {
     if (disabled) return;
@@ -299,7 +304,9 @@ function Editor({
       </Button>
     </div>
   ) : save.error ? (
-    <div role="alert">操作未完成，请重试。</div>
+    <div role="alert">
+      {(save.error instanceof WorkflowError && save.error.message) || "操作未完成，请重试。"}
+    </div>
   ) : null;
   const pending = flow?.status === "pending_peer" && !isDirty;
   const canEdit = !!design && !disabled;

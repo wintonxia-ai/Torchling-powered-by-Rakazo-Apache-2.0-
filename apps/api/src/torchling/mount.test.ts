@@ -44,6 +44,8 @@ import {
   publicRoutes,
   v3Routes,
 } from "./mount-routes.test-support.js";
+import { registerWavePool } from "./wave5/pool-role.js";
+import { mountWave5P2 } from "./wave5/routes-p2.js";
 
 vi.hoisted(() => {
   vi.resetModules();
@@ -85,6 +87,8 @@ function fixture(userId = "member") {
     openToAll: true,
     expireOnSecondRead: false,
     missingSettings: false,
+    sessionPins: 0,
+    organizationChecks: 0,
   };
   const bots = [
     { id: "main", space: "resource", org: "org", name: "Beta" },
@@ -122,10 +126,12 @@ function fixture(userId = "member") {
       }
       if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return result();
       if (sql.startsWith("SELECT 1 FROM public.member WHERE")) {
+        state.organizationChecks++;
         expect(args).toEqual(["org", userId, "admin", "owner", "member"]);
         return state.active ? result({}) : result();
       }
       if (sql.startsWith("SELECT 1 FROM public.session ss")) {
+        state.sessionPins++;
         expect(args).toEqual(["org", userId, state.actorSpace, "session"]);
         expect(sql).toContain('ss."activeOrganizationId"=$1');
         expect(sql).toContain("current_setting('app.rls_bypass',true)='off'");
@@ -135,6 +141,40 @@ function fixture(userId = "member") {
           state.sessionOrg === args[0]
           ? result({})
           : result();
+      }
+      if (
+        sql.startsWith("SET LOCAL") ||
+        sql.startsWith("SELECT set_config('app.org_id'") ||
+        sql.startsWith("SELECT pg_advisory_xact_lock") ||
+        (sql.includes("torchling_planner.event_") && !sql.startsWith("SELECT e.*"))
+      )
+        return result();
+      if (
+        sql.includes("JOIN torchling_governance.visible_workspaces") &&
+        sql.includes("AS space_name")
+      )
+        return result({ id: userId, name: "测试员工", space_name: "私人空间" });
+      if (sql.includes("FROM torchling_planner.native_events e")) {
+        expect(args.slice(0, 3)).toEqual(["org", "home", userId]);
+        return result({
+          id: args[3],
+          title: "例会",
+          notes: "",
+          own: true,
+          revision: 1 + writes.length,
+          start_at: new Date("2027-01-02T12:00:00Z"),
+          end_at: new Date("2027-01-02T13:00:00Z"),
+          time_zone: "UTC",
+          all_day: false,
+          series_id: null,
+          occurrence_key: null,
+          response: null,
+          cancelled_at: writes.length ? new Date() : null,
+        });
+      }
+      if (sql.startsWith("UPDATE torchling_planner.native_events SET")) {
+        writes.push(args);
+        return result({});
       }
       if (sql.startsWith("SELECT allowed.bot")) {
         expect(sql).toContain('ss."activeOrganizationId"=$1');
@@ -341,6 +381,35 @@ function fixture(userId = "member") {
   return { app, options, state, leases, touched, writes, logs, post, auth };
 }
 
+it.each(["/api/torchling", "/api/v1/torchling"])(
+  "pins tenant and session before owner DELETE at %s",
+  async (prefix) => {
+    const { app, state, writes } = fixture();
+    const seal = {} as Pool;
+    registerWavePool(seal, "seal", "tl_w5_base");
+    mountWave5P2(app, { pool: seal, signingKey: new Uint8Array(32).fill(2) });
+    const id = randomUUID();
+    const path = prefix + "/schedule/events/" + id;
+    const remove = (headers: Record<string, string>) =>
+      app.request(path, { method: "DELETE", headers });
+    const headers = { origin, "x-rakazo-space-id": "home" };
+    expect((await remove({ "x-rakazo-space-id": "home" })).status).toBe(403);
+    expect((await remove({ ...headers, "x-rakazo-space-id": "foreign" })).status).toBe(403);
+    state.missingSettings = true;
+    expect((await remove(headers)).status).toBe(403);
+    expect(writes).toHaveLength(0);
+    state.missingSettings = false;
+    const pins = state.sessionPins,
+      checks = state.organizationChecks;
+    const response = await remove(headers);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ cancelled: true, event: { id, revision: 2 } });
+    expect(state.sessionPins).toBe(pins + 1);
+    expect(state.organizationChecks).toBe(checks + 1);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.slice(0, 5)).toEqual(["org", "home", "member", id, 1]);
+  },
+);
 describe("document chunks through the platform guard", () => {
   const root = "/api/v1/torchling/documents/uploads/";
   const id = "83ffccd9-4321-4567-88ab-0123456789ab";

@@ -104,6 +104,61 @@ describe("xlsx-extract (R1-C-02 formula evaluator, full-sheet stats, and compact
     expect(compact).toContain("R202: 合计\t\t202\t\t365");
   });
 
+  it("keeps nested totals, conditional sums and non-A labels out of detail sums", () => {
+    const sheet = XLSX.utils.aoa_to_sheet([
+      ["报价"],
+      ["类型", "数量", "单价", "金额"],
+      ["甲一", 2, 100],
+      ["甲二", 1, 165],
+      ["乙", 1, 0],
+    ]);
+    Object.assign(sheet, {
+      D3: { t: "n", f: "B3*C3" },
+      D4: { t: "n", f: "B4*C4" },
+      D5: { t: "n", f: "IFERROR(1/0,0)" },
+      D6: { t: "n", f: "ROUND(IFERROR(SUM($D$3:$D$5),1/0),2)" },
+      D7: { t: "n", f: "SUMPRODUCT(B3:B5,C3:C5)" },
+      D8: { t: "n", f: 'SUMIFS(D3:D5,A3:A5,"甲?",B3:B5,">=1")' },
+      B9: { t: "s", v: "含税总价(万元)" },
+      D9: { t: "n", v: 365 },
+      D10: { t: "n", f: 'SUMIF(A3:A5,"*甲*",D3:D5)' },
+      "!ref": "A1:D10",
+    });
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, "计价");
+    const workbook = extractXlsxWorkbook(XLSX.write(book, { type: "buffer", bookType: "xlsx" }));
+    const stats = workbook.sheets[0]!.stats;
+    expect(stats.unresolvedFormulaCount).toBe(0);
+    expect(stats.numericColumns.find((c) => c.column === "D")).toMatchObject({
+      header: "金额",
+      numericCount: 3,
+      sum: 365,
+    });
+    expect(stats.summaryRows.map((row) => row.cells["D" + row.row]?.value)).toEqual([
+      365, 365, 365, 365, 365,
+    ]);
+    expect(formatXlsxCompactText(workbook)).toContain("[表级预求值总计]");
+  });
+
+  it("does not backtrack on repeated wildcard groups or let IFERROR mask unsupported operations", () => {
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(
+      book,
+      {
+        A1: { t: "s", v: "a".repeat(16000) },
+        B1: { t: "n", v: 7 },
+        C1: { t: "n", f: 'SUMIFS(B1:B1,A1:A1,"' + "*a".repeat(60) + 'b")' },
+        C2: { t: "n", f: "IFERROR(UNKNOWN(1),0)" },
+        "!ref": "A1:C2",
+      },
+      "边界",
+    );
+    const sheet = extractXlsxWorkbook(XLSX.write(book, { type: "buffer", bookType: "xlsx" }))
+      .sheets[0]!;
+    expect(sheet.rows[0]?.values[2]).toBe("0");
+    expect(sheet.stats.unresolvedFormulaCount).toBe(1);
+  });
+
   it("supports AVERAGE, COUNT, COUNTA, MIN, MAX, ROUND, IF, SUMIF, SUBTOTAL and handles cycles/unsupported formulas safely", () => {
     const wb = XLSX.utils.book_new();
     const ws: XLSX.WorkSheet = {

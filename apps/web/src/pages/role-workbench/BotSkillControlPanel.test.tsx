@@ -79,7 +79,7 @@ it("uses plain add-skill copy and keeps the 12-char digest out of visible text",
   expect(host.textContent).toContain(
     "岗位默认技能自动配备，另可按需手动添加单 Bot 技能，最多同时生效 5 项",
   );
-  expect(host.textContent).toContain("企业官方");
+  expect(host.textContent).toContain("企业");
   expect(host.textContent).not.toContain("挂载技能");
   expect(host.textContent).not.toContain("04fde1472961");
   expect(host.querySelector(`[title="${hash}"]`)).toBeTruthy();
@@ -109,7 +109,7 @@ it("asks public service bots to enable official skills first", async () => {
   catalog = [];
   reason = "公共服务";
   await renderPanel();
-  expect(host.textContent).toContain("暂无可添加的企业官方技能，请先在技能中心启用");
+  expect(host.textContent).toContain("暂无可添加的技能，请先在技能中心启用");
   expect(host.textContent).not.toContain("当前暂无可添加的新技能");
 });
 
@@ -147,7 +147,7 @@ it("lists compliant built-in skills in the add picker while filtering privileged
       .click(),
   );
   await vi.waitFor(() => expect(document.body.textContent).toContain("为当前助手添加技能"));
-  expect(document.body.textContent).toContain("专家开会 · 多视角论证会 · 官方内置");
+  expect(document.body.textContent).toContain("专家开会 · 多视角论证会 · 官方");
   expect(document.body.textContent).not.toContain("进化官 · 归因与改进提案");
   expect(document.body.textContent).not.toContain("工程执行门禁");
   expect(document.body.textContent).not.toContain("治理导航");

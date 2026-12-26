@@ -1,5 +1,10 @@
 import type { Ref, Scope, StageATx } from "@rakazo/contracts/stage-a";
-import { ConstraintSchema, RefSchema, SixFindingsSchema } from "@rakazo/contracts/stage-a";
+import {
+  ConstraintSchema,
+  crossWorkflowCommand,
+  RefSchema,
+  SixFindingsSchema,
+} from "@rakazo/contracts/stage-a";
 import { ClientError } from "@rakazo/core";
 import type { PoolClient } from "@rakazo/db";
 import { startPrivateWorkflow } from "@rakazo/db";
@@ -89,7 +94,13 @@ export function reviewServices(
     await bindScope(e.orderTx, s);
     return fn(e.orderTx);
   }
-  // The built-in policy is scoped to personal goal creation/editing only.
+  // Distinguish validated cross-space commands from internal workflow drafts and evolution.
+  function crossSpaceConfirmation(e: Entry) {
+    if (e.kind !== "workflow" || e.phase !== "confirm" || e.orderTx || !e.actor || !e.space)
+      return false;
+    const { title: _title, objective: _objective, ...command } = task.parse(e.data);
+    return crossWorkflowCommand.safeParse(command).success;
+  }
   // A partial, invalid or foreign review configuration must never downgrade.
   function policy(e: Entry) {
     const raw = r.reviewPolicies === undefined ? r.policies : r.reviewPolicies;
@@ -101,16 +112,36 @@ export function reviewServices(
         raw !== null &&
         (!("standards" in raw) || (Array.isArray(raw.standards) && raw.standards.length === 0)) &&
         !("privateGoal" in raw));
-    const builtin = e.kind === "goal" && absent;
+    const workflow = crossSpaceConfirmation(e);
+    const builtin = absent && (e.kind === "goal" || workflow);
     const checked = reviewPolicySchema.safeParse(builtin ? { org: r.org, standards: [] } : raw);
     if (!checked.success)
-      throw new ClientError("CONFLICT", "目标审查策略未配置或无效", "REVIEW_UNAVAILABLE");
+      throw new ClientError(
+        "CONFLICT",
+        workflow ? "工作流审查策略未配置或无效" : "目标审查策略未配置或无效",
+        "REVIEW_UNAVAILABLE",
+      );
     if (checked.data.org !== r.org) throw new ClientError("FORBIDDEN", "企业规范来源不符");
-    return { ...checked.data, builtin };
+    return { ...checked.data, builtin, workflow };
   }
   async function sources(db: Pick<PoolClient, "query">, s: Scope, e: Entry) {
     const config = policy(e);
     const rows = await activeSources(db, s, e.kind === "goal" ? config.privateGoal : undefined);
+    if (config.workflow && defaultPolicy(rows))
+      throw new ClientError("CONFLICT", "企业规范未生效", "REVIEW_UNAVAILABLE");
+    if (config.workflow && config.builtin && rows.length === 1 && rows[0]?.id === "enterprise") {
+      const space = await db.query(
+        `SELECT 1 FROM torchling_governance.visible_workspaces($1,$2) v
+         WHERE v.id=$3 AND v.kind IN ('private','project')`,
+        [s.orgId, s.userId, s.spaceId],
+      );
+      if (space.rowCount === 1)
+        rows.push({
+          id: "cross-space-workflow",
+          revision: "1",
+          content: "跨空间协作限于已授权节点和连线，参与空间的确认及执行审批不可替代。",
+        });
+    }
     if (
       config.builtin &&
       rows.length === 1 &&
@@ -163,6 +194,8 @@ export function reviewServices(
       botId: e.fromBot ?? "review",
     };
     const config = policy(e);
+    if (config.workflow && (!session?.sessionId || session.actor.spaceId !== spaceId))
+      throw new ClientError("FORBIDDEN", "工作流会话与空间不一致");
     return within(e, s, async (db) => {
       const member = await membership(r, db, s);
       if (
@@ -201,9 +234,11 @@ export function reviewServices(
               : "任务生成";
       const standards: ReviewInput["standards"] = basis.flatMap((source) => {
         const personal = config.builtin && source.id === "private-goal";
+        const workflow = config.builtin && config.workflow;
         const group =
           config.standards.find((g) => g.digest === source.digest) ??
           (personal ||
+          workflow ||
           (source.id === "enterprise" &&
             (defaultPolicy(applied) ||
               (config.builtin && basis.some((x) => x.id === "private-goal"))))
@@ -214,7 +249,12 @@ export function reviewServices(
                   forbiddenFacts: ["bypassApproval", "externalWithoutApproval"],
                   reason: "任务必须符合已授权范围和审批要求",
                   constraint: {
-                    id: (personal ? "personal-goal-v1-" : "baseline-v1-") + i,
+                    id:
+                      (personal
+                        ? "personal-goal-v1-"
+                        : workflow
+                          ? `workflow-v1-${source.id}-`
+                          : "baseline-v1-") + i,
                     requirement: (personal
                       ? [
                           "由目标所有人提出",

@@ -232,7 +232,7 @@ export function BotTrainingIndex({
                     <Button
                       size="sm"
                       variant="outline"
-                      aria-label={"去 " + botNames.get(bot.id) + " 对话"}
+                      aria-label={`去 ${botNames.get(bot.id)} 对话`}
                       onClick={() => openChat(bot)}
                     >
                       去 Bot 对话
@@ -301,7 +301,7 @@ export function BotTrainingIndex({
                 </ul>
                 <AgentSkills
                   key={space + id}
-                  sourceFilter="user"
+                  displayLane="trained"
                   trainedIds={entries.map((i) => i.skill)}
                 />
               </section>

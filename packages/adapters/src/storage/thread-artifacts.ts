@@ -34,6 +34,7 @@ import { bestEffort, getLogger } from "@rakazo/logging";
 import { resolveBotWorkspacePath } from "../computers/screens/computer-support.js";
 
 export type MaterializedThreadFile = {
+  artifactId?: string;
   name: string;
   mimeType: string;
   size: number;
@@ -165,6 +166,7 @@ function threadFileMetadata(
   row: Pick<Artifact, "id" | "name" | "mimeType" | "size">,
 ): MaterializedThreadFile {
   return {
+    artifactId: row.id,
     name: row.name,
     mimeType: row.mimeType,
     size: row.size,

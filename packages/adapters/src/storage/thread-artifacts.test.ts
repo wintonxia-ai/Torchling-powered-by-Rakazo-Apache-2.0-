@@ -297,6 +297,7 @@ describe("current-turn thread files", () => {
     ["audio/ogg", ".ogg"],
     ["audio/mp4", ".m4a"],
     ["application/pdf", ".pdf"],
+    ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"],
     ["application/zip", ".zip"],
     ["application/vnd.rar", ".rar"],
     ["application/x-7z-compressed", ".7z"],
@@ -367,6 +368,7 @@ describe("current-turn thread files", () => {
       );
       expect(files).toEqual([
         {
+          artifactId: "artifact-1",
           name: `../quarterly report${extension}`,
           mimeType,
           size: 4,
@@ -374,6 +376,10 @@ describe("current-turn thread files", () => {
         },
       ]);
       expect(currentTurnFilesInstruction(files)).toContain(`"attachments/artifact-1${extension}"`);
+      if (extension === ".pdf" || extension === ".xlsx") {
+        expect(currentTurnFilesInstruction(files)).toContain('artifactId="artifact-1"');
+        expect(recentThreadFilesInstruction(files)).toContain('artifactId="artifact-1"');
+      }
     },
   );
 
@@ -432,7 +438,13 @@ describe("current-turn thread files", () => {
       expect.objectContaining({ botId: "bot-1" }),
     );
     expect(files).toEqual([
-      { name: "photo.png", mimeType: "image/png", size: 4, path: "attachments/image-1.png" },
+      {
+        artifactId: "image-1",
+        name: "photo.png",
+        mimeType: "image/png",
+        size: 4,
+        path: "attachments/image-1.png",
+      },
     ]);
   });
 });
@@ -491,6 +503,9 @@ describe("recent thread files", () => {
       expect(writeFile).not.toHaveBeenCalled();
       expect(markWorkspaceDirty).not.toHaveBeenCalled();
       expect(recentThreadFilesInstruction(files)).toContain('"attachments/notes.txt"');
+      for (const render of [recentThreadFilesInstruction, currentTurnFilesInstruction]) {
+        expect(render(files)).toContain('artifactId="notes"');
+      }
     },
   );
 

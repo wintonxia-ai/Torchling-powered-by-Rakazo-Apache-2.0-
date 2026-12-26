@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { flush } from "@rakazo/core/test-async";
+import { deferred, flush } from "@rakazo/core/test-async";
 import { defaultScheduler, notifyManager } from "@tanstack/react-query";
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -68,14 +68,14 @@ afterEach(async () => {
   notifyManager.setScheduler(defaultScheduler);
   vi.unstubAllGlobals();
 });
-async function show(extra: Partial<NativeEvent> = {}) {
+async function show(extra: Partial<NativeEvent> = {}, close = () => {}) {
   await act(async () =>
     root.render(
       <QueryUserProvider value="owner">
         <EventEditor
           event={{ ...event, ...extra }}
           scope={{ uid: "owner", spaceId: "space" }}
-          close={() => {}}
+          close={close}
         />
       </QueryUserProvider>,
     ),
@@ -187,6 +187,45 @@ it("allows only explicit reconciliation for uncertain deliveries", async () => {
   });
 });
 
+it("keeps cancellation above a late invitation result and closes after one confirmed write", async () => {
+  const pending = deferred<Response>(),
+    close = vi.fn();
+  send
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValue(Response.json({ ok: true, cancelled: true, event }));
+  await show({}, close);
+  const toggle = host.querySelector<HTMLButtonElement>('[data-testid="event-reschedule-toggle"]')!;
+  const cancel = host.querySelector<HTMLButtonElement>('[data-testid="event-cancel-btn"]')!;
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(cancel.disabled).toBe(false);
+  await click("邮件邀请与回执");
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  await click("调整时间或取消");
+  await click("取消日程");
+  const confirm = host.querySelector<HTMLButtonElement>(
+    '[data-testid="event-cancel-confirm-btn"]',
+  )!;
+  await act(async () => {
+    pending.resolve(Response.json(record()));
+    await flush();
+  });
+  await waitText("planner@example.invalid");
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(confirm.isConnected).toBe(true);
+  expect(
+    confirm.compareDocumentPosition(host.querySelector("summary")!) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  await click("确认仅取消本地日程");
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  const writes = send.mock.calls.filter(([url]) => String(url).endsWith("/cancel"));
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(String(writes[0]?.[1]?.body))).toMatchObject({
+    eventId: event.id,
+    baseRevision: 1,
+    scope: "single",
+  });
+});
 it("offers reversible two-step cancel confirmation and renders save.error visibly on failure", async () => {
   send.mockResolvedValueOnce(Response.json({ ok: false, error: "版本已冲突" }, { status: 409 }));
   await show();

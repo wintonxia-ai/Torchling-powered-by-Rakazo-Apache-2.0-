@@ -12,10 +12,10 @@ afterEach(() => {
 });
 
 it("presents only local file space tools through Pi and only lists and reads without writes", () => {
-  const names = ["space_list", "space_read", "space_write"];
+  const names = ["space_list", "space_read", "attachment_read", "space_write"];
   expect(partitionTools(spaceTools).listed.map((t) => t.name)).toEqual(names);
   expect(new Set(agentToolDefinitions(spaceTools).keys())).toEqual(new Set(names));
-  expect(names.filter((n) => READ_ONLY_AGENT_TOOLS.has(n))).toEqual(names.slice(0, 2));
+  expect(names.filter((n) => READ_ONLY_AGENT_TOOLS.has(n))).toEqual(names.slice(0, 3));
   expect(JSON.stringify(spaceTools)).not.toMatch(
     /refresh_token|access_token|client_secret|userId|botId/,
   );

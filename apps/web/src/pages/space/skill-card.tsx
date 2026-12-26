@@ -1,17 +1,38 @@
 import { Trans } from "@lingui/react/macro";
 import type { AgentSkillCatalogEntry } from "@rakazo/contracts";
+import { classifySkillDisplay } from "@rakazo/contracts";
 import { catalogText } from "@rakazo/i18n/plugin-catalog";
 import { Badge, Button } from "@rakazo/ui-web";
 import { AvailabilityLabel } from "../../components/integrations/space-availability";
 
-export function SkillSourceBadge({ source }: { source: AgentSkillCatalogEntry["source"] }) {
-  if (source !== "builtin" && source !== "plugin") return null;
+export function SkillSourceBadge({
+  source,
+  id,
+  organization,
+  sourceKind,
+}: {
+  source: AgentSkillCatalogEntry["source"];
+  id?: string;
+  organization?: boolean;
+  sourceKind?: string;
+}) {
+  if (source === "plugin") {
+    return (
+      <Badge
+        variant="secondary"
+        className="rounded-full px-1.5 py-0 text-caption font-normal text-muted-foreground"
+      >
+        <Trans>Plugin</Trans>
+      </Badge>
+    );
+  }
+  const classified = classifySkillDisplay({ id, source, organization, sourceKind });
   return (
     <Badge
       variant="secondary"
       className="rounded-full px-1.5 py-0 text-caption font-normal text-muted-foreground"
     >
-      {source === "builtin" ? <Trans>Built-in</Trans> : <Trans>Plugin</Trans>}
+      {classified.badge}
     </Badge>
   );
 }
@@ -20,10 +41,12 @@ export function SkillCard({
   entry,
   busy,
   openSkill,
+  sourceKind,
 }: {
   entry: AgentSkillCatalogEntry;
   busy: boolean;
   openSkill: (entry: AgentSkillCatalogEntry) => void;
+  sourceKind?: string;
 }) {
   return (
     <Button
@@ -39,11 +62,12 @@ export function SkillCard({
         </span>
         <span className="flex max-w-[52%] items-center gap-2 overflow-hidden text-caption text-muted-foreground">
           <AvailabilityLabel availability={entry.availability} />
-          {entry.organization ? (
-            <Trans>Organization</Trans>
-          ) : (
-            <SkillSourceBadge source={entry.source} />
-          )}
+          <SkillSourceBadge
+            source={entry.source}
+            id={entry.id}
+            organization={entry.organization}
+            sourceKind={sourceKind}
+          />
         </span>
       </span>
       <span className="line-clamp-2 h-10 text-body-sm leading-5 text-muted-foreground" dir="auto">

@@ -737,12 +737,16 @@ function fixture(
   result: { status: number },
   active = true,
   checkEntry?: typeof startPrivateWorkflow.intent.checkEntry,
+  tx?: object,
 ) {
   const query = vi.fn(async () => [{ result }]);
   const app = new Hono();
   mountOrganizationWorkflows(
     app,
-    { $queryRaw: query } as unknown as PrismaClient,
+    {
+      $queryRaw: query,
+      $transaction: (work: (tx: unknown) => Promise<unknown>) => work(tx),
+    } as unknown as PrismaClient,
     origin,
     async () =>
       active
@@ -827,6 +831,95 @@ describe("two-tier workflow API", () => {
       expect(query).not.toHaveBeenCalled();
     },
   );
+  it.each([0, 1, 2])(
+    "requires both space approvals and detects stale updates (%i owned)",
+    async (owned) => {
+      const nodes = samples[1].request.graph.nodes;
+      const receipts: object[] = [];
+      const grants: unknown[][] = [];
+      const workflow: Record<string, unknown> = {
+        auth_version: 1,
+        layout_revision: 1,
+        status: "draft",
+      };
+      // Exercise the actual design, consent and version checks with an in-memory transaction.
+      const tx = {
+        async $queryRawUnsafe(sql: string, ...args: unknown[]) {
+          if (sql.includes("set_config('app.org_id'"))
+            expect(args).toEqual(["enterprise", "employee", "home"]);
+          if (sql.includes("SELECT m.role IN")) return [{ admin: false }];
+          if (sql.includes("SELECT sp.id AS"))
+            return nodes.map((node, n) => ({
+              spaceId: node.spaceId,
+              ownedByMe: n < owned,
+              member: true,
+            }));
+          if (sql.includes("SELECT 'bot' AS kind"))
+            return nodes
+              .filter((n) => n.spaceId === args[0])
+              .map((n) => ({ kind: "bot", id: n.assigneeBotId }));
+          if (sql.includes("SELECT w.*,l.layout_json")) return [workflow];
+          if (sql.includes("SELECT id FROM a_cross_org_workflows")) return [{ id: workflow.id }];
+          if (sql.includes("FROM a_cross_org_space_consents c")) return [...receipts];
+          return [];
+        },
+        async $executeRawUnsafe(sql: string, ...args: unknown[]) {
+          if (sql.includes("INSERT INTO a_cross_org_workflows("))
+            Object.assign(workflow, {
+              id: args[1],
+              canonical_graph_json: JSON.parse(String(args[5])),
+              graph_digest: args[6],
+              involved_space_ids: args[7],
+            });
+          if (sql.includes("INSERT INTO a_cross_org_workflow_layouts"))
+            workflow.layout_json = JSON.parse(String(args[2]));
+          if (sql.includes("INSERT INTO a_cross_org_space_consents"))
+            receipts.push({ space_id: args[2], decision: args[3], valid: true });
+          if (sql.includes("INSERT INTO a_cross_space_edge_grants")) grants.push(args);
+          return 1;
+        },
+      };
+      const { post } = fixture({ status: 200 }, true, undefined, tx);
+      const created = await post(samples[1].request);
+      expect(receipts).toHaveLength(owned);
+      expect(grants).toHaveLength(owned === 2 ? 1 : 0);
+      if (!owned) {
+        expect(created.status).toBe(403);
+        expect(workflow.id).toBeUndefined();
+        return;
+      }
+      expect(created.status).toBe(200);
+      expect(await created.json()).toMatchObject({
+        workflowStatus: owned === 2 ? "active" : "pending_peer",
+        activeGrantCount: grants.length,
+      });
+      if (owned === 2) expect(grants[0]?.slice(5, 7)).toEqual(nodes.map((n) => n.spaceId));
+      const stale = await post({
+        ...samples[1].request,
+        action: "update",
+        flowId: workflow.id,
+        authVersion: 1,
+        layoutRevision: 2,
+      });
+      expect(stale.status).toBe(409);
+      expect(await stale.json()).toMatchObject({
+        code: "STALE_REVISION",
+        message: "流程已变化，请刷新后重试",
+      });
+    },
+  );
+  it("keeps the policy failure code and reason", async () => {
+    const { post } = fixture({ status: 200 }, true, async () => {
+      throw new ClientError("CONFLICT", "规范审查未通过", "REVIEW_UNAVAILABLE");
+    });
+    const res = await post(samples[1].request);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      status: 409,
+      code: "REVIEW_UNAVAILABLE",
+      message: "规范审查未通过",
+    });
+  });
   it("rejects old download IDs and disallows missing credentials on audit", async () => {
     const { app } = fixture({ status: 200 });
     expect((await app.request(`${endpoint}?artifactVersion=1&position=0`)).status).toBe(400);

@@ -233,7 +233,8 @@ it.each(["required_unmet", "denied", "invalidated", "failed"])(
   async (kind) => {
     request.mockResolvedValueOnce(data([plain], [issue(kind)]));
     await renderText("已处理");
-    expect(badge()).toContain("【平台内置】建立 AI 组织");
+    expect(badge()).toContain("建立 AI 组织");
+    expect(badge()).not.toContain("平台内置");
     expect(page.textContent).toContain(warning);
     expect(page.textContent).toContain("技能乙");
     expect(page.textContent).not.toContain("REQUIRED_SKILL_UNREAD");

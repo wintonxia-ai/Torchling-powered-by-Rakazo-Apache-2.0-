@@ -1,6 +1,6 @@
 import type { Actor } from "@rakazo/contracts";
 import { BOT_TEMPLATES, ClientError } from "@rakazo/core";
-import type { AiTeamLifecycle, PrismaClient } from "@rakazo/db";
+import type { AiTeamLifecycle, Pool, PrismaClient } from "@rakazo/db";
 import {
   companyPolicyOrg,
   companyWorkspaceOrg,
@@ -10,11 +10,13 @@ import {
   rebuildEvolution,
   runAsTenant,
 } from "@rakazo/db";
+import { getLogger } from "@rakazo/logging";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { parseJson } from "../../http/http-body.js";
 import { requestBodyLimit } from "../../http/request-body-limit.js";
 import { mountOrganizationConfirmation } from "../stage-a/live/org-confirm.js";
+import { ensureOrganizationGroup } from "../torchling-groups/index.js";
 import { checkTemplate, templateRef } from "../torchling-org/template-source.js";
 
 import {
@@ -158,8 +160,10 @@ export function mountAiOrganizations(
   db: PrismaClient,
   origin: string,
   sessionFor: (r: Request) => Promise<{ actor: Actor; sessionId: string } | null>,
+  groupPool?: Pool,
 ) {
-  if (!companyWorkspaceOrg()) return;
+  const company = companyWorkspaceOrg();
+  if (!company) return;
   const path = "/api/v1/torchling/ai-organizations";
   mountMemberConfirmation(app, db, origin, sessionFor);
   mountOrganizationConfirmation(app, db, origin, sessionFor);
@@ -379,6 +383,34 @@ export function mountAiOrganizations(
           })),
         };
       });
+      if (groupPool && op?.action === "create" && "id" in result && typeof result.id === "string") {
+        // The team has committed. Resolve its real space, including on an idempotent retry.
+        const teamId = result.id;
+        try {
+          const [team] = await runAsTenant(
+            actor,
+            () => db.$queryRaw<
+              { spaceId: string }[]
+            >`SELECT space_id AS "spaceId" FROM torchling_governance.ai_organizations
+             WHERE id=${teamId}::uuid AND org=${company} AND owner_id=${actor.userId}
+              AND request_id=${op.requestId}::uuid AND service_scope='internal'
+              AND archived_at IS NULL AND paused_at IS NULL`,
+          );
+          if (!team) throw new Error("Team unavailable");
+          await ensureOrganizationGroup(
+            groupPool,
+            db,
+            { org: company, spaceId: team.spaceId, userId: actor.userId },
+            teamId,
+            session.sessionId,
+          );
+        } catch (error) {
+          getLogger().warn("ai_organization.default_group_failed", {
+            teamId,
+            reason: error instanceof Error ? error.name : "unknown",
+          });
+        }
+      }
       if ("items" in result && result.items) {
         for (const team of result.items) {
           const [access] = await runAsTenant(

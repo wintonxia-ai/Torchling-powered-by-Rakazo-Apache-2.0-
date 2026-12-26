@@ -11,7 +11,7 @@ import { runtimeProfileReady } from "../../../scripts/stage-a/prod/runtime-profi
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const fromDb = createRequire(join(root, "packages/db/package.json"));
-const planHash = "f75a4aeb6f94901f9846dab24aa03edc23687c3df62ff6cc005167d0a304c553";
+const planHash = "c6ef5e9a72e4a1bee60930b54d399b22f335d7f69a5cbeab85c237ca3cc70cd3";
 const count = 377;
 const cli = "apps/api/dist/cli/migrate-database.js";
 const read = (path) => readFileSync(join(root, path));

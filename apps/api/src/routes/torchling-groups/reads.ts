@@ -1,6 +1,5 @@
-import { GROUP_MEMBER_MAX } from "@rakazo/contracts";
 import type { Bot, Context, Group, Person, Role } from "./model.js";
-import { check, manager, ref } from "./model.js";
+import { botMemberLimit, botMentionLimit, check, manager, ref } from "./model.js";
 import { bots, member } from "./store.js";
 
 type Summary = Group & {
@@ -170,6 +169,7 @@ export async function detail(ctx: Context, g: Group) {
     space: ctx.space,
     group,
     botsPaused: !!g.bots_paused,
+    ...(ctx.aiOrganization ? { botMentionLimit: botMentionLimit(ctx) } : {}),
     members: group.active ? await roster(ctx, g) : [],
     pending: canManage ? await pending(ctx, [g.group_id], false) : [],
     permissions: {
@@ -220,7 +220,7 @@ export async function options(ctx: Context, g: Group) {
         ).rows.map(ref)
       : [];
   const directory = await bots(ctx, g);
-  const full = !open || (await botCount(ctx, g)) >= GROUP_MEMBER_MAX;
+  const full = !open || (await botCount(ctx, g)) >= botMemberLimit(ctx);
   return {
     humans,
     bots: full

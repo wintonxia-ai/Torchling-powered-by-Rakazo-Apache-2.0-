@@ -5,7 +5,7 @@ import type { Pool, PrismaClient } from "@rakazo/db";
 import { recordUsage, runAsTenant } from "@rakazo/db";
 import { bodyCodec } from "./codec.js";
 import type { Context, Group, Identity } from "./model.js";
-import { check, GroupError, manager, requireManagementOpen } from "./model.js";
+import { botMentionLimit, check, GroupError, manager, requireManagementOpen } from "./model.js";
 import { bots, bump, lockGroup, member } from "./store.js";
 
 export type DiscussionRuntime = {
@@ -37,7 +37,7 @@ export async function setPause(ctx: Context, g: Group, paused: boolean) {
 export async function enqueue(ctx: Context, g: Group, message: string, participants: string[]) {
   if (!participants.length) return;
   check(!g.dissolved_at && !g.bots_paused, 403);
-  check(participants.length <= 3, 400);
+  check(participants.length <= botMentionLimit(ctx), 400);
   const { org, spaceId, userId } = ctx;
   const version = g.pause_version ?? "0";
   const rows = await ctx.tx.query<{ pid: string; generation: string }>(

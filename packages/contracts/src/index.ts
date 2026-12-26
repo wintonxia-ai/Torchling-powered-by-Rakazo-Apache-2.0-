@@ -103,6 +103,7 @@ export * from "./rpc/app-contract.js";
 export * from "./runs/runs.js";
 export * from "./settings-scope.js";
 export * from "./skills/agent-skills.js";
+export * from "./skills/skill-display-category.js";
 export * from "./skills/taught-skills.js";
 export type * from "./skills/torchling-skill-center.js";
 export * from "./spaces/groups.js";

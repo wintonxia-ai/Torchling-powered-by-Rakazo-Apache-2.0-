@@ -142,8 +142,10 @@ export function mountOrganizationWorkflows(
           error.status,
         );
       }
-      if (error instanceof ClientError)
-        return c.json({ message: error.message }, error.kind === "FORBIDDEN" ? 403 : 409);
+      if (error instanceof ClientError) {
+        const status = error.kind === "FORBIDDEN" ? 403 : 409;
+        return c.json({ status, code: error.code ?? error.kind, message: error.message }, status);
+      }
       throw error;
     }
   });

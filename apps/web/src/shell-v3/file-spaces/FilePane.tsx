@@ -58,6 +58,7 @@ const actions = {
   move: "移动",
   trash: "移入回收站",
   restore: "恢复",
+  purge: "彻底删除",
   menu: "文件操作",
 };
 type Mode = keyof typeof actions;
@@ -206,7 +207,7 @@ function FileOperation({
   return (
     <TorchlingModal
       title={[actions[mode], visibleLabel(item?.name ?? "")].join(" ")}
-      size={mode === "trash" ? "sm" : "md"}
+      size={mode === "trash" || mode === "purge" ? "sm" : "md"}
       onClose={close}
       busy={busy}
       footer={
@@ -215,8 +216,12 @@ function FileOperation({
             <Button variant="outline" disabled={busy} onClick={close}>
               取消
             </Button>
-            <Button disabled={busy} onClick={() => void save()}>
-              {mode === "trash" ? "确认回收" : "确定"}
+            <Button
+              variant={mode === "purge" ? "destructive" : "default"}
+              disabled={busy}
+              onClick={() => void save()}
+            >
+              {mode === "purge" ? "确认彻底删除" : mode === "trash" ? "确认回收" : "确定"}
             </Button>
           </>
         ) : null
@@ -232,6 +237,12 @@ function FileOperation({
         </div>
       ) : (
         <>
+          {mode === "purge" && (
+            <p className="text-body-sm">
+              {item?.folder && <span className="block">文件夹内的所有内容将一并删除。</span>}
+              彻底删除后无法恢复。
+            </p>
+          )}
           {["rename", "doc", "mkdir"].includes(mode) && (
             <Input
               autoFocus
@@ -429,7 +440,9 @@ function Disk({
   const manage = space.permission === "manage" && view !== "trash";
   const send = <T,>(op: string, data: object) => request<T>(op, { ...fileParams(space), ...data });
   const change = async (op: string, data: object) => {
+    if (op === "purge") setBatchNotice(undefined);
     await send(op, { parent, ...data });
+    if (op === "purge") setBatchNotice({ tone: "success", text: "已彻底删除。" });
     refresh();
   };
   const toggleSelect = (id: string) => {
@@ -759,7 +772,11 @@ function Disk({
                 >
                   大小{sortKey === "size" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
                 </button>
-                <span className="w-24 shrink-0 text-end">操作</span>
+                <span
+                  className={view === "trash" ? "w-40 shrink-0 text-end" : "w-24 shrink-0 text-end"}
+                >
+                  操作
+                </span>
               </div>
             )}
             {sortedRows.map((item) => {
@@ -827,16 +844,27 @@ function Disk({
                       </span>
                     </>
                   )}
-                  <div className={`flex min-h-8 justify-end ${grid ? "mt-2" : "w-24 shrink-0"}`}>
+                  <div
+                    className={`flex min-h-8 flex-wrap justify-end gap-1 ${grid ? "mt-2" : view === "trash" ? "shrink-0 md:w-40" : "w-24 shrink-0"}`}
+                  >
                     {view === "trash" ? (
                       space.permission === "manage" && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => show({ mode: "restore", item })}
-                        >
-                          恢复
-                        </Button>
+                        <>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => show({ mode: "restore", item })}
+                          >
+                            恢复
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => show({ mode: "purge", item })}
+                          >
+                            彻底删除
+                          </Button>
+                        </>
                       )
                     ) : (
                       <>

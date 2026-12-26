@@ -582,10 +582,15 @@ describe("R1-A-01: AI organization cross-bot collaboration tools", () => {
       $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
         const sql = Array.isArray(strings) ? strings.join("?") : String(strings);
         if (sql.includes("FROM public.runs r")) {
+          expect(sql).toContain("a.paused_at IS NULL");
+          expect(sql).not.toMatch(/FOR SHARE OF [\w,]*\b(?:a|am)\b/);
+          expect(sql).toContain("FOR UPDATE OF r FOR SHARE OF m,u,b,s");
           return [{ task: "task-b", message: "msg-b", main: true, ai_org_id: "ai-org-1" }];
         }
         if (sql.includes("FROM torchling_governance.task_delegations")) return [];
         if (sql.includes("JOIN torchling_governance.ai_org_members tm")) {
+          expect(sql).toContain("o.paused_at IS NULL");
+          expect(sql).toMatch(/FOR SHARE OF b$/);
           return [{ space: "space-ai-org" }];
         }
         if (sql.includes("INSERT INTO torchling_governance.task_delegations")) {
@@ -629,6 +634,8 @@ describe("R1-A-01: AI organization cross-bot collaboration tools", () => {
         const sql = Array.isArray(strings) ? strings.join("?") : String(strings);
         if (sql.includes("private_skill_workspaces")) return [];
         if (sql.includes("ai_organizations") && sql.includes("ai_org_members")) {
+          expect(sql).toContain("o.paused_at IS NULL");
+          expect(sql).toMatch(/FOR SHARE OF m,u,s,b,t$/);
           return fourSeatPeers;
         }
         return [{ id: "thread-a" }];

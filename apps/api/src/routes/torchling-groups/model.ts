@@ -1,3 +1,4 @@
+import { GROUP_MEMBER_MAX } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import type { ContentKeyRing, PoolClient } from "@rakazo/db";
 import { z } from "zod";
@@ -134,6 +135,7 @@ export type Identity = { org: string; spaceId: string; userId: string };
 export type Tx = Pick<PoolClient, "query">;
 export type Context = Identity & {
   createScope?: boolean;
+  aiOrganization?: boolean;
   tx: Tx;
   schedule?: (job: DiscussionJob) => void;
   ring: ContentKeyRing | undefined;
@@ -141,6 +143,11 @@ export type Context = Identity & {
   space: Ref;
   key: string;
 };
+const AI_ORGANIZATION_MAX_SEATS = 16;
+export const botMemberLimit = (ctx: Context) =>
+  ctx.aiOrganization ? AI_ORGANIZATION_MAX_SEATS : GROUP_MEMBER_MAX;
+export const botMentionLimit = (ctx: Context) =>
+  ctx.aiOrganization ? AI_ORGANIZATION_MAX_SEATS : 3;
 export const ref = ({ id, name }: Ref): Ref => ({ id, name });
 export const manager = (role: Role | null) => role === "owner" || role === "admin";
 export const ok = { ok: true } as const;

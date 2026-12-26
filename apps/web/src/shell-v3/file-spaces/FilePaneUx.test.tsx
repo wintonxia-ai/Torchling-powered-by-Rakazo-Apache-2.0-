@@ -127,3 +127,62 @@ it("uses middle ellipsis on a 390-wide disk so same-prefix names stay distinct",
   expect(document.querySelector(`[title="${rows[0]!.name}"]`)).toBeTruthy();
   expect(document.querySelector(`[title="${rows[1]!.name}"]`)).toBeTruthy();
 });
+
+function byLabel(label: string) {
+  return Array.from(document.querySelectorAll("button")).find(
+    (button) => button.textContent === label,
+  );
+}
+
+async function trashPane(permission: "manage" | "access", folder = false) {
+  const request = vi.fn().mockResolvedValue({ ok: true });
+  const refresh = vi.fn();
+  await act(async () =>
+    root.render(
+      <FilePane
+        space={{ ...space, permission }}
+        page={{ rows: [{ ...rows[0]!, folder }], folders: [] }}
+        view="trash"
+        parent={null}
+        request={request}
+        open={vi.fn()}
+        refresh={refresh}
+        denied={vi.fn()}
+      />,
+    ),
+  );
+  return { request, refresh };
+}
+
+it("purges only after confirmation and refreshes the trash", async () => {
+  const { request, refresh } = await trashPane("manage", true);
+  expect(byLabel("恢复")).toBeDefined();
+  await act(async () => byLabel("彻底删除")!.click());
+  expect(document.body.textContent).toContain("文件夹内的所有内容将一并删除。彻底删除后无法恢复");
+  expect(request).not.toHaveBeenCalled();
+  await act(async () => byLabel("取消")!.click());
+  expect(request).not.toHaveBeenCalled();
+  await act(async () => byLabel("彻底删除")!.click());
+  await act(async () => byLabel("确认彻底删除")!.click());
+  expect(request).toHaveBeenCalledExactlyOnceWith(
+    "purge",
+    expect.objectContaining({ space: space.id, id: "a" }),
+  );
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(document.body.textContent).toContain("已彻底删除");
+  expect(byLabel("确认彻底删除")).toBeUndefined();
+});
+
+it("keeps the item when purge permission is revoked", async () => {
+  const { request, refresh } = await trashPane("manage");
+  request.mockRejectedValueOnce(Error("无法访问，请核对权限"));
+  await act(async () => byLabel("彻底删除")!.click());
+  await act(async () => byLabel("确认彻底删除")!.click());
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("请核对权限");
+  expect(refresh).not.toHaveBeenCalled();
+});
+
+it("does not expose permanent deletion with read access", async () => {
+  await trashPane("access");
+  expect(byLabel("彻底删除")).toBeUndefined();
+});
