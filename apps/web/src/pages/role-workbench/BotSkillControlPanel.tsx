@@ -306,11 +306,14 @@ export function BotSkillControlPanel({
   space,
   botId,
   hideOrgLink = false,
+  embeddedInWorkbench = false,
 }: {
   space: string;
   botId: string;
   hideOrgLink?: boolean;
+  embeddedInWorkbench?: boolean;
 }) {
+  const hideJump = hideOrgLink || embeddedInWorkbench;
   const { query, mutation } = useManagement<{
     items: Row[];
     projection?: Projection;
@@ -756,7 +759,7 @@ export function BotSkillControlPanel({
         )}
       </details>
 
-      <OrganizationSkills hideOrgLink={hideOrgLink} />
+      <OrganizationSkills hideOrgLink={hideJump} />
       {dialog && (
         <ConfirmDialog
           title={dialogTitle}
@@ -926,7 +929,7 @@ export function BotSkillControlPanel({
                 </label>
                 {!validParams && <p role="alert">请填写有效 JSON 对象</p>}
               </details>
-              <OrganizationSkills hideOrgLink={hideOrgLink} />
+              <OrganizationSkills hideOrgLink={hideJump} />
             </div>
           )}
           {swappingResume && (

@@ -1,12 +1,6 @@
 import { Button, Empty, OptionSelect } from "@rakazo/ui-web";
 import { Suspense } from "react";
-import {
-  Link,
-  MemoryRouter,
-  Navigate,
-  useInRouterContext,
-  useSearchParams,
-} from "react-router-dom";
+import { MemoryRouter, Navigate, useInRouterContext, useSearchParams } from "react-router-dom";
 import { Notice } from "../../../../components/Notice";
 import { PageLoading } from "../../../../components/PageLoading";
 import { lazyComponent } from "../../../../lib/platform/preload-recovery";
@@ -51,10 +45,7 @@ function Panel({ preferredSpace }: Props) {
   if (!team)
     return (
       <Empty role="status">
-        暂无可见的 AI 组织
-        <Link className="underline" to="/w/org/ai-orgs">
-          查看 AI 组织
-        </Link>
+        暂无可见的 AI 组织。请在工作台或组织目录中查看已加入的私人 AI 组织。
       </Empty>
     );
   // Only the validated roster pair may reach the detail query. Never serialize a space key.

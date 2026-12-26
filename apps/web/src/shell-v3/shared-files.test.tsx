@@ -196,3 +196,48 @@ it("cancels an older download when a focus check revokes access", async () => {
   expect(open).not.toHaveBeenCalled();
   expect(host.textContent).not.toContain("目录.pdf");
 });
+
+it("keeps shared private disk links on the private file space UUID", async () => {
+  const { orgModuleLink, sharedPrivateOrgFilesLink } = await import("./file-spaces/client");
+  const files = sharedPrivateOrgFilesLink("priv-disk", "org-space");
+  expect(files).toBe("/w/space/private?disk=priv-disk&orgSpaceId=org-space");
+  expect(orgModuleLink("board", "org-space")).toBe("/w/space/board?spaceId=org-space");
+  expect(orgModuleLink("knowledge", "org-space")).toContain("spaceId=org-space");
+  expect(orgModuleLink("usage", "org-space")).not.toContain("priv-disk");
+  expect(files).not.toContain("spaceId=org-space");
+});
+
+it("detects leftover org disk files from flags or entries rather than used bytes", async () => {
+  const { catalogHasLegacyFiles, pageHasEntries } = await import("./file-spaces/client");
+  const space = {
+    id: "legacy-disk",
+    name: "旧组织盘",
+    kind: "ai-org",
+    permission: "manage" as const,
+    authority: true,
+    owner_access: true,
+    native: "org-space",
+    used: 4096,
+    quota: 8192,
+  };
+  expect(catalogHasLegacyFiles(space)).toBe(false);
+  expect(catalogHasLegacyFiles({ ...space, hasFiles: true })).toBe(true);
+  expect(catalogHasLegacyFiles({ ...space, entryCount: 2 })).toBe(true);
+  expect(pageHasEntries({ rows: [], folders: [] })).toBe(false);
+  expect(
+    pageHasEntries({
+      rows: [
+        {
+          id: "old",
+          name: "历史.txt",
+          parent: null,
+          folder: false,
+          size: 1,
+          media: "text/plain",
+          modified: "",
+        },
+      ],
+      folders: [],
+    }),
+  ).toBe(true);
+});

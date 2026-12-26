@@ -625,9 +625,9 @@ function Directory({
               size="sm"
               variant="outline"
               nativeButton={false}
-              render={<SpaLink to={`/w/messages?spaceId=${encodeURIComponent(team.space)}`} />}
+              render={<SpaLink to={`/app/${team.leader}?spaceId=${team.space}`} />}
             >
-              组织群聊
+              进入工作台
             </Button>
           )}
           {selected === "private" && creation.open && (
@@ -879,7 +879,7 @@ function Directory({
               </span>
               {team && b.kind === "team" && (
                 <Badge variant="outline" className="self-start">
-                  仅本组可见
+                  共用私人盘
                 </Badge>
               )}
               <Link

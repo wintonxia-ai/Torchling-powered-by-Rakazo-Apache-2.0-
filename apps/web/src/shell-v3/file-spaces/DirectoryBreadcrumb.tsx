@@ -13,12 +13,19 @@ export function DirectoryBreadcrumb({
   view,
   q,
   fallbackTitle,
+  sharedPrivate,
 }: {
   active?: Space;
   trail: Folder[];
   view: string;
   q: string;
   fallbackTitle?: string;
+  sharedPrivate?: {
+    fileSpace: Space;
+    orgName: string;
+    orgSpaceId: string;
+    history?: boolean;
+  };
 }) {
   const narrow = useMedia("(max-width: 767px)");
   const navRef = useRef<HTMLElement>(null);
@@ -55,15 +62,60 @@ export function DirectoryBreadcrumb({
       >
         {active ? (
           <>
-            <Link
-              ref={trail.length === 0 && !view && !q ? currentRef : undefined}
-              className={`${crumbLink} font-medium ${narrow ? "max-w-[5.75rem]" : ""}`}
-              to={spaceLink(active)}
-              title={active.name}
-              aria-current={trail.length === 0 && !view && !q ? "page" : undefined}
-            >
-              <span className="truncate">{active.name}</span>
-            </Link>
+            {sharedPrivate ? (
+              <>
+                <Link
+                  className={`${crumbLink} font-medium ${narrow ? "max-w-[5.75rem]" : ""}`}
+                  to={spaceLink(sharedPrivate.fileSpace)}
+                  title="我的私人空间"
+                >
+                  <span className="truncate">我的私人空间</span>
+                </Link>
+                <span className="inline-flex shrink-0 items-center gap-0.5">
+                  <span aria-hidden="true" className="text-muted-foreground">
+                    /
+                  </span>
+                  <Link
+                    className={crumbLink}
+                    to={`/w/space/private?disk=${encodeURIComponent(sharedPrivate.fileSpace.id)}&orgSpaceId=${encodeURIComponent(sharedPrivate.orgSpaceId)}`}
+                    title="私人 AI 组织专区"
+                  >
+                    私人 AI 组织专区
+                  </Link>
+                </span>
+                <span className="inline-flex shrink-0 items-center gap-0.5">
+                  <span aria-hidden="true" className="text-muted-foreground">
+                    /
+                  </span>
+                  <Link
+                    ref={trail.length === 0 && !view && !q ? currentRef : undefined}
+                    className={`${crumbLink} font-medium`}
+                    to={`/w/space/private?disk=${encodeURIComponent(sharedPrivate.fileSpace.id)}&orgSpaceId=${encodeURIComponent(sharedPrivate.orgSpaceId)}`}
+                    title={sharedPrivate.orgName}
+                    aria-current={trail.length === 0 && !view && !q ? "page" : undefined}
+                  >
+                    <span className="truncate">
+                      {sharedPrivate.history
+                        ? `${sharedPrivate.orgName}（历史只读）`
+                        : sharedPrivate.orgName}
+                    </span>
+                  </Link>
+                </span>
+                <span className="ms-1 shrink-0 text-label text-muted-foreground">
+                  🔗 共用私人盘
+                </span>
+              </>
+            ) : (
+              <Link
+                ref={trail.length === 0 && !view && !q ? currentRef : undefined}
+                className={`${crumbLink} font-medium ${narrow ? "max-w-[5.75rem]" : ""}`}
+                to={spaceLink(active)}
+                title={active.name}
+                aria-current={trail.length === 0 && !view && !q ? "page" : undefined}
+              >
+                <span className="truncate">{active.name}</span>
+              </Link>
+            )}
             {hiddenTrail.length > 0 && (
               <span className="inline-flex shrink-0 items-center gap-0.5">
                 <span aria-hidden="true" className="text-muted-foreground">
@@ -93,7 +145,11 @@ export function DirectoryBreadcrumb({
                     className={`${crumbLink} ${
                       narrow ? (isCurrent ? "max-w-[8rem]" : "max-w-[6.25rem]") : ""
                     }`}
-                    to={spaceLink(active, folder.id)}
+                    to={
+                      sharedPrivate
+                        ? `${spaceLink(active, folder.id)}${spaceLink(active, folder.id).includes("?") ? "&" : "?"}orgSpaceId=${encodeURIComponent(sharedPrivate.orgSpaceId)}${sharedPrivate.history ? "&history=1" : ""}`
+                        : spaceLink(active, folder.id)
+                    }
                     title={folder.name}
                     aria-current={isCurrent ? "page" : undefined}
                   >
@@ -144,7 +200,11 @@ export function DirectoryBreadcrumb({
               )}
               <Link
                 className="inline-flex max-w-[12rem] items-center truncate rounded-md bg-muted/60 px-2 py-1 text-label hover:bg-muted"
-                to={spaceLink(active, folder.id)}
+                to={
+                  sharedPrivate
+                    ? `${spaceLink(active, folder.id)}${spaceLink(active, folder.id).includes("?") ? "&" : "?"}orgSpaceId=${encodeURIComponent(sharedPrivate.orgSpaceId)}${sharedPrivate.history ? "&history=1" : ""}`
+                    : spaceLink(active, folder.id)
+                }
                 title={folder.name}
                 onClick={() => setExpanded(false)}
               >

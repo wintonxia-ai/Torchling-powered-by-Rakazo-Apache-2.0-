@@ -22,6 +22,12 @@ export type Space = {
   native: string | null;
   used: number;
   quota: number;
+  // Optional backend flags for leftover ai-org disks. Never infer history from `used`.
+  legacyFiles?: boolean;
+  historical?: boolean;
+  hasFiles?: boolean;
+  readonlyLegacy?: boolean;
+  entryCount?: number;
 };
 export type Directory = {
   configuredProjects?: string[];
@@ -46,8 +52,15 @@ export function client(signal: AbortSignal, spaceId?: string | null): RequestFil
     });
     if (!response.ok) {
       if (response.status === 401) recheckSessionOnUnauthorized(401);
-      const error = await response.json().catch(() => ({ error: "请求未完成" }));
-      throw Error(error?.error ?? error?.code ?? "请求未完成");
+      const payload = (await response.json().catch(() => ({ error: "请求未完成" }))) as {
+        error?: string;
+        code?: string;
+      };
+      const failure = Object.assign(Error(payload?.error ?? payload?.code ?? "请求未完成"), {
+        status: response.status,
+        code: payload?.code,
+      });
+      throw failure;
     }
     const value =
       op === "read" || op === "thumbnail" ? await response.blob() : await response.json();
@@ -74,6 +87,48 @@ export function ancestors(folders: Folder[], id: string | null) {
   return trail;
 }
 export const fileParams = (space: Space) => ({ space: space.id });
+export const physicalSpaceKinds = ["company", "project", "private"] as const;
+export const catalogSpaceKinds = ["company", "project", "private", "ai-org"] as const;
+export const privateOrgTabs = [
+  ["files", "微盘文件"],
+  ["board", "看板"],
+  ["knowledge", "知识库记忆"],
+  ["usage", "预算用量"],
+] as const;
+export function privateFileSpace(spaces: readonly Space[]) {
+  return spaces.find((space) => space.kind === "private");
+}
+export function aiOrgDisks(spaces: readonly Space[]) {
+  return spaces.filter((space) => space.kind === "ai-org");
+}
+export function catalogHasLegacyFiles(space: Space) {
+  return (
+    space.legacyFiles === true ||
+    space.historical === true ||
+    space.hasFiles === true ||
+    space.readonlyLegacy === true ||
+    (typeof space.entryCount === "number" && space.entryCount > 0)
+  );
+}
+export function pageHasEntries(page?: Pick<Page, "rows" | "folders"> | null) {
+  return Boolean(page && (page.rows.length > 0 || page.folders.length > 0));
+}
+export function sharedPrivateOrgFilesLink(fileSpaceId: string, orgSpaceId: string) {
+  const params = new URLSearchParams();
+  params.set("disk", fileSpaceId);
+  params.set("orgSpaceId", orgSpaceId);
+  return `/w/space/private?${params}`;
+}
+export function orgModuleLink(tab: "board" | "knowledge" | "usage", orgSpaceId: string) {
+  return `/w/space/${tab}?spaceId=${encodeURIComponent(orgSpaceId)}`;
+}
+export function legacyAiOrgHistoryLink(diskId: string, orgSpaceId?: string | null) {
+  const params = new URLSearchParams();
+  params.set("disk", diskId);
+  params.set("history", "1");
+  if (orgSpaceId) params.set("orgSpaceId", orgSpaceId);
+  return `/w/space/ai-org?${params}`;
+}
 export function spaceLink(
   space: Pick<Space, "id" | "kind">,
   parent?: string | null,

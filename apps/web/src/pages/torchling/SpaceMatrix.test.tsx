@@ -186,7 +186,7 @@ it("keeps the tree on member tabs, including the narrow-screen control, without 
   await render("all");
   const tree = () => container.querySelector('[aria-label="空间范围"]');
   const group = () =>
-    container.querySelector<HTMLButtonElement>('button[aria-label="我的空间 子项"]')!;
+    container.querySelector<HTMLButtonElement>('button[aria-label="我的私人空间 子项"]')!;
   const initial = tree();
   await act(async () => group().click());
   request.mockClear();
@@ -202,7 +202,7 @@ it("keeps the tree on member tabs, including the narrow-screen control, without 
   data = { ...data, uid: "other" };
   await render("workspaces");
   expect(tree()).not.toBe(initial);
-  expect(container.textContent).not.toContain("私人空间");
+  expect(container.textContent?.replaceAll("我的私人空间", "")).not.toContain("私人空间");
   expect(container.textContent).toContain("微盘目录读取失败");
 });
 it.each([

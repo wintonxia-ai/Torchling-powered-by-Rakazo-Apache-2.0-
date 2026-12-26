@@ -36,11 +36,20 @@ import type {
   Space,
 } from "./file-spaces/client";
 import {
+  aiOrgDisks,
   ancestors,
+  catalogHasLegacyFiles,
+  catalogSpaceKinds,
   client,
   failure,
   fileParams,
   formatSize,
+  legacyAiOrgHistoryLink,
+  orgModuleLink,
+  pageHasEntries,
+  privateFileSpace,
+  privateOrgTabs,
+  sharedPrivateOrgFilesLink,
   spaceLink,
 } from "./file-spaces/client";
 import { DirectoryBreadcrumb } from "./file-spaces/DirectoryBreadcrumb";
@@ -58,10 +67,9 @@ import {
 import { useWorkspace } from "./workspace-context";
 
 const groups = [
-  ["company", "企业公共空间", Building2],
-  ["project", "项目公共空间", Briefcase],
-  ["private", "我的空间", UserRound],
-  ["ai-org", "AI 组织空间", Network],
+  ["company", "企业公共空间", Building2, "🔒 全员"],
+  ["project", "项目公共空间", Briefcase, "🔒 项目成员"],
+  ["private", "我的私人空间", UserRound, "🔒 仅本人"],
 ] as const;
 const link =
   "flex min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-body-sm hover:bg-muted aria-[current=page]:bg-secondary";
@@ -127,6 +135,8 @@ function Navigation({
   request: RequestFiles;
 }) {
   const { data: workspace, activeSpaceId } = useWorkspace();
+  const orgs = workspace.spaces.filter((space) => space.kind === "ai-organization");
+  const privateDisk = privateFileSpace(data.spaces);
   const unavailable = !data.org
     ? []
     : workspace.spaces.filter(
@@ -152,6 +162,7 @@ function Navigation({
     [key],
   );
   const [destination] = useSearchParams();
+  const selectedOrg = destination.get("orgSpaceId");
   const { pathname, search: locationSearch } = useLocation();
   const members = view === "workspaces";
   useEffect(() => {
@@ -297,10 +308,13 @@ function Navigation({
             <Clock className="size-4" />
             最近查看
           </Link>
-          {groups.map(([kind, title, Icon]) => {
+          {groups.map(([kind, title, Icon, badge]) => {
             const list = data.spaces.filter((s) => s.kind === kind);
             return (
-              <div key={kind} className="my-1">
+              <div
+                key={kind}
+                className="my-1 rounded-lg border border-solid border-border/70 bg-muted/20 p-0.5"
+              >
                 <div className="flex items-center">
                   {arrow(kind, title)}
                   <Link
@@ -310,6 +324,7 @@ function Navigation({
                     <Icon className="size-4" />
                     {title}
                   </Link>
+                  <span className="shrink-0 px-1 text-label text-muted-foreground">{badge}</span>
                   {kind === "company" && data.createCompany && (
                     <Button variant="ghost" size="sm" aria-label="新建企业共享盘" onClick={create}>
                       <Plus />
@@ -336,6 +351,28 @@ function Navigation({
                       space.id === active?.id ? folders : (extra[space.id] ?? []),
                     ),
                   )}
+                {kind === "private" && expanded.has(kind) && privateDisk && (
+                  <section
+                    className="ms-2 mt-1 rounded-lg border border-dashed border-border/70 p-1"
+                    aria-label="私人 AI 组织专区"
+                  >
+                    <div className="flex flex-wrap items-center gap-1 px-1 py-1 text-label text-muted-foreground">
+                      <span>┈ 私人 AI 组织专区</span>
+                      <span>🔗 共用私人盘</span>
+                    </div>
+                    {orgs.map((org) => (
+                      <Link
+                        key={org.id}
+                        className={link + " ms-2"}
+                        aria-current={selectedOrg === org.id ? "page" : undefined}
+                        to={sharedPrivateOrgFilesLink(privateDisk.id, org.id)}
+                      >
+                        <Network className="size-4 shrink-0" />
+                        <span className="truncate">{org.name}</span>
+                      </Link>
+                    ))}
+                  </section>
+                )}
               </div>
             );
           })}
@@ -391,6 +428,8 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
   const parent = params.get("folder");
   const q = params.get("q") ?? "";
   const documentId = params.get("documentId");
+  const orgSpaceId = params.get("orgSpaceId");
+  const historyView = params.get("history") === "1";
   const members = scope === "workspaces";
   const view = scope === "recent" || scope === "trash" ? scope : "";
   const target = JSON.stringify([
@@ -400,6 +439,8 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
     native,
     parent,
     q,
+    orgSpaceId,
+    historyView,
   ]);
   const abort = useRef(new AbortController());
   const request = useCallback<RequestFiles>(
@@ -407,6 +448,7 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
     [],
   );
   const [catalog, setCatalog] = useState<Directory>();
+  const [legacyDisks, setLegacyDisks] = useState<Space[]>([]);
   const [state, set] = useState<{ target: string; active?: Space; page?: Page }>();
   const [error, fail] = useState("");
   const [modal, show] = useState("");
@@ -417,11 +459,13 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
   const refresh = useCallback(() => {
     show("");
     queryClient.removeQueries({ queryKey: ["torchling", "disk-list", uid] });
+    queryClient.removeQueries({ queryKey: ["torchling", "legacy-ai-org-entries", uid] });
     bump((i) => i + 1);
   }, [uid]);
   const hardRefresh = useCallback(() => {
     show("");
     queryClient.removeQueries({ queryKey: ["torchling", "disk-list", uid] });
+    queryClient.removeQueries({ queryKey: ["torchling", "legacy-ai-org-entries", uid] });
     prevTargetRef.current = null;
     set(undefined);
     bump((i) => i + 1);
@@ -446,7 +490,7 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
         throw Error("账号已变化，请刷新");
       }
       data.spaces = data.spaces
-        .filter((s) => groups.some(([kind]) => kind === s.kind))
+        .filter((s) => catalogSpaceKinds.includes(s.kind as (typeof catalogSpaceKinds)[number]))
         .map((s) => ({
           ...s,
           name: workspace.spaces.find((w) => w.id === s.native)?.name ?? s.name,
@@ -454,22 +498,84 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
       directoryReady = true;
       if (members) {
         setCatalog(data);
+        setLegacyDisks([]);
         return;
       }
-      const active = data.spaces.find((s) =>
-        disk
-          ? s.id === disk
-          : native
-            ? s.native === decodeURIComponent(native)
-            : s.kind === (scope === "all" || view ? "private" : scope),
-      );
+      const decodedNative = native ? decodeURIComponent(native) : "";
+      const diskSpace = disk ? data.spaces.find((s) => s.id === disk) : undefined;
+      const orgs = workspace.spaces.filter((s) => s.kind === "ai-organization");
+      const resolvedOrg =
+        orgs.find((s) => s.id === orgSpaceId) ??
+        orgs.find((s) => s.id === decodedNative) ??
+        (diskSpace?.kind === "ai-org" ? orgs.find((s) => s.id === diskSpace.native) : undefined) ??
+        (scope === "ai-org" && !disk ? orgs[0] : undefined);
+      const sharedDisk = privateFileSpace(data.spaces);
+      const legacyDeepLink =
+        diskSpace?.kind === "ai-org" && (historyView || Boolean(parent) || Boolean(documentId));
+      const active =
+        legacyDeepLink && diskSpace
+          ? { ...diskSpace, permission: "access" as const }
+          : resolvedOrg && sharedDisk && !view
+            ? sharedDisk
+            : data.spaces.find((s) =>
+                disk && diskSpace?.kind !== "ai-org"
+                  ? s.id === disk
+                  : native && !resolvedOrg
+                    ? s.native === decodedNative && s.kind !== "ai-org"
+                    : s.kind ===
+                      (scope === "all" || scope === "ai-org" || view ? "private" : scope),
+              );
       if (view && disk !== null && (!disk || !active)) {
         if (slotActive) navigate("/w/space/board", { replace: true });
         return;
       }
       setCatalog(data);
+      const probeOrgLegacy = async () => {
+        if (!resolvedOrg) {
+          setLegacyDisks([]);
+          return;
+        }
+        const leftover = aiOrgDisks(data.spaces).find((item) => item.native === resolvedOrg.id);
+        if (!leftover) {
+          setLegacyDisks([]);
+          return;
+        }
+        if (catalogHasLegacyFiles(leftover)) {
+          setLegacyDisks([leftover]);
+          return;
+        }
+        const cacheable = access.uid === uid && !access.blocked;
+        const queryKey = [
+          "torchling",
+          "legacy-ai-org-entries",
+          uid,
+          leftover.id,
+          data.org,
+          navigationKey(uid, leftover.id),
+        ];
+        try {
+          const listed = cacheable
+            ? await queryClient.fetchQuery({
+                ...authorizedList,
+                queryKey,
+                queryFn: ({ signal }) =>
+                  client(signal)<Page>("list", { ...fileParams(leftover), view: "normal" }),
+              })
+            : await client(controller.signal)<Page>("list", {
+                ...fileParams(leftover),
+                view: "normal",
+              });
+          controller.signal.throwIfAborted();
+          if (epoch !== navigationAccess().sessionEpoch) return;
+          setLegacyDisks(pageHasEntries(listed) ? [leftover] : []);
+        } catch {
+          if (controller.signal.aborted) return;
+          setLegacyDisks([]);
+        }
+      };
       if (!active) {
         set({ target });
+        await probeOrgLegacy();
         return;
       }
       // Only an independently verified catalog can unlock cached rows. Include disk
@@ -509,6 +615,7 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
       if (epoch !== navigationAccess().sessionEpoch) return;
       setRefreshing(false);
       set({ target, active, page });
+      await probeOrgLegacy();
     };
     fail("");
     show("");
@@ -527,6 +634,8 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
           setCatalog(undefined);
           set(undefined);
           queryClient.removeQueries({ queryKey: ["torchling", "disk-list", uid] });
+          queryClient.removeQueries({ queryKey: ["torchling", "legacy-ai-org-entries", uid] });
+          setLegacyDisks([]);
         }
         fail(failure(e));
       }
@@ -546,8 +655,20 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
     workspace.spaces,
     navigate,
     slotActive,
+    orgSpaceId,
+    historyView,
   ]);
   const data = catalog ?? { uid, org: "", spaces: [], createCompany: false };
+  const decodedNative = native ? decodeURIComponent(native) : "";
+  const diskSpace = disk ? data.spaces.find((s) => s.id === disk) : undefined;
+  const orgSpaces = workspace.spaces.filter((s) => s.kind === "ai-organization");
+  const resolvedOrg =
+    orgSpaces.find((s) => s.id === orgSpaceId) ??
+    orgSpaces.find((s) => s.id === decodedNative) ??
+    (diskSpace?.kind === "ai-org" ? orgSpaces.find((s) => s.id === diskSpace.native) : undefined) ??
+    (scope === "ai-org" && !disk ? orgSpaces[0] : undefined);
+  const sharedDisk = privateFileSpace(data.spaces);
+  const orgLegacy = resolvedOrg ? legacyDisks.filter((item) => item.native === resolvedOrg.id) : [];
   const unconfigured =
     scope === "project" &&
     native &&
@@ -638,12 +759,25 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
                 trail={trail}
                 view={view}
                 q={q}
-                fallbackTitle={groups.find((g) => g[0] === scope)?.[1]}
+                fallbackTitle={
+                  groups.find((g) => g[0] === scope)?.[1] ??
+                  (scope === "ai-org" ? "私人 AI 组织专区" : undefined)
+                }
+                sharedPrivate={
+                  resolvedOrg && sharedDisk
+                    ? {
+                        fileSpace: sharedDisk,
+                        orgName: resolvedOrg.name,
+                        orgSpaceId: resolvedOrg.id,
+                        history: historyView || active?.kind === "ai-org",
+                      }
+                    : undefined
+                }
               />
               {active?.permission === "access" && (
                 <span className="text-label text-muted-foreground">只读</span>
               )}
-              {active?.authority && (
+              {active?.authority && active.kind !== "ai-org" && (
                 <Button variant="outline" size="sm" onClick={() => show("空间权限")}>
                   <UsersRound />
                   空间权限
@@ -659,27 +793,41 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
               </Button>
             </div>
             {error && !modal && <p role="alert">{error}</p>}
-            {active?.kind === "ai-org" && (
-              <nav className="flex flex-wrap gap-2 border-b px-4 py-2">
-                <Link className={link + " bg-secondary"} to={spaceLink(active)}>
-                  组织微盘
-                </Link>
-                {(
-                  [
-                    ["board", "看板"],
-                    ["knowledge", "知识库"],
-                    ["usage", "预算"],
-                  ] as const
-                ).map(([path, label]) => (
-                  <Link
-                    key={path}
-                    className={link}
-                    to={"/w/space/" + path + "?spaceId=" + encodeURIComponent(active.native ?? "")}
-                  >
-                    {label}
-                  </Link>
-                ))}
+            {resolvedOrg && sharedDisk && (
+              <nav
+                aria-label="私人 AI 组织模块"
+                className="flex flex-wrap gap-2 border-b px-4 py-2"
+              >
+                {privateOrgTabs.map(([id, label]) => {
+                  const to =
+                    id === "files"
+                      ? sharedPrivateOrgFilesLink(sharedDisk.id, resolvedOrg.id)
+                      : orgModuleLink(id, resolvedOrg.id);
+                  return (
+                    <Link
+                      key={id}
+                      className={link + (id === "files" && !historyView ? " bg-secondary" : "")}
+                      to={to}
+                      aria-current={id === "files" && !historyView ? "page" : undefined}
+                      data-file-space-id={id === "files" ? sharedDisk.id : undefined}
+                      data-org-space-id={id === "files" ? undefined : resolvedOrg.id}
+                    >
+                      {label}
+                    </Link>
+                  );
+                })}
               </nav>
+            )}
+            {resolvedOrg && orgLegacy[0] && !historyView && (
+              <p className="border-b px-4 py-2 text-body-sm text-muted-foreground">
+                检测到历史组织盘文件（只读），新文件已统一存入我的私人空间。
+                <Link
+                  className="ms-2 underline"
+                  to={legacyAiOrgHistoryLink(orgLegacy[0].id, resolvedOrg.id)}
+                >
+                  只读回查
+                </Link>
+              </p>
             )}
             {active &&
             page &&
@@ -700,8 +848,24 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
                 view={view}
                 refresh={refresh}
                 denied={hardRefresh}
-                open={(id) => navigate(spaceLink(active, id))}
-                clearSearch={() => navigate(spaceLink(active, parent, view))}
+                open={(id) =>
+                  navigate(
+                    historyView && resolvedOrg
+                      ? `${spaceLink(active, id)}&history=1&orgSpaceId=${encodeURIComponent(resolvedOrg.id)}`
+                      : resolvedOrg && sharedDisk && active.kind === "private"
+                        ? `${spaceLink(active, id)}&orgSpaceId=${encodeURIComponent(resolvedOrg.id)}`
+                        : spaceLink(active, id),
+                  )
+                }
+                clearSearch={() =>
+                  navigate(
+                    historyView && resolvedOrg
+                      ? `${spaceLink(active, parent, view)}&history=1&orgSpaceId=${encodeURIComponent(resolvedOrg.id)}`
+                      : resolvedOrg && sharedDisk && active.kind === "private"
+                        ? `${spaceLink(active, parent, view)}&orgSpaceId=${encodeURIComponent(resolvedOrg.id)}`
+                        : spaceLink(active, parent, view),
+                  )
+                }
                 documentId={documentId}
               />
             ) : disk || documentId ? (
