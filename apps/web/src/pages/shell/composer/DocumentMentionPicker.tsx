@@ -2,6 +2,7 @@ import { Button, FieldError, Input } from "@rakazo/ui-web";
 import { FileText } from "lucide-react";
 import type { ReactNode } from "react";
 import { memo, useRef, useState } from "react";
+import { SpaLink } from "../../../components/SpaLink";
 import { DocumentMentionAction } from "../../../stage-a/live/Experience";
 import type { Choice, DocumentTarget } from "./document-mentions";
 import { documentText } from "./document-mentions";
@@ -99,9 +100,9 @@ export const DocumentMentionPicker = memo(function DocumentMentionPicker({
         <p role="status">正在核对文档权限…</p>
       ) : !data?.hasAccess ? (
         data?.grant ? (
-          <a className="text-action-fill" href={data.grant}>
+          <SpaLink className="text-action-fill" to={data.grant}>
             去授予微盘读取权限
-          </a>
+          </SpaLink>
         ) : (
           <p role="status">暂无读取权限，请联系微盘负责人。</p>
         )

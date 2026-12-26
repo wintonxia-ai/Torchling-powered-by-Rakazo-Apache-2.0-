@@ -345,13 +345,8 @@ function Frame() {
             {denied ? (
               <Forbidden />
             ) : (
-              <ActiveSpace
-                key={JSON.stringify([
-                  data.uid,
-                  section === "workbench" ? "workbench" : activeSpaceId,
-                ])}
-              >
-                <ErrorBoundary key={route} fallback={<SectionLoadFailed />}>
+              <ActiveSpace key={data.uid}>
+                <ErrorBoundary resetKey={route} fallback={<SectionLoadFailed />}>
                   <Suspense
                     fallback={
                       <PageLoading screen={section === "workbench" ? "workbench" : undefined} />

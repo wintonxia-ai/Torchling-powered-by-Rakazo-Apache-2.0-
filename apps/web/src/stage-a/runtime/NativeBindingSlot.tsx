@@ -1,5 +1,6 @@
 import { Button } from "@rakazo/ui-web";
 import { createContext, useContext, useState } from "react";
+import { SpaLink } from "../../components/SpaLink";
 import { AgentConfigPanel } from "./AgentConfigPanel";
 import { BindingAction, BotSummary } from "./BotBindingSection";
 import type { Center } from "./harness-api";
@@ -91,9 +92,12 @@ function Single({ botId, center }: { botId: string; center: Center }) {
             {editing ? "收起配置" : "选择电脑"}
           </Button>
         ) : (
-          <a className="inline-flex min-h-9 items-center underline" href="/w/capability/harness">
+          <SpaLink
+            className="inline-flex min-h-9 items-center underline"
+            to="/w/capability/harness"
+          >
             前往「连接电脑与选择本地工具」
-          </a>
+          </SpaLink>
         ))}
       {editing && selected && (
         <fieldset disabled={submitting} className="min-w-0 space-y-3">

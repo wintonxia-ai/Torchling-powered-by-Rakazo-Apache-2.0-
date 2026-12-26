@@ -20,6 +20,7 @@ import type { CSSProperties, KeyboardEvent, ReactNode, RefObject } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Notice } from "../../../components/Notice";
+import { SpaLink } from "../../../components/SpaLink";
 import { PersonalDemonstration } from "../../../components/teach/TeachComputerOverlay";
 import { attachmentPickerAccept } from "../../../lib/composer/attachment-picker-accept";
 import { runsOnUserMachine } from "../../../lib/computers/computer-sandbox";
@@ -680,12 +681,12 @@ function useActiveBar({
             <CheckCircle2 size={16} className="text-tone-jade" />
             {notice}
             {goalId && data?.spaceId && (
-              <a
+              <SpaLink
                 className="shrink-0 text-action-fill"
-                href={`/w/tasks/goals?${new URLSearchParams({ spaceId: data.spaceId, goalId })}`}
+                to={`/w/tasks/goals?${new URLSearchParams({ spaceId: data.spaceId, goalId })}`}
               >
                 查看目标
-              </a>
+              </SpaLink>
             )}
             <Button
               type="button"

@@ -16,6 +16,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Notice } from "../../../components/Notice";
+import { SpaLink } from "../../../components/SpaLink";
 import { useQueryUserId, useSave } from "../../../lib/query/query";
 import { Identity } from "../ConversationPanel";
 import type { PrepareResponse } from "./api";
@@ -389,8 +390,8 @@ function LeaderEntries({
             ) : (
               <p>{t`新任期暂无消息`}</p>
             )}
-            <a
-              href={newOwnerPath}
+            <SpaLink
+              to={newOwnerPath}
               className={buttonVariants({
                 variant: "secondary",
                 size: "sm",
@@ -398,7 +399,7 @@ function LeaderEntries({
               })}
             >
               {t`进入新负责人会话`}
-            </a>
+            </SpaLink>
           </>
         )}
       </CardContent>

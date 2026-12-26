@@ -16,14 +16,38 @@ import { lazyComponent } from "../lib/platform/preload-recovery";
 type ErrorBoundaryProps = {
   children: ReactNode;
   fallback: ReactNode;
+  /** Clears a captured failure when this value changes; healthy subtrees stay mounted. */
+  resetKey?: string | number | null;
+};
+
+type ErrorBoundaryState = {
+  failed: boolean;
+  failedKey?: string | number | null;
 };
 
 /** Keeps a render failure (or a lazy chunk that failed to load) inside its subtree. */
-export class ErrorBoundary extends Component<ErrorBoundaryProps, { failed: boolean }> {
-  override state = { failed: false };
+export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  constructor(props: ErrorBoundaryProps) {
+    super(props);
+    // Seed failedKey from props so the first mount does not setState while a child suspends.
+    this.state = { failed: false, failedKey: props.resetKey };
+  }
 
-  static getDerivedStateFromError() {
+  static getDerivedStateFromError(): Partial<ErrorBoundaryState> {
     return { failed: true };
+  }
+
+  static getDerivedStateFromProps(
+    props: ErrorBoundaryProps,
+    state: ErrorBoundaryState,
+  ): Partial<ErrorBoundaryState> | null {
+    if (!state.failed) {
+      return state.failedKey !== props.resetKey ? { failedKey: props.resetKey } : null;
+    }
+    if (props.resetKey !== state.failedKey) {
+      return { failed: false, failedKey: props.resetKey };
+    }
+    return null;
   }
 
   override componentDidCatch(error: Error) {

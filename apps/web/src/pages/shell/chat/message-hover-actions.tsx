@@ -29,6 +29,7 @@ import {
 import { useRef, useState } from "react";
 import { IconTooltip } from "../../../components/IconTooltip";
 import { MessageHoverMetadata } from "../../../components/messages/MessageHoverMetadata";
+import { useSpaNavigate } from "../../../components/SpaLink";
 import { isPendingSendMessage } from "../../../lib/composer/pending-send";
 import { selectedSpaceId } from "../../../lib/query/rpc";
 import { useBoundSpaceId } from "../../../lib/query/space-rpc";
@@ -60,6 +61,7 @@ export function MessageHoverActions({
   speech?: { speaking: boolean; disabled: boolean; onSpeak: () => void };
 }) {
   const { t } = useLingui();
+  const navigate = useSpaNavigate();
   const boundSpace = useBoundSpaceId();
   const spaceId = boundSpace === undefined ? selectedSpaceId() : boundSpace;
   const { pathname, search } = window.location;
@@ -210,7 +212,7 @@ export function MessageHoverActions({
                       threadId: message.threadId,
                       messageId: message.id,
                     });
-                    window.location.assign(`/w/tasks/list?${params}`);
+                    navigate(`/w/tasks/list?${params}`);
                   }}
                 >
                   转为任务

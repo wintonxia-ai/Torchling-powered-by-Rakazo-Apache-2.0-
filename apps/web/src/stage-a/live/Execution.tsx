@@ -1,5 +1,6 @@
 import { useContext } from "react";
 import { z } from "zod";
+import { SpaLink } from "../../components/SpaLink";
 import { useWorkspaceHome } from "../../shell-v3/workspace-context";
 import { useHarnessCenter } from "../runtime/harness-api";
 import { chain, status } from "../runtime/harness-schemas";
@@ -59,12 +60,12 @@ function BoundPreview({ botId }: { botId: string }) {
       {!ready && !center.busy && (
         <p>
           可先创建工作单，完成后手动提交验收。
-          <a
+          <SpaLink
             className="inline-flex min-h-9 items-center underline focus-visible:outline-2 focus-visible:outline-foreground"
-            href="/w/capability/harness"
+            to="/w/capability/harness"
           >
             配置执行端
-          </a>
+          </SpaLink>
         </p>
       )}
     </section>

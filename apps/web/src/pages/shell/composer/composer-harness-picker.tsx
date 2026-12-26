@@ -13,6 +13,7 @@ import {
 } from "@rakazo/ui-web";
 import { Check, ChevronDown, Monitor, RefreshCw } from "lucide-react";
 import { useState } from "react";
+import { SpaLink } from "../../../components/SpaLink";
 import { useSave } from "../../../lib/query/query";
 import { BindingAction } from "../../../stage-a/runtime/BotBindingSection";
 import type { Center } from "../../../stage-a/runtime/harness-api";
@@ -346,12 +347,12 @@ function Options({
         )}
       </fieldset>
       <div className="flex flex-wrap items-start justify-between gap-2 border-t pt-3">
-        <a
+        <SpaLink
           className="py-1 text-muted-foreground underline-offset-4 hover:underline"
-          href="/w/capability/harness"
+          to="/w/capability/harness"
         >
           前往「连接电脑与选择本地工具」
-        </a>
+        </SpaLink>
         {bot.binding?.health === "legacy_binding" ? (
           <p>{status(bot.binding)}</p>
         ) : (

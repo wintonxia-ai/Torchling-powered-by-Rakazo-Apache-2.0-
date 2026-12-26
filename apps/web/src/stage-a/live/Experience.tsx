@@ -1,6 +1,7 @@
 import { Button } from "@rakazo/ui-web";
 import type { ReactNode } from "react";
 import { createContext, useContext } from "react";
+import { SpaLink } from "../../components/SpaLink";
 export const DocumentMentionAction = createContext<ReactNode>(null);
 export function MentionHelp({ loading, empty }: { loading: boolean; empty: boolean }) {
   const documentAction = useContext(DocumentMentionAction);
@@ -101,9 +102,9 @@ export function SpaceUnavailable({ selected }: { selected: boolean }) {
   return (
     <div role="status" className="m-auto text-body-sm text-muted-foreground">
       {selected ? "当前无法访问此空间。" : "暂无可用空间。"}
-      <a className="text-link" href="/w/space/workspaces">
+      <SpaLink className="text-link" to="/w/space/workspaces">
         查看我的空间与成员
-      </a>{" "}
+      </SpaLink>{" "}
       或联系空间负责人。
     </div>
   );

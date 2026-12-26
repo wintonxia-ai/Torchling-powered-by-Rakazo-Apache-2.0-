@@ -3,6 +3,7 @@ import { Button } from "@rakazo/ui-web";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Notice } from "../../components/Notice";
+import { SpaLink, useSpaNavigate } from "../../components/SpaLink";
 import { TorchlingModal } from "../../components/TorchlingModal";
 import { createSpaceRpc } from "../../lib/query/rpc";
 import type { Directory } from "../../shell-v3/directory";
@@ -99,6 +100,7 @@ function OrganizationLinks({
 }) {
   const { user } = controls.target;
   const client = useQueryClient();
+  const navigate = useSpaNavigate();
   const [busy, wait] = useState(false);
   const [failed, fail] = useState(false);
   const current = useRef<AbortController | null>(null);
@@ -144,7 +146,7 @@ function OrganizationLinks({
         (created && snapshot.threadId !== created.leaderThreadId)
       )
         throw Error("主会话不匹配");
-      window.location.assign(href);
+      navigate(href);
     } catch {
       if (!signal.aborted) fail(true);
     } finally {
@@ -157,12 +159,12 @@ function OrganizationLinks({
       <Button size="lg" disabled={busy} onClick={() => void enter(team)}>
         {busy ? "正在核实名册…" : "进入新组织主 Bot 会话"}
       </Button>
-      <a
+      <SpaLink
         className="inline-block py-2.5 font-medium underline"
-        href={"/w/org/ai-orgs?teamId=" + encodeURIComponent(team)}
+        to={"/w/org/ai-orgs?teamId=" + encodeURIComponent(team)}
       >
         在 AI 组织页查看
-      </a>
+      </SpaLink>
       {failed && <Notice tone="warning">暂时无法核实新组织主会话，请重试。</Notice>}
     </>
   );
@@ -171,7 +173,7 @@ function ReadLink({ kind, url }: { kind: Proposal["kind"]; url: string | null })
   if (kind === "create_ai_org") return null;
   const href = localLink(url);
   return href ? (
-    <a href={href} className="inline-block py-2.5 font-medium underline underline-offset-4">
+    <SpaLink to={href} className="inline-block py-2.5 font-medium underline underline-offset-4">
       {
         {
           position: "回读下轮岗位预览",
@@ -182,7 +184,7 @@ function ReadLink({ kind, url }: { kind: Proposal["kind"]; url: string | null })
           enterprise_standard: "查看企业规范",
         }[kind]
       }
-    </a>
+    </SpaLink>
   ) : null;
 }
 export function Readback({

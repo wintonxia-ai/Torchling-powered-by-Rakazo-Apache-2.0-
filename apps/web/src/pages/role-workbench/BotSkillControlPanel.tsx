@@ -5,6 +5,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Notice } from "../../components/Notice";
+import { SpaLink } from "../../components/SpaLink";
 import { useQueryUserId } from "../../lib/query/query";
 import { SkillBadges } from "../space/skill-card";
 
@@ -16,9 +17,9 @@ function OrganizationSkills() {
       </summary>
       <p>
         组织技能由多席协作完成，不支持单 Bot 散挂。
-        <a href="/w/org/ai-orgs" className="underline">
+        <SpaLink to="/w/org/ai-orgs" className="underline">
           查看 AI 组织
-        </a>
+        </SpaLink>
       </p>
       <ul className="list-disc space-y-1 ps-5 text-muted-foreground">
         {ORG_SKILL_PACKS.map((pack) => (

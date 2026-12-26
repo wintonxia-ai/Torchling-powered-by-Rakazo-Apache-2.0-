@@ -16,6 +16,7 @@ import {
 import type { ReactNode } from "react";
 import { useId, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { SpaLink } from "../../../components/SpaLink";
 import { LiveSlot } from "../../../stage-a/live/slots";
 import { BotPositions } from "../../role-workbench/bot-positions";
 import { BotApps, BotSkills, BotWorkflows } from "../../role-workbench/capability-details";
@@ -88,9 +89,9 @@ export function BotProfile({
     <section aria-label="Bot 档案" className="mb-6" data-testid="bot-profile">
       <LiveSlot name="ModeEditor" objectId={bot.id} spaceId={bot.spaceId} />
       <LiveSlot name="NativeBindingSlot" objectId={bot.id} />
-      <a className="text-link text-body-sm" href="/w/space/workspaces?section=bot&from=profile">
+      <SpaLink className="text-link text-body-sm" to="/w/space/workspaces?section=bot&from=profile">
         推荐我的 Bot 上公共岗
-      </a>
+      </SpaLink>
       <div className="mb-1 flex items-center justify-between gap-2">
         <SectionHeading variant="label">Bot 档案</SectionHeading>
         <Button

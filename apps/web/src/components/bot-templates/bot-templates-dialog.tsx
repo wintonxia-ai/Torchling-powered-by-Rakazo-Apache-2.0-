@@ -32,6 +32,7 @@ import { useSave, useSpaceQueries } from "../../lib/query/query";
 import { errorDetails } from "../../lib/query/user-error";
 import { ErrorNotice } from "../ErrorNotice";
 import { PluginLogo, ROW_HOVER } from "../integrations/plugin-marketplace";
+import { SpaLink } from "../SpaLink";
 import { useBotTemplateCopy } from "./bot-template-copy";
 
 const ICONS: Record<string, LucideIcon> = {
@@ -134,9 +135,15 @@ export function BotTemplatesPanel({ onOpenBot }: { onOpenBot: (bot: Bot) => void
                   {key}　{dims.join(" / ")}
                 </p>
               ))}
-              <a className="text-link" href={"/w/org/bot-templates?persona=" + p.id}>
+              <SpaLink
+                className="text-link"
+                to={"/w/org/bot-templates?persona=" + p.id}
+                onClick={() => {
+                  document.querySelector<HTMLButtonElement>('[aria-label="关闭能力中心"]')?.click();
+                }}
+              >
                 用这个性格创建
-              </a>
+              </SpaLink>
             </details>
           ))}
         {templates.data

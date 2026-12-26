@@ -474,7 +474,11 @@ export function ActiveSpace({ children }: { children: ReactNode }) {
   const local = settings || narrow || route === "workbench" || route === "tasks/workflows";
   const explicitScope = route === "capability/harness" || route === "mail";
   const [bound, bind] = useState<string | null>();
-  const [revision, retry] = useState(0);
+  const [retryState, setRetryState] = useState<{ spaceId: string | null; count: number }>({
+    spaceId: null,
+    count: 0,
+  });
+  const revision = retryState.spaceId === activeSpaceId ? retryState.count : 0;
   useLayoutEffect(() => {
     if (sharedGroup || local || explicitScope || !activeSpaceId) return;
     // This reference cannot outlive a directory mount or an identity change. Never
@@ -518,7 +522,7 @@ export function ActiveSpace({ children }: { children: ReactNode }) {
   }, [activeSpaceId, data, verified, revision, local, explicitScope, sharedGroup]);
   if (sharedGroup) return <SpaceRpcProvider spaceId={null}>{children}</SpaceRpcProvider>;
   if (settings || (local && (narrow || activeSpaceId || route === "workbench" || data.admin)))
-    return children;
+    return <SpaceRpcProvider spaceId={undefined}>{children}</SpaceRpcProvider>;
   // Private links have already been normalized. An explicit missing space
   // must still fail closed, even for a member with no other memberships.
   if (messageSpaces?.length === 0 && !params.has("spaceId"))
@@ -537,9 +541,19 @@ export function ActiveSpace({ children }: { children: ReactNode }) {
   if (bound === null)
     return (
       <Notice tone="error">
-        无法核实空间身份 <Button onClick={() => retry((n) => n + 1)}>重试</Button>
+        无法核实空间身份{" "}
+        <Button
+          onClick={() =>
+            setRetryState((previous) => ({
+              spaceId: activeSpaceId,
+              count: (previous.spaceId === activeSpaceId ? previous.count : 0) + 1,
+            }))
+          }
+        >
+          重试
+        </Button>
       </Notice>
     );
-  if (bound !== activeSpaceId) return <PageLoading />;
+  if (bound !== activeSpaceId || selectedSpaceId() !== activeSpaceId) return <PageLoading />;
   return <SpaceRpcProvider spaceId={bound}>{children}</SpaceRpcProvider>;
 }

@@ -2,6 +2,7 @@ import { Button, FieldLabel, Input, OptionSelect } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Notice } from "../../../components/Notice";
+import { SpaLink } from "../../../components/SpaLink";
 import { useSave } from "../../../lib/query/query";
 import { useLiveMeetingsEnabled } from "../live-meetings/client";
 import { PreJoinDialog } from "../live-meetings/PreJoinDialog";
@@ -239,17 +240,18 @@ export function EventEditor({
             </div>
           )}
           {event.meetingId ? (
-            <a
-              href={
+            <SpaLink
+              to={
                 center +
                 "/" +
                 event.meetingId +
                 "?" +
                 new URLSearchParams({ spaceId: scope.spaceId })
               }
+              onClick={close}
             >
               查看关联 AI 评审会
-            </a>
+            </SpaLink>
           ) : (
             <details onToggle={(e) => show(e.currentTarget.open)}>
               <summary>关联 AI 评审会（书面圆桌）</summary>
@@ -266,12 +268,13 @@ export function EventEditor({
                     {m.title}
                   </Button>
                 ))}
-              <a
+              <SpaLink
                 className="block underline"
-                href={center + "?" + new URLSearchParams({ spaceId: scope.spaceId })}
+                to={center + "?" + new URLSearchParams({ spaceId: scope.spaceId })}
+                onClick={close}
               >
                 决议与评审
-              </a>
+              </SpaLink>
             </details>
           )}
         </>

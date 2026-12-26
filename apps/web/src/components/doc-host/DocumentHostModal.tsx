@@ -21,6 +21,7 @@ import { useCopyText } from "../../lib/copy-text";
 import { useMedia } from "../../lib/pages/pages";
 import { useEventListener } from "../../lib/use-event-listener";
 import { confirmPreviewDraft, usePreviewTargets } from "../rich-preview/preview-ai";
+import { SpaLink } from "../SpaLink";
 import { TorchlingModal } from "../TorchlingModal";
 import type { Selection } from "./AiCollabSidebar";
 import { AiCollabSidebar } from "./AiCollabSidebar";
@@ -1044,18 +1045,20 @@ function DocumentHost({ file, close, surface = "modal", onExpandModal, onBackToD
             >
               重试
             </Button>
-            <a
-              href="/w/space/all"
+            <SpaLink
+              to="/w/space/all"
+              onClick={close}
               className="inline-flex items-center rounded-lg bg-secondary px-3 py-2 text-body-sm"
             >
               返回微盘
-            </a>
-            <a
-              href="/w/workbench"
+            </SpaLink>
+            <SpaLink
+              to="/w/workbench"
+              onClick={close}
               className="inline-flex items-center rounded-lg px-3 py-2 text-body-sm hover:bg-muted"
             >
               返回工作台
-            </a>
+            </SpaLink>
           </div>
         </div>
       )}

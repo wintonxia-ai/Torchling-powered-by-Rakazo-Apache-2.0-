@@ -20,6 +20,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { z } from "zod";
 import { Notice } from "../../components/Notice";
+import { SpaLink } from "../../components/SpaLink";
 import { useTorchlingConfirm } from "../../components/TorchlingModal";
 import { useQueryUserId, useSave } from "../../lib/query/query";
 import { selectedSpaceId, withSpaceHeaders } from "../../lib/query/rpc";
@@ -429,9 +430,9 @@ function TeamDirectory({
           <SectionHeading>{templates ? "AI 组织模板" : "我的 AI 组织"}</SectionHeading>
         )}
         {!teamId && canCreate && !creating && !editing && (
-          <a className="text-link" href="/w/org/ai-org-templates">
+          <SpaLink className="text-link" to="/w/org/ai-org-templates">
             从蓝图创建 AI 组织
-          </a>
+          </SpaLink>
         )}
         {!teamId && canCreate && !creating && !editing && (
           <Button

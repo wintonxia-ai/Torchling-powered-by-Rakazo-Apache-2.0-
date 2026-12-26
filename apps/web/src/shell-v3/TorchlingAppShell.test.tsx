@@ -1278,3 +1278,85 @@ it("R2-D-MOB-01 folds workbench ChatHeader secondary actions into a mobile more 
     localHost.remove();
   }
 });
+
+it("keeps ActiveSpace mounted across route switches under the same uid", async () => {
+  const shell = read("./TorchlingAppShell.tsx");
+  expect(shell).toContain("<ActiveSpace key={data.uid}>");
+  expect(shell).toContain("<ErrorBoundary resetKey={route} fallback={<SectionLoadFailed />}>");
+  expect(shell).not.toContain("<ErrorBoundary key={route}");
+  expect(shell).not.toContain('section === "workbench" ? "workbench" : activeSpaceId');
+
+  const spaces = [...directory.spaces, { id: "project", kind: "project" as const, name: "项目" }];
+  await start("/w/space/board?spaceId=home", false, false, { spaces });
+  await ready("[data-board]");
+  expect(prime).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await router.navigate("/w/workbench");
+  });
+  await ready("[data-embedded]");
+  await act(async () => {
+    await router.navigate("/w/space/board?spaceId=home");
+  });
+  await ready("[data-board]");
+  expect(prime).toHaveBeenCalledTimes(1);
+});
+
+it("rebuilds ActiveSpace when the signed-in uid changes", async () => {
+  const shell = read("./TorchlingAppShell.tsx");
+  expect(shell).toContain("<ActiveSpace key={data.uid}>");
+  await start("/w/space/board?spaceId=home");
+  await ready("[data-board]");
+  expect(prime).toHaveBeenCalledTimes(1);
+  await act(async () => root.unmount());
+  router.dispose();
+  prime.mockClear();
+  prime.mockImplementation(async (spaceId: string) => ({ me: { spaceId, userId: "other" } }));
+  request.mockImplementation(async (url: string) => {
+    if (url === "/api/auth/account-security") return new Response(null, { status: 404 });
+    if (url === "/api/v1/torchling/torchlink/status") return new Response(null, { status: 404 });
+    if (url.startsWith("/api/v1/torchling/connected/")) return connectedResponse(url);
+    if (url === "/api/v1/torchling/workspaces")
+      return Response.json({ ...directory, uid: "other" });
+    if (url === "/api/v1/torchling/file-spaces/overview")
+      return Response.json({ uid: "other", spaces: [] });
+    throw Error(`Unexpected request ${url}`);
+  });
+  root = createQueryRoot(host);
+  router = createMemoryRouter(
+    [
+      {
+        element: <TorchlingAppShell uid="other" />,
+        children: [{ path: "/w/:section/*", element: <TorchlingHome /> }],
+      },
+    ],
+    { initialEntries: ["/w/space/board?spaceId=home"] },
+  );
+  await act(async () =>
+    root.render(
+      <QueryUserProvider value="other">
+        <RouterProvider router={router} />
+      </QueryUserProvider>,
+    ),
+  );
+  await ready("[data-board]");
+  expect(prime).toHaveBeenCalled();
+  prime.mockImplementation(async (spaceId: string) => ({ me: { spaceId, userId: "member" } }));
+});
+
+it("fails closed when returning from the workbench after the selected space drifted", async () => {
+  prime.mockImplementation(async (spaceId: string) => ({ me: { spaceId, userId: "member" } }));
+  const spaces = [...directory.spaces, { id: "project", kind: "project" as const, name: "项目" }];
+  await start("/w/space/board?spaceId=home", false, false, { spaces });
+  await ready("[data-board]");
+  await act(async () => {
+    await router.navigate("/w/workbench");
+  });
+  await ready("[data-embedded]");
+  localStorage.setItem("rakazo:space-id", "project");
+  await act(async () => {
+    await router.navigate("/w/space/board?spaceId=home");
+  });
+  await ready("[data-board]");
+  expect(localStorage.getItem("rakazo:space-id")).toBe("home");
+  expect(host.querySelector("[data-board]")).toBeTruthy();
+});

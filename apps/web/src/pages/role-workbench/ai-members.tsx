@@ -11,6 +11,7 @@ import {
 import { useId, useState } from "react";
 import { z } from "zod";
 import { Notice } from "../../components/Notice";
+import { SpaLink } from "../../components/SpaLink";
 import { useSave } from "../../lib/query/query";
 import { ConfirmHere } from "../../stage-a/live/AuditCard";
 import { memberProposal, memberRequest } from "./member-confirmation";
@@ -142,12 +143,12 @@ export function AddMember({
         {!bot && (
           <>
             <Field>
-              <a
+              <SpaLink
                 className="text-link"
-                href={"/w/org/ai-orgs?" + new URLSearchParams({ team: scope.team.id })}
+                to={"/w/org/ai-orgs?" + new URLSearchParams({ team: scope.team.id })}
               >
                 先选工作方式，再提议编入与派岗
-              </a>
+              </SpaLink>
               <FieldLabel htmlFor={uid}>已有专业成员目录（技术准入）</FieldLabel>
               <OptionSelect
                 id={uid}

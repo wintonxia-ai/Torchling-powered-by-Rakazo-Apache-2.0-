@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import type { ComponentProps, ReactNode } from "react";
-import { act, createContext, Suspense, useContext } from "react";
+import { act, createContext, Suspense, useContext, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -45,7 +45,7 @@ vi.mock("@rakazo/ui-web", () => {
   };
 });
 
-import { lazyOverlay } from "./ErrorBoundary";
+import { ErrorBoundary, lazyOverlay } from "./ErrorBoundary";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -131,4 +131,84 @@ it("contains a render error thrown by a loaded overlay", async () => {
 
   expect(container.textContent).toContain("Composer draft");
   expect(container.textContent).toContain("Could not load");
+});
+
+it("keeps a healthy subtree mounted when resetKey changes", async () => {
+  const unmount = vi.fn();
+  function Probe() {
+    useEffect(() => () => unmount(), [unmount]);
+    return <p>alive</p>;
+  }
+
+  await act(async () => {
+    root.render(
+      <ErrorBoundary resetKey="messages" fallback={<p>failed</p>}>
+        <Probe />
+      </ErrorBoundary>,
+    );
+  });
+  expect(container.textContent).toContain("alive");
+
+  await act(async () => {
+    root.render(
+      <ErrorBoundary resetKey="tasks" fallback={<p>failed</p>}>
+        <Probe />
+      </ErrorBoundary>,
+    );
+  });
+
+  expect(unmount).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("alive");
+  expect(container.textContent).not.toContain("failed");
+});
+
+it("recovers after a failure when resetKey changes", async () => {
+  function Bomb({ boom }: { boom: boolean }) {
+    if (boom) throw new Error("render failed");
+    return <p>recovered</p>;
+  }
+
+  await act(async () => {
+    root.render(
+      <ErrorBoundary resetKey="messages" fallback={<p>failed</p>}>
+        <Bomb boom />
+      </ErrorBoundary>,
+    );
+  });
+  expect(container.textContent).toContain("failed");
+  expect(container.textContent).not.toContain("recovered");
+
+  await act(async () => {
+    root.render(
+      <ErrorBoundary resetKey="tasks" fallback={<p>failed</p>}>
+        <Bomb boom={false} />
+      </ErrorBoundary>,
+    );
+  });
+  expect(container.textContent).toContain("recovered");
+  expect(container.textContent).not.toContain("failed");
+});
+
+it("keeps the fallback for the same resetKey without looping", async () => {
+  function Bomb(): never {
+    throw new Error("render failed");
+  }
+
+  await act(async () => {
+    root.render(
+      <ErrorBoundary resetKey="messages" fallback={<p>failed</p>}>
+        <Bomb />
+      </ErrorBoundary>,
+    );
+  });
+  expect(container.textContent).toContain("failed");
+
+  await act(async () => {
+    root.render(
+      <ErrorBoundary resetKey="messages" fallback={<p>failed</p>}>
+        <Bomb />
+      </ErrorBoundary>,
+    );
+  });
+  expect(container.textContent).toContain("failed");
 });

@@ -3,6 +3,7 @@ import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from "@tanstac
 import type { ReactNode } from "react";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Notice } from "../../components/Notice";
+import { SpaLink } from "../../components/SpaLink";
 import { useSave } from "../../lib/query/query";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
 import {
@@ -447,12 +448,12 @@ function Inbox(props: Props) {
     return null;
   if (!personal && disabled && !teamId)
     return (
-      <a
+      <SpaLink
         className="block py-2 text-body-sm font-medium text-foreground underline"
-        href="/w/org/ai-orgs?group=public"
+        to="/w/org/ai-orgs?group=public"
       >
         前往 AI 组织查看提案历史，选择所属组织后打开「纲领与成员管理」
-      </a>
+      </SpaLink>
     );
   // Do not flash a second result while the event's identity is still being read.
   const matching =
