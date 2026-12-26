@@ -333,4 +333,4 @@ Canonical ID：`builtin:office:sculta-3d-parametric-cad`。Slug：`sculta-3d-par
 3. 治理类变更一律走确认卡，不在闲聊中直接生效。
 4. 外发、发布、付款、删改正式记录须人工审批。
 5. 路线图技能不得写入已上线验收清单。
-6. 更多操作步骤见[快速上手](./quickstart.md)与官方手册 [https://www.torchling.com/explore/](https://www.torchling.com/explore/)。
+6. 更多操作步骤见[快速上手](./quickstart.md)与产品文档中心 [https://www.torchling.com/docs/](https://www.torchling.com/docs/)。14 章图解操作手册见 [https://www.torchling.com/docs/manual.html](https://www.torchling.com/docs/manual.html)。

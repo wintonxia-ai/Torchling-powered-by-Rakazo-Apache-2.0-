@@ -3,7 +3,7 @@
 [English](./README.md) | [简体中文](./README.zh-CN.md)
 
 [![Website](https://img.shields.io/badge/Website-www.torchling.com-0f2d38?labelColor=black&style=for-the-badge)](https://www.torchling.com)
-[![Docs & Guide](https://img.shields.io/badge/User%20Guide-14%20Chapters-9c5010?labelColor=black&style=for-the-badge)](https://www.torchling.com/explore/)
+[![Product Docs](https://img.shields.io/badge/Product%20Docs-www.torchling.com%2Fdocs-9c5010?labelColor=black&style=for-the-badge)](https://www.torchling.com/docs/)
 [![GitHub stars](https://img.shields.io/github/stars/wintonxia-ai/Torchling-powered-by-Rakazo-Apache-2.0-?labelColor=black&style=for-the-badge&color=d97706)](https://github.com/wintonxia-ai/Torchling-powered-by-Rakazo-Apache-2.0-/stargazers)
 [![License](https://img.shields.io/badge/License-Apache%202.0-1c5b50?labelColor=black&style=for-the-badge)](./LICENSE)
 [![Self-Hosted](https://img.shields.io/badge/Deployment-Self--Hosted-1d2b29?labelColor=black&style=for-the-badge)](./docs/public/self-hosting-security.md)
@@ -16,7 +16,7 @@
 
 Torchling (炬灵) is an open-source, self-hosted, continuously evolving infrastructure for individuals and enterprises to build and operate their own AI organizations. Instead of treating AI as isolated chat windows, Torchling gives every AI teammate a clear role, workspace isolation, reusable skills, verifiable execution environments, and auditable governance — running on infrastructure you control.
 
-Explore the [official website](https://www.torchling.com), launch the [web workspace](https://torchling.com/sign-in), or read the [14-chapter interactive guide](https://www.torchling.com/explore/).
+Explore the [official website](https://www.torchling.com), launch the [web workspace](https://torchling.com/sign-in), or read the [product documentation](https://www.torchling.com/docs/). The [14-chapter interactive guide](https://www.torchling.com/docs/manual.html) remains the step-by-step operations manual.
 
 ---
 
@@ -117,7 +117,8 @@ Track calls, token consumption, and direct RMB cost snapshots across the organiz
 
 - **Official Website**: [www.torchling.com](https://www.torchling.com)
 - **Web Workspace**: [torchling.com/sign-in](https://torchling.com/sign-in)
-- **Interactive 14-Chapter User Guide**: [www.torchling.com/explore/](https://www.torchling.com/explore/)
+- **Product Documentation**: [www.torchling.com/docs/](https://www.torchling.com/docs/)
+- **Interactive 14-Chapter User Guide**: [www.torchling.com/docs/manual.html](https://www.torchling.com/docs/manual.html)
 
 ### 2. Connect Your Local Machine (Torchling CLI)
 
@@ -159,7 +160,8 @@ For full single-host private deployment, row-level security isolation, local emb
 | Official Built-in Skills Library | [docs/public/skills-library.md](./docs/public/skills-library.md) |
 | Standard Position Templates | [docs/public/position-templates.md](./docs/public/position-templates.md) |
 | Default AI Organization Templates | [docs/public/org-templates.md](./docs/public/org-templates.md) |
-| 14-Chapter Interactive User Manual | [www.torchling.com/explore/](https://www.torchling.com/explore/) |
+| Product Documentation Center | [www.torchling.com/docs/](https://www.torchling.com/docs/) |
+| 14-Chapter Interactive User Manual | [www.torchling.com/docs/manual.html](https://www.torchling.com/docs/manual.html) |
 
 ---
 

@@ -3,7 +3,7 @@
 [English](./README.md) | [简体中文](./README.zh-CN.md)
 
 [![官方网站](https://img.shields.io/badge/官方网站-www.torchling.com-0f2d38?labelColor=black&style=for-the-badge)](https://www.torchling.com)
-[![使用手册](https://img.shields.io/badge/使用手册-14%20章图解指南-9c5010?labelColor=black&style=for-the-badge)](https://www.torchling.com/explore/)
+[![产品文档](https://img.shields.io/badge/产品文档-www.torchling.com%2Fdocs-9c5010?labelColor=black&style=for-the-badge)](https://www.torchling.com/docs/)
 [![GitHub stars](https://img.shields.io/github/stars/wintonxia-ai/Torchling-powered-by-Rakazo-Apache-2.0-?labelColor=black&style=for-the-badge&color=d97706)](https://github.com/wintonxia-ai/Torchling-powered-by-Rakazo-Apache-2.0-/stargazers)
 [![开源许可](https://img.shields.io/badge/License-Apache%202.0-1c5b50?labelColor=black&style=for-the-badge)](./LICENSE)
 [![私有化部署](https://img.shields.io/badge/部署形态-全栈私有化-1d2b29?labelColor=black&style=for-the-badge)](./docs/public/self-hosting-security.md)
@@ -16,7 +16,7 @@
 
 Torchling 炬灵面向希望建设自有 AI 组织的个人与企业。系统以工作空间划分权限边界，以岗位职责、企业规范、技能体系与工作流规范多角色 AI 成员的分工协作，并在私有化可控环境中提供托管云电脑、本机执行节点、双轨协同文档与审计追踪，使多个 AI 成员按真实组织方式长期运行与持续进化。
 
-访问 [炬灵官方网站](https://www.torchling.com)、进入 [在线工作台](https://torchling.com/sign-in)，或查阅 [14 章图解操作手册](https://www.torchling.com/explore/)。
+访问 [炬灵官方网站](https://www.torchling.com)、进入 [在线工作台](https://torchling.com/sign-in)，或查阅 [产品文档中心](https://www.torchling.com/docs/)。逐步操作见 [14 章图解操作手册](https://www.torchling.com/docs/manual.html)。
 
 ---
 
@@ -117,7 +117,8 @@ Torchling 炬灵面向希望建设自有 AI 组织的个人与企业。系统以
 
 - **官方网站**：[www.torchling.com](https://www.torchling.com)
 - **在线工作台**：[torchling.com/sign-in](https://torchling.com/sign-in)
-- **14 章图解操作手册**：[www.torchling.com/explore/](https://www.torchling.com/explore/)
+- **产品文档中心**：[www.torchling.com/docs/](https://www.torchling.com/docs/)
+- **14 章图解操作手册**：[www.torchling.com/docs/manual.html](https://www.torchling.com/docs/manual.html)
 
 ### 2. 下载并接入本机执行节点（Torchling CLI）
 
@@ -159,7 +160,8 @@ pnpm dev
 | 官方内置技能库（5 大类 × 18 核心技能） | [docs/public/skills-library.md](./docs/public/skills-library.md) |
 | 标准岗位模板库（20 个开箱即用标准岗位） | [docs/public/position-templates.md](./docs/public/position-templates.md) |
 | 默认内置 AI 组织模板库（9 套开箱团队） | [docs/public/org-templates.md](./docs/public/org-templates.md) |
-| 14 章在线图解操作手册 | [www.torchling.com/explore/](https://www.torchling.com/explore/) |
+| 产品文档中心 | [www.torchling.com/docs/](https://www.torchling.com/docs/) |
+| 14 章在线图解操作手册 | [www.torchling.com/docs/manual.html](https://www.torchling.com/docs/manual.html) |
 
 ---
 
