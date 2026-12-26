@@ -52,7 +52,7 @@ import {
   textOnlyGreeting,
 } from "../tools/run-tool-selection.js";
 import { applyTool } from "../tools/run-tools.js";
-import { consumeRunEvents } from "./run-turn.js";
+import { consumeRunEvents, turnOperationKind } from "./run-turn.js";
 import { claimRunSteering } from "./run-turn-images.js";
 import { appendToolCompletionAudit, toolCompletionOutcome } from "./tool-completion-audit.js";
 import { toolResultFingerprint } from "./tool-loop.js";
@@ -485,7 +485,7 @@ function modelTurnRequest(
     verbatimMcpServers,
     threadId: thread.id,
     runId,
-    usageOperationKind: run.trigger === BACKGROUND_HELPER_TRIGGER ? "subagent" : "answer",
+    usageOperationKind: turnOperationKind(run),
     routineId: run.routineId,
     // Runtimes replay the original request because the new prompt only announces the connection.
     sourceMessageId: isAppConnectionFollowUp(run) ? null : run.sourceMessageId,
@@ -501,6 +501,7 @@ function modelTurnRequest(
           runId,
           parentRunId: runId,
           operationId: runId,
+          operationKind: turnOperationKind(run, event.operationKind),
         },
       );
     }),

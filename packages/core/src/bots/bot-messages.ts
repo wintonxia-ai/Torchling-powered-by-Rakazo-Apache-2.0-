@@ -8,11 +8,10 @@ export const BOT_MESSAGE_TOO_LONG = `message exceeds the ${BOT_MESSAGE_MAX_LENGT
 
 /**
  * How many bot-started deliveries may chain before the next one is refused. Messaging is
- * fire-and-forget, so without it two bots could reply to each other forever. It is set far above
- * any real handoff so it only stops a runaway loop. A person's own message always starts a
- * fresh chain at hop 0.
+ * fire-and-forget, so without it two bots could reply to each other forever. A person's own
+ * message starts a fresh chain at hop 0.
  */
-export const BOT_MESSAGE_MAX_HOPS = 100;
+export const BOT_MESSAGE_MAX_HOPS = 10;
 
 /** Cap total description characters across the rendered teammate directory. */
 export const BOT_DIRECTORY_DESCRIPTIONS_MAX_LENGTH = 8_000;

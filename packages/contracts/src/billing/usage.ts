@@ -21,7 +21,7 @@ export const UsageRecordSchema = z.object({
   callId: z.string().nullable().optional(),
   operationId: z.string().nullable().optional(),
   operationKind: z
-    .enum(["answer", "setup", "retrieval", "subagent", "compaction", "image", "video"])
+    .enum(["answer", "setup", "retrieval", "subagent", "compaction", "proactive", "image", "video"])
     .optional(),
   parentRunId: z.string().nullable().optional(),
   agentId: z.string().nullable().optional(),

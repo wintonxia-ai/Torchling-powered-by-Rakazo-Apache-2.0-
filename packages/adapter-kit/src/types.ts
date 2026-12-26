@@ -946,7 +946,13 @@ export interface AgentUsage {
   } | null;
 }
 
-export type UsageOperationKind = "answer" | "setup" | "retrieval" | "subagent" | "compaction";
+export type UsageOperationKind =
+  | "answer"
+  | "setup"
+  | "retrieval"
+  | "subagent"
+  | "compaction"
+  | "proactive";
 
 export interface ModelCallObserver {
   beforeCall(call: {

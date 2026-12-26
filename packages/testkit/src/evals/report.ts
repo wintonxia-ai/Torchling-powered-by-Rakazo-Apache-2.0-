@@ -257,6 +257,7 @@ export function emptyTrial(caseId: string, trial: number): TrialResult {
       retrieval: null,
       subagent: null,
       compaction: null,
+      proactive: null,
     },
     trace: [],
     artifacts: {},

@@ -164,6 +164,12 @@ class OwnToolUseError extends Error {}
 
 class TurnAborted extends Error {}
 
+// A routine used to be billed as an answer. Keep its thread session when it
+// has tools, including on approval/resume. Tool-free helpers remain ephemeral.
+export function acpOneShot(kind: AgentRunRequest["usageOperationKind"], toolCount: number) {
+  return toolCount === 0 || (kind !== "answer" && kind !== "subagent" && kind !== "proactive");
+}
+
 async function runAcpTurn(
   descriptor: AcpAgentDescriptor,
   request: AgentRunRequest,
@@ -178,12 +184,7 @@ async function runAcpTurn(
   if (refusal) throw new Error(refusal);
   signal.throwIfAborted();
 
-  // A helper call (a summary, a check, a page revision, a meeting answer) is not a chat turn: it
-  // gets a session of its own that is deleted afterwards, and leaves the chat's session alone.
-  // Chat turns are answers or background helper runs, and always have tools.
-  const oneShot =
-    request.tools.length === 0 ||
-    (request.usageOperationKind !== "answer" && request.usageOperationKind !== "subagent");
+  const oneShot = acpOneShot(request.usageOperationKind, request.tools.length);
   const key = sessionKey(descriptor.id, request.botId, request.threadId);
   const cwd = join(
     agentFolder(),

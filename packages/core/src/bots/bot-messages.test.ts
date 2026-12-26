@@ -83,6 +83,7 @@ describe("hop numbering", () => {
   });
 
   it("lets a long handoff run and refuses only past the safety ceiling", () => {
+    expect(BOT_MESSAGE_MAX_HOPS).toBe(10);
     expect(botMessageHopExhausted(7)).toBe(false);
     expect(botMessageHopExhausted(BOT_MESSAGE_MAX_HOPS)).toBe(false);
     expect(botMessageHopExhausted(BOT_MESSAGE_MAX_HOPS + 1)).toBe(true);

@@ -79,6 +79,7 @@ import { mountDialogues } from "../routes/torchling-dialogues/index.js";
 import { mountFileSpaces } from "../routes/torchling-file-spaces/index.js";
 import { mountTorchlingGroups } from "../routes/torchling-groups/index.js";
 import { mountTorchlingOrg } from "../routes/torchling-org/index.js";
+import { mountTorchlingProactive } from "../routes/torchling-proactive/index.js";
 import { mountTorchlingProject } from "../routes/torchling-project/index.js";
 import {
   createVisualStudioUpstream,
@@ -802,7 +803,7 @@ export function mountTorchlingPlatform(
       pool &&
       v3Modules &&
       org &&
-      /^\/api\/(?:v1\/torchling\/(?:governance\/appointments|workspaces|personal-positions|bot-skills|live-meetings|positions|work|work-decisions|goals|schedule)|torchling\/(?:work|work-overview|work-cards|work-intents|object-grants|routines|schedule|reschedules|replans|attempts|goals|space-budget|devices))(?:\/|$)/.test(
+      /^\/api\/(?:v1\/torchling\/(?:governance\/appointments|workspaces|personal-positions|bot-skills|live-meetings|positions|work|work-decisions|goals|schedule)|torchling\/(?:work|work-overview|work-cards|work-intents|object-grants|routines|schedule|reschedules|replans|attempts|goals|space-budget|proactive|devices))(?:\/|$)/.test(
         c.req.path,
       )
     ) {
@@ -886,7 +887,7 @@ export function mountTorchlingPlatform(
           matchedRoutes(c).some(
             ({ method, path }) =>
               method !== "ALL" &&
-              /^\/api\/(?:torchling\/(?:work|work-overview|work-cards|work-intents|object-grants|routines|schedule|reschedules|replans|attempts|goals|space-budget|groups|devices)|v1\/torchling\/(?:visual-studio|live-meetings|dialogues|desk-files|bots|workspaces\/members|workbench|connected|documents|org|customer|file-spaces|storage|public-bots|ai-orgs|bot-access|project-admins|projects|work|work-decisions|bot-skills|stage-a|personal-positions|goals|local-browser|schedule))(?:\/|$)/.test(
+              /^\/api\/(?:torchling\/(?:work|work-overview|work-cards|work-intents|object-grants|routines|schedule|reschedules|replans|attempts|goals|space-budget|proactive|groups|devices)|v1\/torchling\/(?:visual-studio|live-meetings|dialogues|desk-files|bots|workspaces\/members|workbench|connected|documents|org|customer|file-spaces|storage|public-bots|ai-orgs|bot-access|project-admins|projects|work|work-decisions|bot-skills|stage-a|personal-positions|goals|local-browser|schedule))(?:\/|$)/.test(
                 path,
               ),
           ))
@@ -1027,6 +1028,7 @@ export function mountTorchlingPlatform(
       "attempts",
       "goals",
       "space-budget",
+      "proactive",
       "groups",
       "devices",
     ])
@@ -1113,6 +1115,7 @@ export function mountTorchlingPlatform(
         )
       : undefined;
   if (meetings) mountLiveMeetings(app, meetings);
+  if (v3Modules && org) mountTorchlingProactive(app, pool, org, webOrigin, sameSession);
   if (v3Modules && org) mountFileSpaces(app, org, webOrigin, prisma, secrets, sameSession);
   if (v3Modules && org && workbench)
     mountComposer(app, pool, org, prisma, sameSession, { ...workbench, secretStore: secrets });

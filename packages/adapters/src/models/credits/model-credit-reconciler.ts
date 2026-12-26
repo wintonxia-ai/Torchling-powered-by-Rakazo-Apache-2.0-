@@ -28,7 +28,7 @@ const StoredUsage = z
   .looseObject({
     providerRequestId: z.string().nullish(),
     operationKind: z
-      .enum(["answer", "setup", "retrieval", "subagent", "compaction"])
+      .enum(["answer", "setup", "retrieval", "subagent", "compaction", "proactive"])
       .optional()
       .catch(undefined),
     inputTokens: tokens.default(null),

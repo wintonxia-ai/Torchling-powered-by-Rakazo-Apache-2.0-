@@ -1,6 +1,11 @@
-import type { AgentRuntimeEvent } from "@rakazo/adapter-kit";
+import type { AgentRuntimeEvent, UsageOperationKind } from "@rakazo/adapter-kit";
 import { redactOutput } from "@rakazo/contracts/node/stream-dlp";
-import { isBackgroundRunTrigger, redactSecrets, redactSecretsAfter } from "@rakazo/core";
+import {
+  BACKGROUND_HELPER_TRIGGER,
+  isBackgroundRunTrigger,
+  redactSecrets,
+  redactSecretsAfter,
+} from "@rakazo/core";
 import { RunHistoryWriteError, recordUsage, runLeaseTopic } from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
 import { isStrategicInitiativeRun } from "../../routines/strategic-initiative.js";
@@ -40,6 +45,16 @@ export type RuntimeEvent<T extends AgentRuntimeEvent["type"]> = Extract<
   AgentRuntimeEvent,
   { type: T }
 >;
+
+// The run owns proactive spend even if a provider labels the event as an answer.
+// Preserve finer runtime attribution (e.g. retrieval) on ordinary turns.
+export function turnOperationKind(
+  run: { trigger: string; clientNonce?: string | null },
+  reported?: UsageOperationKind,
+): UsageOperationKind {
+  if (run.trigger === "routine" || isStrategicInitiativeRun(run)) return "proactive";
+  return reported ?? (run.trigger === BACKGROUND_HELPER_TRIGGER ? "subagent" : "answer");
+}
 
 /** Minimum interval between live `thread.progress` delta flushes for smooth token streaming. */
 export const STREAM_PROGRESS_FLUSH_INTERVAL_MS = 120;
@@ -172,6 +187,7 @@ export async function consumeRunEvents(
             runId,
             parentRunId: runId,
             operationId: runId,
+            operationKind: turnOperationKind(run, event.operationKind),
           },
         );
       } else if (event.type === "done") {
