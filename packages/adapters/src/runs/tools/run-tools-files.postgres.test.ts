@@ -3,7 +3,13 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { deferred } from "@rakazo/core/test-async";
-import { createDb, createThreadEvents, runAsSystem } from "@rakazo/db";
+import {
+  createDb,
+  createThreadEvents,
+  homeThreadInclude,
+  homeThreadOf,
+  runAsSystem,
+} from "@rakazo/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { LocalArtifactStore } from "../../storage/artifacts.js";
 import type { RunContext } from "../assembly/run-context.js";
@@ -42,11 +48,11 @@ postgres("attach_file (PostgreSQL)", () => {
           userId,
           name: "Attacher",
           color: "ink",
-          thread: { create: { spaceId, userId } },
+          threads: { create: { isHome: true, spaceId, userId } },
         },
-        include: { thread: true },
+        include: homeThreadInclude,
       });
-      const threadId = bot.thread!.id;
+      const threadId = homeThreadOf(bot)!.id;
       const task = await prisma.task.create({
         data: { spaceId, userId, botId: bot.id, threadId, prompt: "Attach", status: "running" },
       });

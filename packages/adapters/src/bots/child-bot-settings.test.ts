@@ -27,7 +27,7 @@ function deps(current: Current) {
     modelId: null,
     thinkingLevel: null,
     userId: "user-1",
-    thread: { id: "thread-child" },
+    threads: [{ id: "thread-child" }],
   };
   const prisma = {
     bot: {

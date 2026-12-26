@@ -145,7 +145,7 @@ describe.skipIf(!enabled)("earlier files through history tools", () => {
       // Three later turns with files push the lease out of the recent attachment window.
       const later = [];
       for (const index of [1, 2, 3]) later.push(await upload(`weekly-${index}.md`, "Filler."));
-      const thread = await db.thread.findFirstOrThrow({ where: { botId: bot.id } });
+      const thread = await db.thread.findFirstOrThrow({ where: { botId: bot.id, isHome: true } });
       await db.message.create({
         data: {
           threadId: thread.id,

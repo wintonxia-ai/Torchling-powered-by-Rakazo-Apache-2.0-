@@ -71,8 +71,8 @@ function groupRun() {
   const deleteMany = vi.fn(async () => ({ count: 1 }));
   const updateMany = vi.fn(async () => ({ count: 1 }));
   const bots = [
-    { id: "other", name: "Other", thread: { id: "other-thread" } },
-    { id: "b", name: "Bot", thread: { id: "dm-thread" } },
+    { id: "other", name: "Other", threads: [{ id: "other-thread" }] },
+    { id: "b", name: "Bot", threads: [{ id: "dm-thread" }] },
   ];
   const findBots = vi.fn(
     async ({ where }: { where: { spaceId: string; id?: string; name?: string } }) =>

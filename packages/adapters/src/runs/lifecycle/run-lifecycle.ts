@@ -659,7 +659,7 @@ export async function finishRunAttempt(
     }
     await bestEffort(
       "release computer execution lease",
-      releaseComputerExecutionLease(deps.prisma, computerLease),
+      releaseComputerExecutionLease(deps.prisma, computerLease, deps.realtime),
     );
     // A stopping process requeues this run instead, and a run handed back after a database
     // outage resumes here; either must keep its turn.

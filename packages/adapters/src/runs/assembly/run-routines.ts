@@ -16,6 +16,8 @@ import {
 } from "@rakazo/core";
 import {
   accountDeactivated,
+  homeThreadInclude,
+  homeThreadOf,
   isUniqueViolation,
   SpaceDeletionInProgressError,
   spaceTakesWork,
@@ -183,7 +185,7 @@ export async function wakeRoutine(deps: ExecutorDeps, routineId: string, schedul
   }
   const bot = await deps.prisma.bot.findUnique({
     where: { id: routine.botId },
-    include: { thread: true },
+    include: homeThreadInclude,
   });
   if (bot?.archivedAt) {
     // Archiving pauses a bot's routines; re-pause one that slipped back to active.
@@ -193,9 +195,10 @@ export async function wakeRoutine(deps: ExecutorDeps, routineId: string, schedul
     });
     return;
   }
-  if (!bot?.thread) return;
+  const home = homeThreadOf(bot);
+  if (!bot || !home) return;
   const targetThreadId = await routineGroupThreadId(deps.prisma, routine, bot.id);
-  const thread = targetThreadId ? { id: targetThreadId } : bot.thread;
+  const thread = targetThreadId ? { id: targetThreadId } : home;
   const mcpEvent = parseRoutineWatch(routine.watch)?.mcpEvent;
   // A change trigger checks first, without a model; only news becomes a run.
   const watchTick =
@@ -480,6 +483,7 @@ export async function retryRoutineRun(deps: ExecutorDeps, runId: string) {
       const targetThread = await tx.thread.findFirst({
         where: {
           id: failed.threadId,
+          archivedAt: null,
           spaceId: failed.spaceId,
           OR: [
             { botId: failed.botId },

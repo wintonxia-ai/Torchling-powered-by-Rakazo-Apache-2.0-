@@ -741,7 +741,7 @@ export async function selectRunTools(
       ),
   );
   // Expose room or Space members except for routines on the owner’s computer.
-  const teammates =
+  const teammateRows =
     conversationThread.groupId || ownerComputerRoutine
       ? []
       : await deps.prisma.bot.findMany({
@@ -749,12 +749,15 @@ export async function selectRunTools(
             spaceId: run.spaceId,
             archivedAt: null,
             id: { not: bot.id },
-            thread: { isNot: null },
+            threads: { some: { isHome: true } },
           },
-          select: { id: true, name: true, description: true },
+          select: { id: true, name: true, description: true, ...db.homeThreadSelect({ id: true }) },
           orderBy: { createdAt: "asc" },
           take: guide.BOT_DIRECTORY_LIMIT,
         });
+  const teammates = teammateRows.flatMap(({ id, name, description, threads }) =>
+    db.homeThreadOf({ threads }) ? [{ id, name, description }] : [],
+  );
   const otherGroups = await deps.prisma.chatGroup.findMany({
     where: {
       spaceId: run.spaceId,

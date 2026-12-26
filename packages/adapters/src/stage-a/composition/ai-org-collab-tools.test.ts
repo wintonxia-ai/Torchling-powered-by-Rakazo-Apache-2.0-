@@ -756,7 +756,7 @@ describe("R1-A-01: AI organization cross-bot collaboration tools", () => {
     const qPrisma = {
       bot: {
         findMany: vi.fn(async () => [
-          { id: "bot-b", name: "方案设计师", thread: { id: "thread-b" } },
+          { id: "bot-b", name: "方案设计师", threads: [{ id: "thread-b" }] },
         ]),
       },
       message: { findUnique: vi.fn(async () => null) },

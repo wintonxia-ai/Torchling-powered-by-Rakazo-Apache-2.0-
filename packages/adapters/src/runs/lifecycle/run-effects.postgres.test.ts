@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { createDb, createThreadEvents, RunHistoryWriteError, runAsSystem } from "@rakazo/db";
+import {
+  createDb,
+  createThreadEvents,
+  homeThreadInclude,
+  homeThreadOf,
+  RunHistoryWriteError,
+  runAsSystem,
+} from "@rakazo/db";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { withRunLease } from "../assembly/run-messages.js";
 import type { ExecutorDeps } from "../executor/executor-deps.js";
@@ -32,11 +39,11 @@ postgres("tool effects under the run lease (PostgreSQL)", () => {
           userId,
           name: "Effects",
           color: "ink",
-          thread: { create: { spaceId, userId } },
+          threads: { create: { isHome: true, spaceId, userId } },
         },
-        include: { thread: true },
+        include: homeThreadInclude,
       });
-      const threadId = bot.thread!.id;
+      const threadId = homeThreadOf(bot)!.id;
       const task = await prisma.task.create({
         data: {
           spaceId,

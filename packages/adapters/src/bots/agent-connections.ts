@@ -12,6 +12,8 @@ import {
   appendEventInTransaction,
   createThreadMessageInTransaction,
   crossSpaceCommunicationAllowed,
+  homeThreadOf,
+  homeThreadSelect,
   isUniqueViolation,
   lockCrossSpaceBots,
   preflightCrossSpace,
@@ -352,12 +354,12 @@ async function deliverToConnectedAgent(
 
   const target = await deps.prisma.bot.findUnique({
     where: { id: targetIdentity.botId },
-    select: { id: true, name: true, archivedAt: true, thread: { select: { id: true } } },
+    select: { id: true, name: true, archivedAt: true, ...homeThreadSelect({ id: true }) },
   });
-  if (!target || target.archivedAt || !target.thread) {
+  const targetThreadId = homeThreadOf(target)?.id;
+  if (!target || target.archivedAt || !targetThreadId) {
     return { ok: false, error: "that agent is not available" };
   }
-  const targetThreadId = target.thread.id;
   const deliveryKey = input.deliveryKey ? `agent-message:${input.deliveryKey}` : undefined;
   const wakePrompt = buildBotMessageWakePrompt({ from: sender, text: message });
 

@@ -1,6 +1,7 @@
 import type { JobPublisher } from "@rakazo/adapter-kit";
 import { isTicketCompletedStatus, TicketStatusSchema } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
+import { homeThreadOf, homeThreadSelect } from "@rakazo/db";
 import { wakeRun } from "../runs/wakeups/wake-run.js";
 import { ticketWakePrompt } from "../runs/wakeups/wakes.prompt.js";
 
@@ -19,14 +20,15 @@ export async function wakeTicketAssignee(
     if (!status.success || isTicketCompletedStatus(status.data)) return null;
     const bot = await tx.bot.findFirst({
       where: { id: input.botId, spaceId: input.spaceId, archivedAt: null },
-      select: { id: true, userId: true, thread: { select: { id: true } } },
+      select: { id: true, userId: true, ...homeThreadSelect({ id: true }) },
     });
-    if (!bot?.thread) return null;
+    const home = homeThreadOf(bot);
+    if (!bot || !home) return null;
     const task = await tx.task.create({
       data: {
         spaceId: input.spaceId,
         botId: bot.id,
-        threadId: bot.thread.id,
+        threadId: home.id,
         userId: bot.userId,
         prompt: ticketWakePrompt(`${ticket.board.ticketPrefix}-${ticket.number}`),
         status: "queued",
@@ -36,7 +38,7 @@ export async function wakeTicketAssignee(
       data: {
         spaceId: input.spaceId,
         botId: bot.id,
-        threadId: bot.thread.id,
+        threadId: home.id,
         userId: bot.userId,
         taskId: task.id,
         trigger: "tickets",

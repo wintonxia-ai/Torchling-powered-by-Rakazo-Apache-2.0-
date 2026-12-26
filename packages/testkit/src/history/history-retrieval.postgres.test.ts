@@ -274,7 +274,7 @@ describe.skipIf(!enabled)("history retrieval through executor", () => {
         modelProvider: model.model.provider,
         modelId: model.model.id,
       });
-      const thread = await db.thread.findFirstOrThrow({ where: { botId: bot.id } });
+      const thread = await db.thread.findFirstOrThrow({ where: { botId: bot.id, isHome: true } });
       await db.$transaction(async (tx) => {
         await tx.message.create({
           data: {

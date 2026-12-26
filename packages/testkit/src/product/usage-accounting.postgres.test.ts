@@ -149,7 +149,7 @@ describe.skipIf(!enabled)("persisted Pi usage accounting", () => {
         modelId: model.model.id,
       });
       const connectedThread = await db.thread.findFirstOrThrow({
-        where: { botId: bot.id },
+        where: { botId: bot.id, isHome: true },
       });
       expect(
         await runAsSystem("background job run.continue", () =>
@@ -216,7 +216,7 @@ describe.skipIf(!enabled)("persisted Pi usage accounting", () => {
       expect((await db.run.findUnique({ where: { id: cancelled.runId } }))?.status).toBe(
         "cancelled",
       );
-      const thread = await db.thread.findFirstOrThrow({ where: { botId: bot.id } });
+      const thread = await db.thread.findFirstOrThrow({ where: { botId: bot.id, isHome: true } });
       const review = await runAutoReviewJudge({
         runtime: handles.runtime,
         checker: { provider: model.model.provider, model: model.model.id },

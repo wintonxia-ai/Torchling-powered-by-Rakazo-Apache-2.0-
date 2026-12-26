@@ -20,7 +20,13 @@ import {
 import { COMPUTER_ALLOWANCE_USED_ERROR } from "@rakazo/contracts";
 import { withAbort } from "@rakazo/core";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
-import { createGroupRepos, recordComputerRunEnd, recordComputerRunSeen } from "@rakazo/db";
+import {
+  createGroupRepos,
+  homeThreadOf,
+  homeThreadSelect,
+  recordComputerRunEnd,
+  recordComputerRunSeen,
+} from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { activeCodingAgent } from "../cloud-agents/coding-agent-activity.js";
 import { HomeSaveConflictError } from "../storage/home-object-store.js";
@@ -860,13 +866,14 @@ async function announceSuspended(
 ): Promise<void> {
   const bots = await deps.prisma.bot.findMany({
     where: { computerId: computer.id },
-    select: { id: true, thread: { select: { id: true } } },
+    select: { id: true, ...homeThreadSelect({ id: true }) },
   });
   for (const bot of bots) {
-    if (!bot.thread) continue;
+    const home = homeThreadOf(bot);
+    if (!home) continue;
     await deps.events.append({
       spaceId: computer.spaceId,
-      threadId: bot.thread.id,
+      threadId: home.id,
       botId: bot.id,
       type: "computer.status",
       payload: { status: "suspended" },

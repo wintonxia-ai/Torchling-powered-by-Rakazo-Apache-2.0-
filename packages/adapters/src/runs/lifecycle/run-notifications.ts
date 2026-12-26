@@ -32,6 +32,7 @@ async function runNotice(
   routineId?: string | null,
 ): Promise<{
   enabled: boolean;
+  topicOwner?: string;
   groupId: string | null;
   externalConversationId?: string | null;
   bot?: { id: string; name: string; color: string; avatarSet: string };
@@ -49,13 +50,16 @@ async function runNotice(
     },
     select: {
       bot: { select: { id: true, name: true, color: true, avatarSet: true, notifyOnFinish: true } },
-      thread: { select: { groupId: true, externalConversationId: true } },
+      thread: {
+        select: { groupId: true, externalConversationId: true, isHome: true, userId: true },
+      },
     },
   });
   if (!source) return { enabled: false, groupId: null };
   return {
     enabled: routine ? routine.notify : Boolean(source.thread.groupId || source.bot.notifyOnFinish),
     groupId: source.thread.groupId,
+    topicOwner: source.thread.isHome ? undefined : source.thread.userId,
     externalConversationId: source.thread.externalConversationId,
     bot: source.bot,
   };
@@ -96,10 +100,11 @@ export async function notifyRun(
     return null;
   });
   if (!notice?.enabled) return;
-  // A reply is news to everyone in the Space. Only the person whose run it is can answer its
-  // questions, take its screen, or fix what made it fail, and a reply to another bot is theirs.
-  const recipients =
-    message.kind === "completion" && run.trigger !== "bot_message"
+  // Private topic previews stay with their owner. Shared replies reach the Space,
+  // while questions, failures and bot-to-bot replies go to the person running the turn.
+  const recipients = notice.topicOwner
+    ? [notice.topicOwner]
+    : message.kind === "completion" && run.trigger !== "bot_message"
       ? await spaceMemberIds(deps.prisma, run.spaceId).catch((error) => {
           if (options.retryOnFailure) throw error;
           getLogger().error("notification recipients", error);
@@ -132,7 +137,12 @@ export async function notifyMemberMessage(
   if (!recipients.length) return;
   const [thread, author] = await Promise.all([
     deps.prisma.thread.findFirst({
-      where: { id: input.threadId, spaceId: input.spaceId, externalConversationId: null },
+      where: {
+        id: input.threadId,
+        spaceId: input.spaceId,
+        externalConversationId: null,
+        isHome: true,
+      },
       select: {
         bot: {
           select: { id: true, name: true, color: true, avatarSet: true, notifyOnFinish: true },

@@ -724,7 +724,7 @@ describeJourneys("required product journeys", () => {
       notify: false,
       active: false,
     });
-    const thread = await prisma.thread.findUniqueOrThrow({ where: { botId: bot.id } });
+    const thread = await prisma.thread.findFirstOrThrow({ where: { botId: bot.id, isHome: true } });
     const task = await prisma.task.create({
       data: {
         spaceId: thread.spaceId,
@@ -1474,7 +1474,9 @@ describeJourneys("required product journeys", () => {
       instructions: "",
       notifyOnFinish: false,
     });
-    const dmThread = await prisma.thread.findUniqueOrThrow({ where: { botId: bot.id } });
+    const dmThread = await prisma.thread.findFirstOrThrow({
+      where: { botId: bot.id, isHome: true },
+    });
     const group = await rpc<{ id: string; threadId: string }>(app, cookie, "groups/create", {
       name: "Schedule room",
       botIds: [bot.id, peer.id],
@@ -1596,7 +1598,7 @@ describeJourneys("required product journeys", () => {
       instructions: "",
       notifyOnFinish: false,
     });
-    const thread = await prisma.thread.findUniqueOrThrow({ where: { botId: bot.id } });
+    const thread = await prisma.thread.findFirstOrThrow({ where: { botId: bot.id, isHome: true } });
 
     await runAsSystem("background job run.continue", () =>
       Promise.all(
@@ -2107,8 +2109,8 @@ describeJourneys("required product journeys", () => {
       instructions: "",
       notifyOnFinish: false,
     });
-    const chat = await prisma.thread.findUniqueOrThrow({
-      where: { botId: bot.id },
+    const chat = await prisma.thread.findFirstOrThrow({
+      where: { botId: bot.id, isHome: true },
       select: { id: true },
     });
     return { cookie, bot, chat };
@@ -2129,7 +2131,7 @@ describeJourneys("required product journeys", () => {
   let helperStarts = 0;
   /** Starts a background helper from the bot's chat the way run_subagent does. */
   async function startHelper(cookie: string, botId: string, task: string, effectKey?: string) {
-    const chat = await prisma.thread.findUniqueOrThrow({ where: { botId } });
+    const chat = await prisma.thread.findFirstOrThrow({ where: { botId, isHome: true } });
     let parent = await prisma.run.findFirst({
       where: { threadId: chat.id, trigger: "user", status: "completed" },
       orderBy: { createdAt: "desc" },
@@ -4495,7 +4497,9 @@ describeJourneys("required product journeys", () => {
           ],
         },
       ]);
-      const chiefThread = await prisma.thread.findFirstOrThrow({ where: { botId: chief.id } });
+      const chiefThread = await prisma.thread.findFirstOrThrow({
+        where: { botId: chief.id, isHome: true },
+      });
       expect(
         await prisma.event.findMany({
           where: { threadId: chiefThread.id, type: "group.created" },
@@ -4555,7 +4559,9 @@ describeJourneys("required product journeys", () => {
         name: "Crew",
         botIds: [alpha.id, beta.id, gamma.id],
       });
-      const gammaThread = await prisma.thread.findFirstOrThrow({ where: { botId: gamma.id } });
+      const gammaThread = await prisma.thread.findFirstOrThrow({
+        where: { botId: gamma.id, isHome: true },
+      });
       const gammaInGroup = await fakeActiveRun(gamma, me.userId, crew.threadId);
       const gammaAlone = await fakeActiveRun(gamma, me.userId, gammaThread.id);
       const betaInGroup = await fakeActiveRun(beta, me.userId, crew.threadId);
@@ -4682,7 +4688,9 @@ describeJourneys("required product journeys", () => {
         name: "Crew",
         botIds: [alpha.id, beta.id],
       });
-      const alphaThread = await prisma.thread.findFirstOrThrow({ where: { botId: alpha.id } });
+      const alphaThread = await prisma.thread.findFirstOrThrow({
+        where: { botId: alpha.id, isHome: true },
+      });
       const botState = () =>
         prisma.bot.findUniqueOrThrow({
           where: { id: alpha.id },
@@ -4712,7 +4720,9 @@ describeJourneys("required product journeys", () => {
       expect(await eventCount(crew.threadId, "group.updated")).toBe(1);
 
       // A provider that pads omitted fields with null must not clear the section on a pin.
-      const chiefThread = await prisma.thread.findFirstOrThrow({ where: { botId: chief.id } });
+      const chiefThread = await prisma.thread.findFirstOrThrow({
+        where: { botId: chief.id, isHome: true },
+      });
       expect(
         await runAsSystem("background job run.continue", () =>
           organizeBot(
@@ -4766,7 +4776,9 @@ describeJourneys("required product journeys", () => {
 
     async function createManagedBot(cookie: string, name: string) {
       const child = await createBot(cookie, name);
-      const thread = await prisma.thread.findFirstOrThrow({ where: { botId: child.id } });
+      const thread = await prisma.thread.findFirstOrThrow({
+        where: { botId: child.id, isHome: true },
+      });
       return { ...child, threadId: thread.id };
     }
 
@@ -4860,7 +4872,9 @@ describeJourneys("required product journeys", () => {
     it("a run that took in a channel message still asks before changing the bots it manages", async () => {
       const { cookie, me, chief } = await fleetOwner("taint");
       const scout = await createManagedBot(cookie, "Scout");
-      const chiefThread = await prisma.thread.findFirstOrThrow({ where: { botId: chief.id } });
+      const chiefThread = await prisma.thread.findFirstOrThrow({
+        where: { botId: chief.id, isHome: true },
+      });
       // A user run that already claimed a message which arrived while it worked, as claimSteering
       // records it; the scripted runtime then makes its fleet call.
       async function steeredRun(

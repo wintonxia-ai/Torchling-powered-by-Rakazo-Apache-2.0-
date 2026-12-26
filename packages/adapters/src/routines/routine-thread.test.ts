@@ -27,6 +27,7 @@ describe("routineGroupThreadId", () => {
     expect(findFirst).toHaveBeenCalledWith({
       where: {
         id: "group-thread",
+        archivedAt: null,
         spaceId: "space-1",
         OR: [
           { botId: "bot-1" },

@@ -1,7 +1,7 @@
 import type { AgentHomeStore, SandboxProvider } from "@rakazo/adapter-kit";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import * as dbModule from "@rakazo/db";
-import { computerLeaseTopic, IsolationError } from "@rakazo/db";
+import { IsolationError } from "@rakazo/db";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InMemoryRealtimeFanout } from "../notifications/realtime.js";
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
@@ -375,8 +375,7 @@ describe("personal-space managed desktop switch, single-active mutex, and queue 
     );
 
     await new Promise((r) => setTimeout(r, 20));
-    await releaseComputerExecutionLease(prisma, mainLease);
-    await realtime.publish(computerLeaseTopic("comp-team-a"), "");
+    await releaseComputerExecutionLease(prisma, mainLease, realtime);
 
     const subLease = await waiting;
     expect(subLease).toMatchObject({

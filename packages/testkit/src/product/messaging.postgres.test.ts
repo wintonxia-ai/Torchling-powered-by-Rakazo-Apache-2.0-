@@ -83,7 +83,7 @@ describeMessaging("messaging surface journeys", () => {
     expect(res.status).toBe(200);
     const identity = await waitForDatabase(async () => findIdentity(address));
     const thread = await waitForDatabase(async () =>
-      prisma.thread.findFirst({ where: { botId: identity.botId } }),
+      prisma.thread.findFirst({ where: { botId: identity.botId, isHome: true } }),
     );
     const message = await waitForDatabase(async () =>
       prisma.message.findUnique({
@@ -181,7 +181,9 @@ describeMessaging("messaging surface journeys", () => {
 
     const userMessage = await prisma.message.findFirst({
       where: {
-        threadId: (await prisma.thread.findFirstOrThrow({ where: { botId: identity.botId } })).id,
+        threadId: (
+          await prisma.thread.findFirstOrThrow({ where: { botId: identity.botId, isHome: true } })
+        ).id,
         role: "user",
       },
     });
@@ -228,7 +230,9 @@ describeMessaging("messaging surface journeys", () => {
     await new Promise((resolve) => setTimeout(resolve, 500));
 
     const identity = await requireIdentity(sender);
-    const thread = await prisma.thread.findFirstOrThrow({ where: { botId: identity.botId } });
+    const thread = await prisma.thread.findFirstOrThrow({
+      where: { botId: identity.botId, isHome: true },
+    });
     const userMessages = await prisma.message.findMany({
       where: { threadId: thread.id, role: "user" },
     });
@@ -259,7 +263,9 @@ describeMessaging("messaging surface journeys", () => {
     await waitForDatabase(async () => (await sentReplies()) === 1);
 
     // The owner started a turn in the app; it is still queued when the text arrives.
-    const thread = await prisma.thread.findFirstOrThrow({ where: { botId: identity.botId } });
+    const thread = await prisma.thread.findFirstOrThrow({
+      where: { botId: identity.botId, isHome: true },
+    });
     const task = await prisma.task.create({
       data: {
         spaceId: identity.spaceId,
@@ -561,7 +567,9 @@ describeMessaging("messaging surface journeys", () => {
 
     await text("keep working until I stop you", `stop-work-${stamp}`);
     const identity = await waitForDatabase(async () => findIdentity(owner));
-    const thread = await prisma.thread.findFirstOrThrow({ where: { botId: identity.botId } });
+    const thread = await prisma.thread.findFirstOrThrow({
+      where: { botId: identity.botId, isHome: true },
+    });
     const first = await running();
 
     await text("stop", `stop-group-${stamp}`, {

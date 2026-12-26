@@ -25,11 +25,13 @@ import {
   commitBotUpdate,
   createGroupRepos,
   createRepos,
+  homeThreadSelect,
   InstructionConflictError,
   IsolationError,
   isRecordNotFound,
   SpaceDeletionInProgressError,
   storedMessageBlocks,
+  withHomeThread,
 } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import type { FleetCardSummary } from "../approvals/approval-ask.js";
@@ -1142,7 +1144,7 @@ const botSelect = {
   modelId: true,
   thinkingLevel: true,
   userId: true,
-  thread: { select: { id: true } },
+  ...homeThreadSelect({ id: true }),
 } satisfies Prisma.BotSelect;
 
 function activeBotsWhere(run: FleetRun): Prisma.BotWhereInput {
@@ -1202,7 +1204,7 @@ export async function resolveBot(
   if (bots.length > 1) {
     return refuse(`More than one bot is named "${name}". Pass bot_id instead.`);
   }
-  if (bots[0]) return bots[0];
+  if (bots[0]) return withHomeThread(bots[0]);
   return refuse(
     id
       ? `No bot with id "${id}". Call list_fleet for ids.`

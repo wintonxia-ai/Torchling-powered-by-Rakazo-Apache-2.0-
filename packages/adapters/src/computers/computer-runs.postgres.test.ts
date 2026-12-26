@@ -7,6 +7,8 @@ import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   asSystem,
   createDb,
+  homeThreadInclude,
+  homeThreadOf,
   reconcileComputerRuns,
   recordComputerRunEnd,
   recordComputerRunStart,
@@ -144,11 +146,11 @@ describePostgres("computer runs (PostgreSQL)", () => {
         name: "Waiting",
         color: "ink",
         computerId: o.id,
-        thread: { create: { spaceId: o.id, userId: o.id } },
+        threads: { create: { isHome: true, spaceId: o.id, userId: o.id } },
       },
-      include: { thread: true },
+      include: homeThreadInclude,
     });
-    const threadId = bot.thread!.id;
+    const threadId = homeThreadOf(bot)!.id;
     const task = await system.task.create({
       data: {
         spaceId: o.id,
@@ -206,11 +208,11 @@ describePostgres("computer runs (PostgreSQL)", () => {
           name: "Delegating",
           color: "ink",
           computerId: o.id,
-          thread: { create: { spaceId: o.id, userId: o.id } },
+          threads: { create: { isHome: true, spaceId: o.id, userId: o.id } },
         },
-        include: { thread: true },
+        include: homeThreadInclude,
       });
-      const threadId = bot.thread!.id;
+      const threadId = homeThreadOf(bot)!.id;
       const task = await system.task.create({
         data: {
           spaceId: o.id,

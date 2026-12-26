@@ -73,14 +73,14 @@ function context(servoComputerId: string) {
       name: "Coder",
       computerId: "computer-team",
       computerSwitching: false,
-      thread: { id: "thread-coder" },
+      threads: [{ id: "thread-coder" }],
     },
     {
       id: "bot-servo",
       name: "Servo",
       computerId: servoComputerId,
       computerSwitching: false,
-      thread: { id: "thread-servo" },
+      threads: [{ id: "thread-servo" }],
     },
   ]);
   const ctx = {
@@ -227,7 +227,11 @@ describe("sending files to another bot", () => {
     expect(findMany).toHaveBeenCalledTimes(2);
     expect(findMany).toHaveBeenNthCalledWith(2, {
       where: { spaceId: "space-1", archivedAt: null },
-      select: { id: true, name: true, thread: { select: { id: true } } },
+      select: {
+        id: true,
+        name: true,
+        threads: { where: { isHome: true }, take: 1, select: { id: true } },
+      },
     });
     expect(mocks.readWorkspaceFile).not.toHaveBeenCalled();
     expect(mocks.messageBot).not.toHaveBeenCalled();

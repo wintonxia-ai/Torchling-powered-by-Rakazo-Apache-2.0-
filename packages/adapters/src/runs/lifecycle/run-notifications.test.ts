@@ -37,6 +37,7 @@ function deps({
   groupId = null as string | null,
   publish = vi.fn(async () => undefined),
   members = ["user-1"],
+  isHome = true,
 } = {}) {
   const send = vi.fn(async () => undefined);
   const value = {
@@ -57,7 +58,7 @@ function deps({
       run: {
         findFirst: async () => ({
           bot: { id: "bot-1", name: "Scout", color: "#000000", avatarSet: "", notifyOnFinish },
-          thread: { groupId },
+          thread: { groupId, isHome, userId: "user-1" },
         }),
       },
     },
@@ -143,6 +144,14 @@ describe("notifications in a shared Space", () => {
       "user-1",
       "user-2",
     ]);
+  });
+
+  it("keeps a private topic preview with its owner even in a shared Space", async () => {
+    const { value, publish, send } = deps({ members: shared, isHome: false });
+    await notifyRun(value, run, message);
+    expect(recipients(send)).toEqual(["user-1"]);
+    expect(publish).toHaveBeenCalledOnce();
+    expect(publish).toHaveBeenCalledWith("user-1", expect.anything());
   });
 
   it("reaches every member of a larger Space, a few at a time", async () => {

@@ -69,7 +69,7 @@ async function setup(computer: Record<string, unknown> = {}) {
     archivedAt: null,
     computerId: "comp-1",
     disabledBuiltinTools: ["web_fetch"],
-    thread: null,
+    threads: [],
     computer: row,
   };
   const prisma = db.prisma as unknown as Record<string, Record<string, unknown>>;

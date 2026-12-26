@@ -11,7 +11,12 @@ import type { ComputerUpdate } from "@rakazo/contracts";
 import { ComputerUpdateSchema } from "@rakazo/contracts";
 import { computerUsingRuns, QUEUE_HOLDING_RUN_STATUSES } from "@rakazo/core";
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
-import { draftRecordingsOfLeaseInTransaction, spaceTakesWork } from "@rakazo/db";
+import {
+  draftRecordingsOfLeaseInTransaction,
+  homeThreadOf,
+  homeThreadSelect,
+  spaceTakesWork,
+} from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import { announceUnsavedHome, scheduleComputerSleep } from "./computer-idle.js";
 import {
@@ -505,12 +510,13 @@ async function recordTakeoverHandback(
   try {
     const bot = await deps.prisma.bot.findFirst({
       where: { id: botId },
-      select: { thread: { select: { id: true } } },
+      select: homeThreadSelect({ id: true }),
     });
-    if (!bot?.thread) return;
+    const home = homeThreadOf(bot);
+    if (!home) return;
     await deps.events.append({
       spaceId: handback.spaceId,
-      threadId: bot.thread.id,
+      threadId: home.id,
       botId,
       type: "computer.takeover.released",
       payload: { holder: "none", leaseId: handback.leaseId, reason: "released" },

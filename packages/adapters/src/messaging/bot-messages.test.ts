@@ -85,11 +85,15 @@ function deps(
         .fn()
         .mockResolvedValue(
           options.bots ?? [
-            { id: "bot-target", name: "Analyst", title: "", thread: { id: "thread-target" } },
+            { id: "bot-target", name: "Analyst", title: "", threads: [{ id: "thread-target" }] },
           ],
         ),
     },
-    message: { findUnique: messageFindUnique, findMany: vi.fn().mockResolvedValue([]) },
+    message: {
+      findFirst: vi.fn().mockResolvedValue({ threadId: "thread-target" }),
+      findUnique: messageFindUnique,
+      findMany: vi.fn().mockResolvedValue([]),
+    },
     run: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     $transaction: vi.fn(async (fn: (client: unknown) => unknown) => {
       transactionAttempts += 1;
@@ -130,8 +134,8 @@ describe("messaging another bot", () => {
   it("does not deliver when multiple bots have the same exact name", async () => {
     const harness = deps({
       bots: [
-        { id: "bot-first", name: "Reviewer", thread: { id: "thread-first" } },
-        { id: "bot-second", name: "Reviewer", thread: { id: "thread-second" } },
+        { id: "bot-first", name: "Reviewer", threads: [{ id: "thread-first" }] },
+        { id: "bot-second", name: "Reviewer", threads: [{ id: "thread-second" }] },
       ],
     });
     const sent = await messageBot(harness.deps, run, sender, {
@@ -247,7 +251,9 @@ describe("messaging another bot", () => {
 
   it("refuses a bot messaging itself", async () => {
     const harness = deps({
-      bots: [{ id: "bot-sender", name: "Researcher", title: "", thread: { id: "thread-sender" } }],
+      bots: [
+        { id: "bot-sender", name: "Researcher", title: "", threads: [{ id: "thread-sender" }] },
+      ],
     });
     const sent = await messageBot(harness.deps, run, sender, {
       bot_id: "bot-sender",
@@ -274,9 +280,9 @@ describe("messaging another bot", () => {
   it("names the bots a failed lookup could have used, never the sender or one without a chat", async () => {
     const harness = deps({
       bots: [
-        { id: "bot-sender", name: "Researcher", thread: { id: "thread-sender" } },
-        { id: "bot-target", name: "Analyst", thread: { id: "thread-target" } },
-        { id: "bot-quiet", name: "Drafthelper", thread: null },
+        { id: "bot-sender", name: "Researcher", threads: [{ id: "thread-sender" }] },
+        { id: "bot-target", name: "Analyst", threads: [{ id: "thread-target" }] },
+        { id: "bot-quiet", name: "Drafthelper", threads: [] },
       ],
     });
     const sent = await messageBot(harness.deps, run, sender, {
@@ -293,7 +299,7 @@ describe("messaging another bot", () => {
 
   it("says when no other bot can be messaged, instead of listing nothing", async () => {
     const harness = deps({
-      bots: [{ id: "bot-sender", name: "Researcher", thread: { id: "thread-sender" } }],
+      bots: [{ id: "bot-sender", name: "Researcher", threads: [{ id: "thread-sender" }] }],
     });
     const sent = await messageBot(harness.deps, run, sender, {
       bot_id: "bot-missing",
@@ -311,7 +317,7 @@ describe("messaging another bot", () => {
       bots: Array.from({ length: 20 }, (_, index) => ({
         id: `bot-${index}`,
         name: `Bot number ${index}`,
-        thread: { id: `thread-${index}` },
+        threads: [{ id: `thread-${index}` }],
       })),
     });
     const sent = await messageBot(harness.deps, run, sender, {
@@ -329,7 +335,7 @@ describe("messaging another bot", () => {
 
   it("keeps a bot name on one clean line in the error", async () => {
     const harness = deps({
-      bots: [{ id: "bot-weird", name: "Line\nbreak", thread: { id: "thread-weird" } }],
+      bots: [{ id: "bot-weird", name: "Line\nbreak", threads: [{ id: "thread-weird" }] }],
     });
     const sent = await messageBot(harness.deps, run, sender, {
       bot_id: "bot-missing",
@@ -427,6 +433,31 @@ describe("messaging another bot", () => {
     expect(harness.tx.run.create).not.toHaveBeenCalled();
   });
 
+  it("never redirects a return with a missing request reference to Home", async () => {
+    const harness = deps({
+      hopBlocks: [
+        {
+          kind: "bot_message_received",
+          fromBotId: "bot-target",
+          fromBotName: "Analyst",
+          text: "please finish",
+          hop: 1,
+          intent: "request",
+        },
+      ],
+    });
+    const sent = await messageBot(
+      harness.deps,
+      { ...run, sourceMessageId: "message-source" },
+      sender,
+      { bot_id: "bot-target", message: "finished", intent: "result" },
+      { returnFrom: "ended" },
+    );
+    expect(sent.ok).toBe(false);
+    expect(harness.tx.message.create).not.toHaveBeenCalled();
+    expect(harness.tx.run.create).not.toHaveBeenCalled();
+  });
+
   it("allows a final result back through after the request hop limit", async () => {
     const harness = deps({
       hopBlocks: [
@@ -464,8 +495,8 @@ describe("messaging another bot", () => {
   it("does not inherit a request reply link when messaging another bot", async () => {
     const harness = deps({
       bots: [
-        { id: "bot-target", name: "Analyst", title: "", thread: { id: "thread-target" } },
-        { id: "bot-other", name: "Writer", title: "", thread: { id: "thread-other" } },
+        { id: "bot-target", name: "Analyst", title: "", threads: [{ id: "thread-target" }] },
+        { id: "bot-other", name: "Writer", title: "", threads: [{ id: "thread-other" }] },
       ],
       hopBlocks: [
         {
@@ -548,8 +579,8 @@ describe("messaging another bot", () => {
   it("does not let a result label bypass the hop limit toward an unrelated bot", async () => {
     const harness = deps({
       bots: [
-        { id: "bot-target", name: "Analyst", title: "", thread: { id: "thread-target" } },
-        { id: "bot-other", name: "Writer", title: "", thread: { id: "thread-other" } },
+        { id: "bot-target", name: "Analyst", title: "", threads: [{ id: "thread-target" }] },
+        { id: "bot-other", name: "Writer", title: "", threads: [{ id: "thread-other" }] },
       ],
       hopBlocks: [
         {

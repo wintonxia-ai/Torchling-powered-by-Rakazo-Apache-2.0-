@@ -2,6 +2,8 @@ import type { JobPublisher } from "@rakazo/adapter-kit";
 import { ACTIVE_RUN_STATUSES, computerUsingRuns, ONCE_ROUTINE_CRON } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
 import {
+  homeThreadOf,
+  homeThreadSelect,
   isUniqueViolation,
   memberHasModelAccess,
   STRATEGIC_INITIATIVE_NONCE_PREFIX,
@@ -27,7 +29,7 @@ type StrategicBot = {
   spaceId: string;
   userId: string;
   name: string;
-  thread: { id: string } | null;
+  threadId: string;
   scratchpadItems: Array<{
     title: string;
     notes: string;
@@ -108,7 +110,7 @@ function strategicBotEligibility(now: Date): Prisma.BotWhereInput {
     archivedAt: null,
     dailyCheckIns: true,
     space: { deletingAt: null, pausedAt: null },
-    thread: { isNot: null },
+    threads: { some: { isHome: true } },
     scratchpadItems: {
       some: {
         status: "open",
@@ -199,7 +201,7 @@ export async function reconcileStrategicInitiatives(deps: {
         spaceId: true,
         userId: true,
         name: true,
-        thread: { select: { id: true } },
+        ...homeThreadSelect({ id: true }),
         scratchpadItems: {
           where: {
             status: "open",
@@ -219,7 +221,8 @@ export async function reconcileStrategicInitiatives(deps: {
     cursor = bots[bots.length - 1]!.id;
     for (const bot of bots) {
       // The free checks first, so a bot with nothing to plan costs no queries.
-      if (!bot.thread) continue;
+      const threadId = homeThreadOf(bot)?.id;
+      if (!threadId) continue;
       const scratchpadItems = bot.scratchpadItems
         .filter((item) => !bot.routines.some((routine) => item.notes.includes(routine.id)))
         .slice(0, MAX_ITEMS_IN_PROMPT);
@@ -231,7 +234,11 @@ export async function reconcileStrategicInitiatives(deps: {
       if (!membership) continue;
       // The bot's person pays: a guest's run is decided by their own plan, not the space's.
       if (deps.billingEnabled && !(await memberHasModelAccess(deps.prisma, bot))) continue;
-      const runId = await queueStrategicInitiativeRun(deps, { ...bot, scratchpadItems }, deps.now);
+      const runId = await queueStrategicInitiativeRun(
+        deps,
+        { ...bot, threadId, scratchpadItems },
+        deps.now,
+      );
       if (!runId) continue;
       queued += 1;
       await wakeRun(deps.jobs, runId);
@@ -281,7 +288,7 @@ async function queueStrategicInitiativeRun(
     return await deps.prisma.$transaction(async (tx) => {
       // Match the thread-before-bot lock order used by message creation. Recheck after
       // the lock so concurrent sweeps and a user starting work cannot race this claim.
-      await tx.$queryRaw`SELECT id FROM threads WHERE id = ${bot.thread!.id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM threads WHERE id = ${bot.threadId} FOR UPDATE`;
       const eligible = await tx.bot.findFirst({
         where: {
           id: bot.id,
@@ -304,7 +311,7 @@ async function queueStrategicInitiativeRun(
         data: {
           spaceId: bot.spaceId,
           botId: bot.id,
-          threadId: bot.thread!.id,
+          threadId: bot.threadId,
           userId: bot.userId,
           prompt: initiativePrompt(bot),
           status: "queued",
@@ -314,7 +321,7 @@ async function queueStrategicInitiativeRun(
         data: {
           spaceId: bot.spaceId,
           botId: bot.id,
-          threadId: bot.thread!.id,
+          threadId: bot.threadId,
           taskId: task.id,
           userId: bot.userId,
           status: "queued",

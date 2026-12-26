@@ -1,5 +1,6 @@
 import { isServerRunError, normalizeRunError } from "@rakazo/core";
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
+import { homeThreadOf, homeThreadSelect } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import type { RoutineRunRef } from "./routine-backoff.js";
 import { routineGroupThreadId } from "./routine-thread.js";
@@ -110,12 +111,12 @@ export async function pauseRoutineAfterRepeatedFailures(
   // The chat its next run would use, as a scheduled tick picks it.
   const threadId =
     (await routineGroupThreadId(deps.prisma, paused.routine, run.botId)) ??
-    (
+    homeThreadOf(
       await deps.prisma.bot.findUnique({
         where: { id: run.botId },
-        select: { thread: { select: { id: true } } },
-      })
-    )?.thread?.id;
+        select: homeThreadSelect({ id: true }),
+      }),
+    )?.id;
   if (!threadId) return;
   await postRoutineWatchMessage(deps, {
     spaceId: run.spaceId,

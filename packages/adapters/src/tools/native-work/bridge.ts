@@ -25,7 +25,7 @@ export async function privateMain(
     JOIN public.spaces s ON s.id=h.space AND s."organizationId"=h.org AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
     JOIN public.bots b ON b.id=h.main_bot AND b."spaceId"=h.space AND b."userId"=h.uid
       AND b."archivedAt" IS NULL AND b."parentBotId" IS NULL AND b."spawnKey" IS NULL
-    JOIN public.threads t ON t."botId"=b.id AND t."spaceId"=s.id AND t."userId"=h.uid
+    JOIN public.threads t ON t."isHome" AND t."botId"=b.id AND t."spaceId"=s.id AND t."userId"=h.uid
       AND t."groupId" IS NULL AND t."externalConversationId" IS NULL AND t."helperBotId" IS NULL
     WHERE h.org=${org} AND h.uid=${home.userId} AND h.space=${home.spaceId} AND h.main_bot=${home.botId}
       AND torchling_governance.bot_access_workspace(h.org,h.uid,b.id,h.space) IS NOT NULL

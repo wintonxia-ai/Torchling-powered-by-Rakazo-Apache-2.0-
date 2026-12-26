@@ -97,8 +97,8 @@ export function resourcesCases(get: () => AuthorizationContext) {
         storageKey: "test/owner-secret.txt",
       },
     });
-    const ownerThread = await db.thread.findUniqueOrThrow({
-      where: { botId: ownerBot.id },
+    const ownerThread = await db.thread.findFirstOrThrow({
+      where: { botId: ownerBot.id, isHome: true },
     });
     const ownerTask = await asSystem(handles.prisma).task.create({
       data: {

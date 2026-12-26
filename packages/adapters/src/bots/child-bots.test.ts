@@ -57,6 +57,12 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
+function linkDirectory(target: string, link: string) {
+  return process.platform === "win32"
+    ? symlink(path.resolve(path.dirname(link), target), link, "junction")
+    : symlink(target, link, "dir");
+}
+
 const context = {
   operationId: "test",
   traceId: "test",
@@ -78,62 +84,81 @@ function noGroupMemberships() {
 }
 
 describe("spawned bot creation", () => {
-  it("returns the existing child when a spawn is retried", async () => {
-    const findUnique = vi.fn().mockResolvedValue({
-      id: "child-1",
-      name: "Scout",
-      thread: { id: "thread-1" },
-    });
-    const enqueue = vi.fn().mockResolvedValue(undefined);
-    const prisma = {
-      bot: {
-        count: vi.fn().mockResolvedValue(0),
-        findFirst: vi.fn().mockResolvedValue({ id: "parent-1" }),
-        findUnique,
-      },
-      deploymentSettings: { findUnique: vi.fn().mockResolvedValue(null) },
-      run: { findUnique: vi.fn().mockResolvedValue({ id: "child-run-1" }) },
-      $transaction: vi.fn().mockRejectedValue(new Error("unique spawn key")),
-    } as unknown as PrismaClient;
-
-    const result = await spawnBot(
-      {
-        prisma,
-        jobs: { enqueue } as unknown as JobPublisher,
-      },
-      {
-        spawnedBy: {
-          id: "parent-1",
-          name: "Chief",
-          spaceId: "workspace-1",
-          userId: "user-1",
+  it.each([true, false])(
+    "returns the existing child when a spawn is retried (Home exists: %s)",
+    async (hasHome) => {
+      const findUnique = vi.fn().mockResolvedValue({
+        id: "child-1",
+        name: "Scout",
+        userId: context.userId,
+        spaceId: context.spaceId,
+        threads: hasHome ? [{ id: "thread-1" }] : [],
+      });
+      const createMany = vi.fn().mockResolvedValue({ count: 1 });
+      const enqueue = vi.fn().mockResolvedValue(undefined);
+      const prisma = {
+        bot: {
+          count: vi.fn().mockResolvedValue(0),
+          findFirst: vi.fn().mockResolvedValue({ id: "parent-1" }),
+          findUnique,
         },
-        runId: "run-retry",
-        spawnKey: "tool-call-1",
-        name: " Scout ",
-        description: "Ignored on a retry",
-        prompt: "Do not enqueue this twice",
-      },
-    );
+        thread: {
+          findFirst: vi.fn().mockResolvedValue(null),
+          createMany,
+          findFirstOrThrow: vi.fn().mockResolvedValue({ id: "thread-1" }),
+        },
+        deploymentSettings: { findUnique: vi.fn().mockResolvedValue(null) },
+        run: { findUnique: vi.fn().mockResolvedValue({ id: "child-run-1" }) },
+        $transaction: vi.fn().mockRejectedValue(new Error("unique spawn key")),
+      } as unknown as PrismaClient;
 
-    expect(findUnique).toHaveBeenCalledWith({
-      where: {
-        spaceId_spawnKey: {
-          spaceId: "workspace-1",
+      const result = await spawnBot(
+        {
+          prisma,
+          jobs: { enqueue } as unknown as JobPublisher,
+        },
+        {
+          spawnedBy: {
+            id: "parent-1",
+            name: "Chief",
+            spaceId: "workspace-1",
+            userId: "user-1",
+          },
+          runId: "run-retry",
           spawnKey: "tool-call-1",
+          name: " Scout ",
+          description: "Ignored on a retry",
+          prompt: "Do not enqueue this twice",
         },
-      },
-      include: { thread: true },
-    });
-    expect(result).toEqual({
-      ok: true,
-      duplicate: true,
-      botId: "child-1",
-      name: "Scout",
-      threadId: "thread-1",
-    });
-    expect(enqueue).toHaveBeenCalledOnce();
-  });
+      );
+
+      expect(findUnique).toHaveBeenCalledWith({
+        where: {
+          spaceId_spawnKey: {
+            spaceId: "workspace-1",
+            spawnKey: "tool-call-1",
+          },
+        },
+        include: { threads: { where: { isHome: true }, take: 1 } },
+      });
+      expect(result).toEqual({
+        ok: true,
+        duplicate: true,
+        botId: "child-1",
+        name: "Scout",
+        threadId: "thread-1",
+      });
+      if (hasHome) expect(createMany).not.toHaveBeenCalled();
+      else
+        expect(createMany).toHaveBeenCalledWith({
+          data: [
+            { botId: "child-1", spaceId: context.spaceId, userId: context.userId, isHome: true },
+          ],
+          skipDuplicates: true,
+        });
+      expect(enqueue).toHaveBeenCalledOnce();
+    },
+  );
 
   it("passes computerMode through to createBot", async () => {
     const createBot = vi.fn().mockResolvedValue({
@@ -688,10 +713,12 @@ describe("destroyBot", () => {
     "dissolves groups and purges only their learned conversations (deleteMemories=%s)",
     async (deleteMemories) => {
       const preservePersonal = vi.fn();
-      const directThread = vi.fn(async () => ({
-        id: "direct-thread",
-        historyCompactionGeneration: 7,
-      }));
+      const directThread = vi.fn(async () => [
+        {
+          id: "direct-thread",
+          historyCompactionGeneration: 7,
+        },
+      ]);
       const purgeHistory = vi.fn<SemanticMemoryProvider["purgeHistory"]>(async () => ({
         ok: deleteMemories,
         value: undefined,
@@ -751,7 +778,7 @@ describe("destroyBot", () => {
           externalEffect: { deleteMany: vi.fn(async () => ({ count: 0 })) },
           message: { findMany: vi.fn(async () => []) },
           $queryRaw: queryRaw,
-          thread: { findUnique: directThread },
+          thread: { findMany: directThread },
           chatGroup: {
             findMany: vi.fn().mockResolvedValue([
               {
@@ -1227,7 +1254,7 @@ describe("destroyBot", () => {
       await mkdir(keptProfile, { recursive: true });
       await mkdir(path.dirname(linkedProfile), { recursive: true });
       await writeFile(path.join(keptProfile, "Cookies"), "keep");
-      await symlink(keptProfile, linkedProfile);
+      await linkDirectory(keptProfile, linkedProfile);
       const team = {
         id: "team-computer",
         homeKey: "team-workspace-1",
@@ -1275,7 +1302,7 @@ describe("destroyBot", () => {
       await mkdir(victim, { recursive: true });
       await writeFile(path.join(victim, "Cookies"), "keep");
       await writeFile(notes, "keep");
-      await symlink(decoy, path.join(teamHome, ".browser-profiles"));
+      await linkDirectory(decoy, path.join(teamHome, ".browser-profiles"));
       const team = {
         id: "team-computer",
         homeKey: "team-workspace-1",
@@ -1407,7 +1434,7 @@ describe("destroyBot", () => {
       const victim = path.join(decoy, profileDirectory("bot-1"));
       await mkdir(victim, { recursive: true });
       await writeFile(path.join(victim, "Cookies"), "remote-keep");
-      await symlink(decoy, path.join(remote, ".browser-profiles"));
+      await linkDirectory(decoy, path.join(remote, ".browser-profiles"));
       const execute = vi.fn(async function* (_computer: unknown, request: CommandRequest) {
         const result = runInWorkspace(remote, request.argv);
         if (result.stderr) yield { type: "stderr" as const, data: result.stderr };
@@ -2173,9 +2200,12 @@ describe("destroyBot", () => {
       const home = new LocalAgentHomeStore(root);
       const teamHome = home.pathFor("team-workspace-1");
       await seedFile(teamHome, "bots/bot-2/notes.txt", "stored-keep");
-      await symlink(path.join(teamHome, "bots", "bot-2"), path.join(teamHome, "bots", "bot-1"));
+      await linkDirectory(
+        path.join(teamHome, "bots", "bot-2"),
+        path.join(teamHome, "bots", "bot-1"),
+      );
       await seedFile(remote, "bots/bot-2/notes.txt", "remote-keep");
-      await symlink("bot-2", path.join(remote, "bots", "bot-1"));
+      await linkDirectory("bot-2", path.join(remote, "bots", "bot-1"));
       const execute = vi.fn(async function* (_computer: unknown, request: CommandRequest) {
         const result = runInWorkspace(remote, request.argv);
         if (result.stderr) yield { type: "stderr" as const, data: result.stderr };
@@ -2232,7 +2262,7 @@ describe("destroyBot", () => {
       const home = new LocalAgentHomeStore(root);
       const teamHome = home.pathFor("team-workspace-1");
       await seedFile(teamHome, "decoy/bot-1/notes.txt", "keep");
-      await symlink(path.join(teamHome, "decoy"), path.join(teamHome, "bots"));
+      await linkDirectory(path.join(teamHome, "decoy"), path.join(teamHome, "bots"));
       const team = {
         id: "team-computer",
         homeKey: "team-workspace-1",
@@ -2330,7 +2360,7 @@ describe("destroyBot", () => {
         if (resolved !== folder) return;
         fsHooks.afterRealpath = undefined;
         await rename(path.join(teamHome, "bots"), path.join(teamHome, "bots-before-swap"));
-        await symlink(victim, path.join(teamHome, "bots"));
+        await linkDirectory(victim, path.join(teamHome, "bots"));
       };
       const team = {
         id: "team-computer",
@@ -2386,7 +2416,7 @@ describe("destroyBot", () => {
           path.join(teamHome, ".browser-profiles"),
           path.join(teamHome, "profiles-before-swap"),
         );
-        await symlink(
+        await linkDirectory(
           path.join(victim, ".browser-profiles"),
           path.join(teamHome, ".browser-profiles"),
         );

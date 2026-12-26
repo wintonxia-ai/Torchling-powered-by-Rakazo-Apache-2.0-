@@ -1,6 +1,6 @@
 import type { MessageBlock } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
-import { createThreadMessage, runAsSystem } from "@rakazo/db";
+import { createThreadMessage, homeThreadOf, homeThreadSelect, runAsSystem } from "@rakazo/db";
 
 const TOPICS = [
   "the onboarding funnel",
@@ -214,9 +214,9 @@ export async function seedBenchmarkThread(
   return runAsSystem("benchmark seed", async () => {
     const bot = await prisma.bot.findUniqueOrThrow({
       where: { id: botId },
-      select: { spaceId: true, thread: { select: { id: true } } },
+      select: { spaceId: true, ...homeThreadSelect({ id: true }) },
     });
-    const threadId = bot.thread?.id;
+    const threadId = homeThreadOf(bot)?.id;
     if (!threadId) throw new Error(`${name} has no thread`);
     let lastMessageId = "";
     let bytes = 0;

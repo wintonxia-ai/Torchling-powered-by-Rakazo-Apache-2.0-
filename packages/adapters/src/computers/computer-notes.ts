@@ -2,6 +2,8 @@ import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   appendEventInTransaction,
   createThreadMessageInTransaction,
+  homeThreadOf,
+  homeThreadSelect,
   isUniqueViolation,
   THREAD_LOCK_TRANSACTION_OPTIONS,
 } from "@rakazo/db";
@@ -38,11 +40,11 @@ export async function postComputerNote(
   const blocks = [{ kind: "meta" as const, text }];
   const bots = await deps.prisma.bot.findMany({
     where: { computerId: computer.id },
-    select: { id: true, thread: { select: { id: true } } },
+    select: { id: true, ...homeThreadSelect({ id: true }) },
   });
   for (const bot of bots) {
-    if (!bot.thread) continue;
-    const threadId = bot.thread.id;
+    const threadId = homeThreadOf(bot)?.id;
+    if (!threadId) continue;
     try {
       const seq = await deps.prisma.$transaction(async (tx) => {
         const existing = await tx.message.findUnique({

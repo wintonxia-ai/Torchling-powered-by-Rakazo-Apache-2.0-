@@ -83,7 +83,7 @@ function pendingTimerFixture(reuse = true, patch: Record<string, unknown> = {}) 
       updateMany: vi.fn(async () => ({ count: 1 })),
       deleteMany: vi.fn(async () => ({ count: 1 })),
     },
-    bot: { findUnique: vi.fn(async () => ({ id: "bot-1", thread: { id: "thread-1" } })) },
+    bot: { findUnique: vi.fn(async () => ({ id: "bot-1", threads: [{ id: "thread-1" }] })) },
     space: { findFirst: vi.fn(async () => null) },
     agentSkill: { findMany: vi.fn(async () => []) },
     $transaction: vi.fn(async (callback: (client: unknown) => Promise<unknown>) => callback(tx)),

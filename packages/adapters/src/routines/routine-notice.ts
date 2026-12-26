@@ -3,6 +3,8 @@ import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   appendEventInTransaction,
   createThreadMessageInTransaction,
+  homeThreadOf,
+  homeThreadSelect,
   THREAD_LOCK_TRANSACTION_OPTIONS,
 } from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
@@ -77,9 +79,9 @@ async function offersWebhookKey(prisma: PrismaClient, input: RoutineNoticeInput)
 async function botThreadId(prisma: PrismaClient, botId: string): Promise<string | undefined> {
   const bot = await prisma.bot.findUnique({
     where: { id: botId },
-    select: { thread: { select: { id: true } } },
+    select: homeThreadSelect({ id: true }),
   });
-  return bot?.thread?.id;
+  return homeThreadOf(bot)?.id;
 }
 
 /**

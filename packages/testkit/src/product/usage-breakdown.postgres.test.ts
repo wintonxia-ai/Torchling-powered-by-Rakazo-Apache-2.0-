@@ -65,7 +65,9 @@ describeBreakdown("usage.breakdown", () => {
     const alpha = await create("Alpha");
     const beta = await create("Beta");
     const gone = await create("Gone");
-    const thread = await prisma.thread.findFirstOrThrow({ where: { botId: alpha.id } });
+    const thread = await prisma.thread.findFirstOrThrow({
+      where: { botId: alpha.id, isHome: true },
+    });
     const owner = { spaceId: thread.spaceId, userId: thread.userId };
 
     const runA1 = `run-a1-${stamp}`;
@@ -126,7 +128,9 @@ describeBreakdown("usage.breakdown", () => {
       instructions: "",
       notifyOnFinish: false,
     });
-    const otherThread = await prisma.thread.findFirstOrThrow({ where: { botId: otherBot.id } });
+    const otherThread = await prisma.thread.findFirstOrThrow({
+      where: { botId: otherBot.id, isHome: true },
+    });
     await prisma.usageRecord.create({
       data: {
         spaceId: otherThread.spaceId,
@@ -329,7 +333,7 @@ describeBreakdown("usage.breakdown", () => {
       active: false,
       notify: false,
     });
-    const thread = await prisma.thread.findFirstOrThrow({ where: { botId: bot.id } });
+    const thread = await prisma.thread.findFirstOrThrow({ where: { botId: bot.id, isHome: true } });
     const owner = { spaceId: thread.spaceId, userId: thread.userId };
     const task = await prisma.task.create({
       data: { ...owner, botId: bot.id, threadId: thread.id, prompt: "p", status: "completed" },
@@ -411,7 +415,7 @@ describeBreakdown("usage.breakdown", () => {
       instructions: "",
       notifyOnFinish: false,
     });
-    const home = await prisma.thread.findFirstOrThrow({ where: { botId: bot.id } });
+    const home = await prisma.thread.findFirstOrThrow({ where: { botId: bot.id, isHome: true } });
     const work = await rpc<{ id: string }>(app, cookie, "spaces/create", { name: "Work" });
     const stranger = await signup(app, `usage-spaces-other-${stamp}@rakazo.test`, "Stranger");
     const elsewhere = await rpc<{ id: string }>(app, stranger, "spaces/create", { name: "Theirs" });
@@ -450,7 +454,7 @@ describeBreakdown("usage.breakdown", () => {
       instructions: "",
       notifyOnFinish: false,
     });
-    const thread = await prisma.thread.findFirstOrThrow({ where: { botId: bot.id } });
+    const thread = await prisma.thread.findFirstOrThrow({ where: { botId: bot.id, isHome: true } });
     const row = (
       operationKind: string,
       model: string,
@@ -514,7 +518,7 @@ describeBreakdown("usage.breakdown", () => {
       instructions: "",
       notifyOnFinish: false,
     });
-    const thread = await prisma.thread.findFirstOrThrow({ where: { botId: bot.id } });
+    const thread = await prisma.thread.findFirstOrThrow({ where: { botId: bot.id, isHome: true } });
     const row = (operationKind: string, createdAt: string, measured: boolean) => ({
       spaceId: thread.spaceId,
       userId: thread.userId,
@@ -564,7 +568,7 @@ describeBreakdown("usage.breakdown", () => {
       instructions: "",
       notifyOnFinish: false,
     });
-    const thread = await prisma.thread.findFirstOrThrow({ where: { botId: bot.id } });
+    const thread = await prisma.thread.findFirstOrThrow({ where: { botId: bot.id, isHome: true } });
     await prisma.user.update({
       where: { id: thread.userId },
       data: { timezone },

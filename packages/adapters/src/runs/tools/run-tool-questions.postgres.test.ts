@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { MessageBlock, ToolQuestion } from "@rakazo/contracts";
-import { answerToolQuestion, createDb, createThreadEvents, runAsSystem } from "@rakazo/db";
+import {
+  answerToolQuestion,
+  createDb,
+  createThreadEvents,
+  homeThreadInclude,
+  homeThreadOf,
+  runAsSystem,
+} from "@rakazo/db";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { InMemoryRealtimeFanout } from "../../notifications/realtime.js";
 import type { RunContext } from "../assembly/run-context.js";
@@ -42,11 +49,11 @@ postgres("a tool's question in a running run (PostgreSQL)", () => {
           userId,
           name: "Asker",
           color: "ink",
-          thread: { create: { spaceId, userId } },
+          threads: { create: { isHome: true, spaceId, userId } },
         },
-        include: { thread: true },
+        include: homeThreadInclude,
       });
-      const threadId = bot.thread!.id;
+      const threadId = homeThreadOf(bot)!.id;
       const task = await prisma.task.create({
         data: { spaceId, userId, botId: bot.id, threadId, prompt: "Send it", status: "running" },
       });

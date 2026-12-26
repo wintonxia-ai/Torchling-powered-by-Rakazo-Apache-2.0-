@@ -25,10 +25,14 @@ import {
   deletePageShareSecrets,
   draftRecordingsOfLeaseInTransaction,
   enqueueBotTorchLinkLifecycle,
+  ensureHomeThread,
   expireComputerExecutionLeases,
+  homeThreadInclude,
+  homeThreadOf,
   legacyTeamHomeKey,
   pageImageStorageKeys,
   recordComputerRunEnd,
+  runAsSystemInTransaction,
   THREAD_LOCK_TRANSACTION_OPTIONS,
   teamComputerUserId,
   withTransactionRetry,
@@ -119,15 +123,21 @@ export async function spawnBot(
           spawnKey: input.spawnKey,
         },
       },
-      include: { thread: true },
+      include: homeThreadInclude,
     });
     if (!existing) throw error;
-    if (!existing.thread) throw new Error(`Spawned bot ${existing.id} is missing its thread`);
+    const home =
+      homeThreadOf(existing) ??
+      (await ensureHomeThread(deps.prisma, {
+        botId: existing.id,
+        spaceId: existing.spaceId,
+        userId: existing.userId,
+      }));
     duplicate = true;
     created = {
       id: existing.id,
       name: existing.name,
-      threadId: existing.thread.id,
+      threadId: home.id,
     };
   }
 
@@ -468,14 +478,19 @@ export async function destroyBot(
       if (locked.length === 0) return null;
       const webhookSecretId = locked[0]?.webhookSecretId ?? bot.webhookSecretId ?? null;
       const { deleteMemories } = options;
-      // The thread cascades with the bot; retain its namespace only when deletion was requested.
+      // Capture all direct namespaces before the cascade, including archived topics.
       const directMemory =
         deleteMemories && deps.memoryProviders
-          ? await tx.thread.findUnique({
-              where: { botId: bot.id },
-              select: { id: true, historyCompactionGeneration: true },
-            })
-          : null;
+          ? await runAsSystemInTransaction(
+              tx,
+              "Purge private topic namespaces for the authorized, locked bot being deleted",
+              () =>
+                tx.thread.findMany({
+                  where: { botId: bot.id },
+                  select: { id: true, historyCompactionGeneration: true },
+                }),
+            )
+          : [];
       const botArtifacts = await tx.artifact.findMany({
         where: { botId: bot.id, groupId: null, spaceId: bot.spaceId },
         select: { storageKey: true },
@@ -608,12 +623,12 @@ export async function destroyBot(
         ).catch((error) => getLogger().error("deleted bot group memory cleanup", error)),
       ),
     );
-    if (deletion.directMemory) {
+    for (const thread of deletion.directMemory) {
       await purgeClearedConversationMemory(
         memory,
         context,
-        { kind: "bot", botId: bot.id, threadId: deletion.directMemory.id },
-        deletion.directMemory.historyCompactionGeneration,
+        { kind: "bot", botId: bot.id, threadId: thread.id },
+        thread.historyCompactionGeneration,
       ).catch((error) => getLogger().error("deleted bot conversation memory cleanup", error));
     }
   }

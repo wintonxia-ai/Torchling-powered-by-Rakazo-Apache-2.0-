@@ -27,7 +27,7 @@ export async function returnEngineeringDelegation(db: PrismaClient, org: string)
       FROM torchling_governance.task_delegations d JOIN torchling_governance.bot_dm_turn t ON t.seq=d.engineering_turn
       JOIN torchling_governance.bot_dm dm ON dm.id=t.conversation AND dm.org=d.org AND dm.bot=d.executor AND dm.member_id=d.uid
       JOIN torchling_governance.personal_workspaces h ON h.org=d.org AND h.uid=d.uid AND h.space=d.space AND h.main_bot=d.initiator
-      JOIN public.threads th ON th.id=d.thread AND th."userId"=h.uid AND th."botId"=h.main_bot AND th."spaceId"=h.space
+      JOIN public.threads th ON th.id=d.thread AND th."archivedAt" IS NULL AND th."userId"=h.uid AND th."botId"=h.main_bot AND th."spaceId"=h.space
       JOIN public.bots main ON main.id=h.main_bot AND main."archivedAt" IS NULL AND main."userId"=h.uid
       JOIN public.spaces s ON s.id=h.space AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
       JOIN public.member m ON m."organizationId"=h.org AND m."userId"=h.uid

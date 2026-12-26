@@ -18,6 +18,8 @@ import {
   appendEventInTransaction,
   companyWorkspaceOrg,
   createThreadMessageInTransaction,
+  homeThreadOf,
+  homeThreadSelect,
   isUniqueViolation,
   spaceTakesWork,
   storedMessageBlocks,
@@ -98,10 +100,10 @@ const REACHABLE_BOTS_MAX = 12;
  * itself, so neither is offered.
  */
 export function unresolvedBotError(
-  candidates: readonly { id: string; name: string; thread: unknown }[],
+  candidates: readonly { id: string; name: string; threads: readonly { id: string }[] }[],
   senderId: string,
 ): string {
-  const reachable = candidates.filter((bot) => bot.id !== senderId && bot.thread);
+  const reachable = candidates.filter((bot) => bot.id !== senderId && homeThreadOf(bot));
   if (reachable.length === 0) {
     return "no bot found with that id or name. No other bot in this space has a chat to message";
   }
@@ -150,7 +152,7 @@ export async function messageBot(
 
   const candidates = await deps.prisma.bot.findMany({
     where: { spaceId: run.spaceId, archivedAt: null },
-    select: { id: true, name: true, thread: { select: { id: true } } },
+    select: { id: true, name: true, ...homeThreadSelect({ id: true }) },
   });
   const target = resolveBotAddress(candidates, {
     botId: input.bot_id,
@@ -160,8 +162,6 @@ export async function messageBot(
     return { ok: false as const, error: unresolvedBotError(candidates, sender.id) };
   }
   if (target.id === sender.id) return { ok: false as const, error: "a bot cannot message itself" };
-  if (!target.thread)
-    return { ok: false as const, error: `${target.name} has no chat to deliver to` };
   const returnFrom = options?.returnFrom;
   const returnsToSender =
     returnFrom !== undefined &&
@@ -178,7 +178,32 @@ export async function messageBot(
     };
   }
 
-  const targetThreadId = target.thread.id;
+  // Only a reply follows the request's outbound message. New requests always start at Home.
+  const isReply =
+    (intent === "result" || intent === "status") && sourceContext?.fromBotId === target.id;
+  const replyToMessageId = isReply ? sourceContext.returnToMessageId : undefined;
+  if ((isReply || returnFrom) && !replyToMessageId) {
+    return { ok: false as const, error: "The original request is no longer available" };
+  }
+  const targetThreadId = replyToMessageId
+    ? (
+        await deps.prisma.message.findFirst({
+          where: {
+            id: replyToMessageId,
+            botId: target.id,
+            role: "bot",
+            thread: {
+              botId: target.id,
+              spaceId: run.spaceId,
+              OR: [{ isHome: true }, { userId: run.userId }],
+            },
+          },
+          select: { threadId: true },
+        })
+      )?.threadId
+    : homeThreadOf(target)?.id;
+  if (!targetThreadId)
+    return { ok: false as const, error: `${target.name} has no chat to deliver to` };
 
   // A tool call can be re-executed after a lease expiry, so a delivery has to be
   // replayable: without this the recipient is messaged twice and woken twice.
@@ -262,6 +287,7 @@ export async function messageBot(
             id: target.id,
             spaceId: run.spaceId,
             archivedAt: null,
+            threads: { some: { id: targetThreadId, archivedAt: null } },
           },
           select: { id: true },
         });
@@ -332,10 +358,7 @@ export async function messageBot(
           threadId: targetThreadId,
           role: "user",
           blocks: [inboundBlock, ...files],
-          replyToMessageId:
-            sourceContext?.fromBotId === target.id && intent !== "fyi"
-              ? sourceContext.returnToMessageId
-              : undefined,
+          replyToMessageId,
           clientNonce: deliveryKey,
           markUnread: options?.forceUnread === true,
         });

@@ -8,7 +8,7 @@ import {
   redactSecrets,
   resolveBotAddress,
 } from "@rakazo/core";
-import { companyWorkspaceOrg } from "@rakazo/db";
+import { companyWorkspaceOrg, homeThreadSelect } from "@rakazo/db";
 import { z } from "zod";
 import {
   connectAgent,
@@ -67,7 +67,7 @@ async function prepareSentFiles(
     if (recipient.groupId) return { error: "no bot found with that id or name. Nothing was sent." };
     const candidates = await ctx.deps.prisma.bot.findMany({
       where: { spaceId: ctx.run.spaceId, archivedAt: null },
-      select: { id: true, name: true, thread: { select: { id: true } } },
+      select: { id: true, name: true, ...homeThreadSelect({ id: true }) },
     });
     return { error: `${unresolvedBotError(candidates, ctx.bot.id)}. Nothing was sent.` };
   }

@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@rakazo/db";
-import { asSystem, createDb, provisionMessagingIdentity, runAsSystem } from "@rakazo/db";
+import {
+  asSystem,
+  createDb,
+  ensureHomeThread,
+  provisionMessagingIdentity,
+  runAsSystem,
+} from "@rakazo/db";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { releaseComputerExecutionLease, waitForRunComputerLease } from "./computer-lifecycle.js";
 
@@ -39,10 +45,10 @@ describePostgres("subagent computer coordination", () => {
         ? await prisma.thread.create({
             data: { spaceId: identity.spaceId, userId: identity.userId, helperBotId: botId },
           })
-        : await prisma.thread.upsert({
-            where: { botId },
-            create: { spaceId: identity.spaceId, userId: identity.userId, botId },
-            update: {},
+        : await ensureHomeThread(prisma, {
+            spaceId: identity.spaceId,
+            userId: identity.userId,
+            botId,
           });
     const task = await prisma.task.create({
       data: {

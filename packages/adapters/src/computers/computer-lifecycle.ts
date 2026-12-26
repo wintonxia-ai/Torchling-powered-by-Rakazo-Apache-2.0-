@@ -38,6 +38,8 @@ import {
   companyWorkspaceOrg,
   computerLeaseTopic,
   expireComputerExecutionLeases,
+  homeThreadOf,
+  homeThreadSelect,
   isUniqueViolation,
   parseComputerMode,
   planComputerSize,
@@ -1370,6 +1372,7 @@ export async function holdComputerExecutionLeaseForTakeover(
 export async function releaseComputerExecutionLease(
   prisma: PrismaClient,
   lease: ComputerExecutionLease | null,
+  realtime?: RealtimeFanout,
 ): Promise<void> {
   if (!lease) return;
   // Keep the row as an expired tombstone so the next run for this bot increments
@@ -1381,6 +1384,13 @@ export async function releaseComputerExecutionLease(
     runId: lease.runId,
     fence: lease.fence,
   });
+  // Postgres signals at commit via lease_change_signals. Local fanout has no DB listener.
+  if (realtime && !realtime.describe().capabilities.distributed) {
+    await bestEffort(
+      "notify local computer waiters",
+      realtime.publish(computerLeaseTopic(lease.computerId), ""),
+    );
+  }
 }
 
 export type ComputerReplaceMode = "recover" | "reset" | "update";
@@ -1580,12 +1590,13 @@ export async function replaceComputer(
     try {
       const bot = await deps.prisma.bot.findFirst({
         where: { id: botId },
-        select: { thread: { select: { id: true } } },
+        select: homeThreadSelect({ id: true }),
       });
-      if (bot?.thread) {
+      const home = homeThreadOf(bot);
+      if (home) {
         await deps.events.append({
           spaceId: context.spaceId,
-          threadId: bot.thread.id,
+          threadId: home.id,
           botId,
           type: "computer.takeover.released",
           payload: {

@@ -22,7 +22,7 @@ function deps(overrides: { thread?: string | null; key?: null } = {}) {
         $transaction: async (run: (client: unknown) => Promise<unknown>) => run(tx),
         bot: {
           findUnique: vi.fn(async () => ({
-            thread: overrides.thread === null ? null : { id: overrides.thread ?? "bot-thread" },
+            threads: overrides.thread === null ? [] : [{ id: overrides.thread ?? "bot-thread" }],
             webhookSecretId: overrides.key === null ? null : "secret-1",
           })),
         },

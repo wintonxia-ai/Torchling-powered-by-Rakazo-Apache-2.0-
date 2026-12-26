@@ -225,7 +225,7 @@ async function settleMessage(deps: SettleDeps, payload: Payload): Promise<void> 
     return;
   }
   const thread = await deps.prisma.thread.findFirst({
-    where: { botId: identity.botId },
+    where: { botId: identity.botId, isHome: true },
     select: { id: true },
   });
   if (!thread) return;

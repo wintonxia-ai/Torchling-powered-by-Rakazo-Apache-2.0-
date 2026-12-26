@@ -135,7 +135,9 @@ describePostgres("a deactivated account's work (PostgreSQL)", () => {
       { userId: dana.userId, spaceId: dana.spaceId, email: "", isDeploymentOwner: false },
       { name: "Helper", description: "", instructions: "", notifyOnFinish: false },
     );
-    const second = await system.thread.findFirstOrThrow({ where: { botId: helper.id } });
+    const second = await system.thread.findFirstOrThrow({
+      where: { botId: helper.id, isHome: true },
+    });
     await run(dana, "queued");
     await run({ ...dana, botId: helper.id, threadId: second.id }, "queued");
     await deactivate(dana);

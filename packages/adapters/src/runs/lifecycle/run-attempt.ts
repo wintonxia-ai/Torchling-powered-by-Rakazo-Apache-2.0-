@@ -284,7 +284,7 @@ async function startClaimedAttempt(
     if (executionStarted.count !== 1) {
       await bestEffort(
         "release computer execution lease",
-        releaseComputerExecutionLease(deps.prisma, computerLease),
+        releaseComputerExecutionLease(deps.prisma, computerLease, deps.realtime),
       );
       return;
     }
@@ -297,7 +297,7 @@ async function startClaimedAttempt(
   } catch (error) {
     await bestEffort(
       "release computer execution lease",
-      releaseComputerExecutionLease(deps.prisma, computerLease),
+      releaseComputerExecutionLease(deps.prisma, computerLease, deps.realtime),
     );
     throw error;
   }

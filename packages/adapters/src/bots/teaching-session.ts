@@ -19,6 +19,8 @@ import {
   companyWorkspaceOrg,
   createThreadMessageInTransaction,
   draftTeachingRecordingInTransaction,
+  homeThreadInclude,
+  homeThreadOf,
   IsolationError,
   storedMessageBlocks,
 } from "@rakazo/db";
@@ -374,10 +376,10 @@ async function emitSkillDraftMessages(
   deps: TeachingSessionDeps,
   actor: Actor,
   skill: TaughtSkillRow,
-  bot: { id: string; thread: { id: string } | null },
+  bot: { id: string; threads: { id: string }[] },
 ): Promise<void> {
-  if (skill.status !== "draft" || !bot.thread) return;
-  const threadId = bot.thread.id;
+  const threadId = homeThreadOf(bot)?.id;
+  if (skill.status !== "draft" || !threadId) return;
   const published = await deps.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     await tx.$executeRaw`SELECT id FROM taught_skills WHERE id = ${skill.id} FOR UPDATE`;
     let created = await findSkillDraftMessage(tx, threadId, skill.id);
@@ -426,7 +428,7 @@ export async function completeTeachingSession(
   );
   const bot = await deps.prisma.bot.findUnique({
     where: { id: finalized.botId },
-    include: { thread: true, computer: true },
+    include: { ...homeThreadInclude, computer: true },
   });
   if (!bot) throw new IsolationError();
   await releaseTeachingComputerControlForBot(
@@ -455,7 +457,7 @@ export async function expireTaughtSkillTeaching(
     if (skill.status === "draft") {
       const bot = await deps.prisma.bot.findUnique({
         where: { id: skill.botId },
-        include: { thread: true },
+        include: homeThreadInclude,
       });
       if (bot) await emitSkillDraftMessages(deps, actor, skill, bot);
     }
@@ -466,7 +468,7 @@ export async function expireTaughtSkillTeaching(
   }
   const bot = await deps.prisma.bot.findUnique({
     where: { id: skill.botId },
-    include: { thread: true, computer: true },
+    include: { ...homeThreadInclude, computer: true },
   });
   if (!bot) return skill;
   const stopSnapshot = bot.computer?.providerRef

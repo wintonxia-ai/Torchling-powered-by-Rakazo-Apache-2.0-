@@ -111,7 +111,7 @@ export async function forwardOwnerLetter(
       )
       SELECT dst.id,dst.name,dst.space,t.id AS thread
       FROM eligible sender JOIN eligible dst ON dst.space<>sender.space AND dst.id<>sender.id
-      JOIN public.threads t ON t."botId"=dst.id AND t."userId"=${run.userId} AND t."spaceId"=dst.space
+      JOIN public.threads t ON t."isHome" AND t."botId"=dst.id AND t."userId"=${run.userId} AND t."spaceId"=dst.space
         AND t."groupId" IS NULL AND t."externalConversationId" IS NULL
       WHERE sender.id=${run.botId} AND sender.space=${run.spaceId}
         AND dst.personal=${literal.home} AND dst.address=${literal.organization}`;

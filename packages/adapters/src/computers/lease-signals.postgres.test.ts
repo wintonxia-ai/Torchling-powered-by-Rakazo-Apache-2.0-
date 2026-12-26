@@ -4,6 +4,7 @@ import {
   asSystem,
   computerLeaseTopic,
   createDb,
+  ensureHomeThread,
   provisionMessagingIdentity,
   runAsSystem,
   runLeaseTopic,
@@ -68,10 +69,10 @@ describePostgres("lease change signals", () => {
   }
 
   async function runningRun(extra: { computerUseStartedAt?: Date } = {}) {
-    const thread = await prisma.thread.upsert({
-      where: { botId: identity.botId },
-      create: { spaceId: identity.spaceId, userId: identity.userId, botId: identity.botId },
-      update: {},
+    const thread = await ensureHomeThread(prisma, {
+      spaceId: identity.spaceId,
+      userId: identity.userId,
+      botId: identity.botId,
     });
     const task = await prisma.task.create({
       data: {

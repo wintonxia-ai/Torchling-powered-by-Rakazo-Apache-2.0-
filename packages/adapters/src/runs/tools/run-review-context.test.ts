@@ -22,7 +22,7 @@ function reviewRun() {
         routine: { findFirst },
         bot: {
           findMany: async ({ where }: { where: { id?: string } }) =>
-            where.id === "child" ? [{ id: "child", name: "Child", thread: null }] : [],
+            where.id === "child" ? [{ id: "child", name: "Child", threads: [] }] : [],
         },
       },
     },

@@ -11,6 +11,8 @@ import {
   commitBotUpdate,
   expireComputerExecutionLeases,
   hasActiveComputerControl,
+  homeThreadOf,
+  homeThreadSelect,
   recordComputerRunEnd,
   spaceIsShared,
 } from "@rakazo/db";
@@ -61,7 +63,7 @@ export async function makeStrictLoginBot(
   const scope = { userId: actor.userId, spaceId: actor.spaceId };
   const bot = await deps.prisma.bot.findFirst({
     where: { id: botId, spaceId: actor.spaceId, userId: actor.userId, archivedAt: null },
-    include: { computer: true, thread: { select: { id: true } } },
+    include: { computer: true, ...homeThreadSelect({ id: true }) },
   });
   if (!bot) throw new StrictLoginBotError("Only the bot's owner can make it a login bot.");
   const computer = bot.computer;
@@ -110,12 +112,13 @@ export async function makeStrictLoginBot(
     const disabledBuiltinTools = [
       ...new Set([...bot.disabledBuiltinTools, ...CODE_CAPABLE_TOOLS]),
     ].sort();
-    if (bot.thread) {
+    const home = homeThreadOf(bot);
+    if (home) {
       await commitBotUpdate({
         prisma: deps.prisma,
         notify: (threadId, seq) => deps.events.notify(threadId, seq),
         spaceId: actor.spaceId,
-        threadId: bot.thread.id,
+        threadId: home.id,
         botId: bot.id,
         data: { disabledBuiltinTools },
         emitBotUpdated: true,
