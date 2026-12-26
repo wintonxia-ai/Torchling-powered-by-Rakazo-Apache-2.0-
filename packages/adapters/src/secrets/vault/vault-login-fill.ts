@@ -30,7 +30,7 @@ import {
 } from "../bot-secret-destination.js";
 import { totpCode, totpCodeEnd } from "./totp.js";
 import type { BotSecretScope, VaultItemUse } from "./vault-access.js";
-import { usableVaultFields } from "./vault-access.js";
+import { readPersonalVault, usableVaultFields } from "./vault-access.js";
 import type { VaultLoginUse } from "./vault-card-use.js";
 import { LOGIN_CODE_FIELD } from "./vault-card-use.js";
 import { LOGIN_CODES_USED_UP } from "./vault-codes.js";
@@ -164,9 +164,13 @@ export async function resolveLoginFill(input: {
   );
   const row = runLogin
     ? undefined
-    : await input.prisma.vaultCredential.findFirst({
-        where: { ...(await usableVaultFields(input.prisma, input.scope)), name: input.name },
-      });
+    : await readPersonalVault(
+        input.prisma,
+        { ...input.scope, runId: input.runId },
+        "login",
+        (where) =>
+          input.prisma.vaultCredential.findFirst({ where: { ...where, name: input.name } }),
+      );
   const stored = runLogin
     ? { name: input.name, origin: runLogin.origin, auth: { type: "login" } }
     : row;
@@ -202,6 +206,14 @@ export async function resolveLoginFill(input: {
   // The page browser still types only while the page is on the one origin sent, so a stale or
   // redirected page is refused there, and an older computer image needs no change.
   const page = input.pageUrl && URL.canParse(input.pageUrl) ? new URL(input.pageUrl).origin : "";
+  if (
+    row &&
+    row.spaceId !== null &&
+    row.spaceId !== input.scope.spaceId &&
+    page !== destination.origin &&
+    !row.alsoOn.includes(page)
+  )
+    return { error: "登录页面与凭据站点不匹配" };
   const { approval } = input;
   // An approved call is replayed in a fresh attempt that hasn't seen the page yet, so it fills on
   // the site the user approved while that is still one of the login's.

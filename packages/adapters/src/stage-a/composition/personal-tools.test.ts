@@ -207,6 +207,16 @@ beforeEach(() => {
   outbound.mockClear();
 });
 
+// Scope checks pass the thread alone. Tool selection also passes the active run.
+function personalBotHomeRows(params: unknown[], allowed: boolean) {
+  const identity = [scope.botId, scope.orgId, scope.userId, scope.spaceId, scope.threadId];
+  expect([
+    [...identity, null],
+    [...identity, subject.trace.runId],
+  ]).toContainEqual(params);
+  return allowed ? [{ allowed: true, sharedHome: null }] : [];
+}
+
 type Row = { id: string; status: string; kind: string; request: unknown; idempotencyKey: string };
 function turn(
   options: {
@@ -307,12 +317,9 @@ function turn(
     $queryRaw: async (parts: TemplateStringsArray, ...args: unknown[]) => {
       const sql = parts.join("?");
       if (sql.includes("private_skill_workspaces")) return home.personalMain ? [{ id: botId }] : [];
-      if (sql.includes("personal_workspaces")) {
-        const catalogOk = !sql.includes("public_bot_catalog") || (options.allowed ?? true);
-        return home.personalMain && catalogOk ? [{ allowed: true }] : [];
-      }
+      if (sql.includes("torchling_governance.personal_bot_home("))
+        return personalBotHomeRows(args, options.allowed ?? true);
       if (sql.includes("files(")) return [{ data: await storage(args[1]) }];
-      if (sql.includes("public_bot_catalog")) return [{ allowed: options.allowed ?? true }];
       if (sql.includes("set_config")) return [{ ok: true }];
       if (sql.includes("org_action_policy"))
         return [{ policy: { mode: "run_all", ask: [], never: [], connectors: [] } }];
@@ -1082,7 +1089,8 @@ function nativeScopeFixture(computerState: string | null, deniedPredicate?: stri
       userId: scope.userId,
       spaceId: scope.spaceId,
     });
-    if (sql.includes("public_bot_catalog")) return [{ allowed: true }];
+    if (sql.includes("torchling_governance.personal_bot_home("))
+      return personalBotHomeRows(params, true);
     expect(sql).not.toMatch(/computers|computerId|computerSwitching|c\.state/i);
     expect(params).toEqual([scope.orgId, scope.userId, scope.spaceId, scope.botId]);
     for (const fragment of [

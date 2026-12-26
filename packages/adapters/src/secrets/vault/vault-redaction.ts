@@ -13,7 +13,7 @@ import { ContentDecryptionError, ciphertextKeyId } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { credentialHeader, percentEncoded } from "../bot-secret-destination.js";
 import type { BotSecretScope } from "./vault-access.js";
-import { VAULT_UNLOCK_CONCURRENCY, vaultFields, vaultRow } from "./vault-access.js";
+import { readPersonalVault, VAULT_UNLOCK_CONCURRENCY, vaultRow } from "./vault-access.js";
 import { openVaultValue } from "./vault-values.js";
 
 export function commandRedactionForms(value: string): string[] {
@@ -122,15 +122,17 @@ export async function loadLoginPasswordRedactions(
 ): Promise<string[]> {
   // Every saved login, card and API key, whether or not this bot may use it: a value an earlier
   // run wrote down stays hidden. Command variables and contacts are not read here.
-  const rows = await prisma.vaultCredential.findMany({
-    where: {
-      ...(await vaultFields(prisma, scope)),
-      OR: ["login", "card", "bearer", "header", "basic"].map((type) => ({
-        auth: { path: ["type"], equals: type },
-      })),
-    },
-    select: { ...vaultRow, name: true, origin: true, auth: true },
-  });
+  const rows = await readPersonalVault(prisma, scope, "redact", (where) =>
+    prisma.vaultCredential.findMany({
+      where: {
+        ...where,
+        OR: ["login", "card", "bearer", "header", "basic"].map((type) => ({
+          auth: { path: ["type"], equals: type },
+        })),
+      },
+      select: { ...vaultRow, name: true, origin: true, auth: true },
+    }),
+  );
   const perRow = await mapConcurrent(rows, VAULT_UNLOCK_CONCURRENCY, async (row) => {
     const type = BotSecretAuth.safeParse(row.auth).data?.type;
     if (type === "card") {

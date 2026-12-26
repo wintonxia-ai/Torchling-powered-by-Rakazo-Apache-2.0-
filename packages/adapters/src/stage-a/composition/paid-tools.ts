@@ -153,10 +153,9 @@ export function paidTurn(ctx: RunContext, request: AgentRunRequest) {
       );
     };
     const desktopEnabled = await desktop();
-    const effectiveComputer =
-      desktopEnabled && ctx.computer.stored.state !== "running"
-        ? await resolveManagedDesktopComputer(prisma, run, run.botId, ctx.computer.stored)
-        : ctx.computer.stored;
+    const effectiveComputer = desktopEnabled
+      ? await resolveManagedDesktopComputer(prisma, run, run.botId, ctx.computer.stored)
+      : ctx.computer.stored;
     const desktopRunning =
       desktopEnabled && (effectiveComputer?.state ?? ctx.computer.stored.state) === "running";
     // Keep document-only turns in process even if a previous turn left the desktop running.
@@ -175,18 +174,17 @@ export function paidTurn(ctx: RunContext, request: AgentRunRequest) {
     if (!offered.length && !computer) return;
     const spent = () => ctx.state.tainted === true;
     const homeAuthorized = async () => {
-      if (!(await enterpriseFundsAvailable(scope.orgId, pool))) return false;
+      if (!(await enterpriseFundsAvailable(scope.orgId, pool))) return;
       const [home] = await prisma.$queryRaw<
-        { ok: boolean }[]
-      >`SELECT TRUE AS ok FROM torchling_governance.personal_workspaces h
-     JOIN public.bots b ON b."spaceId"=h.space AND b."userId"=h.uid
-     WHERE h.org=${scope.orgId} AND h.space=${scope.spaceId} AND h.uid=${scope.userId} AND b.id=${scope.botId}
-     AND b."archivedAt" IS NULL AND b."spawnKey" IS NULL AND b."parentBotId" IS NULL
-     AND NOT EXISTS(SELECT FROM public.space_members p WHERE p."spaceId"=h.space AND p."userId"<>h.uid)`;
-      return home?.ok === true && (!computer || (await desktop()));
+        { ok: boolean; shared: boolean }[]
+      >`SELECT TRUE AS ok,h.space<>${scope.spaceId} AS shared FROM torchling_governance.personal_workspaces h
+     WHERE h.org=${scope.orgId} AND h.uid=${scope.userId}
+       AND h.space=torchling_governance.personal_bot_home(h.org,${scope.spaceId},h.uid,${scope.botId},${scope.threadId},${run.id})`;
+      if (home?.ok === true && (!computer || (await desktop()))) return home;
     };
     const current = async (toolName?: string) => {
-      if (!(await homeAuthorized())) return false;
+      const home = await homeAuthorized();
+      if (!home || (home.shared && toolName === "request_secret")) return false;
       if (toolName && MANAGED_DESKTOP_TOOL_NAMES.has(toolName)) return !!computer;
       if (toolName && media.has(toolName)) return !(await isRunTainted(ctx));
       if (computer && !offered.some((t) => media.has(t.name))) return true;
@@ -196,7 +194,9 @@ export function paidTurn(ctx: RunContext, request: AgentRunRequest) {
     const initialHome = await homeAuthorized();
     if (!initialHome) return;
     const main = offered.filter((t) =>
-      media.has(t.name) ? !initialTainted : desktopMain.has(t.name),
+      media.has(t.name)
+        ? !initialTainted
+        : desktopMain.has(t.name) && !(initialHome.shared && t.name === "request_secret"),
     );
     const gui = offered.filter((t) => desktopGui.has(t.name));
     if (!main.length && !computer) return;

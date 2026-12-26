@@ -13,6 +13,7 @@ import {
   currentDbContext,
   lockSpaceSettings,
   runAsSystemInTransaction,
+  runAsTenant,
   settingsTarget,
 } from "@rakazo/db";
 import { accountVaultSpaces } from "./vault-spaces.js";
@@ -27,6 +28,12 @@ export type BotSecretScope = {
   vault?: SettingsScope;
   /** Set for a bot's run, which sees only the items it may use; the owner reads without one. */
   botId?: string;
+  id?: string;
+  threadId?: string;
+  runId?: string;
+  channel?: string;
+  groupId?: string | null;
+  externalConversationId?: string | null;
   /**
    * The owner's account vault as every Space that uses it sees it: an item's bots are read and
    * chosen across those Spaces instead of in this one alone.
@@ -43,83 +50,96 @@ async function vaultTarget(client: VaultClient, scope: BotSecretScope, requested
   return settingsTarget(client, scope, "credentials", requested);
 }
 
-/**
- * Verifies that `scope` targets the member's own zero-peer personal workspace in company mode.
- * When `scope.botId` is present, the bot must also be an active non-public bot in that space.
- */
-export async function isPersonalVaultScope(
-  client: VaultClient,
-  scope: Pick<BotSecretScope, "userId" | "spaceId" | "botId">,
-): Promise<boolean> {
+/** A bot may use the owner's vault only in its own private conversation. The SQL
+ * helper checks both zero-peer spaces, native seat membership and protected principals. */
+export async function resolvePersonalVaultSpaceId(client: VaultClient, scope: BotSecretScope) {
   const org = companyWorkspaceOrg();
-  if (!org) return true;
-  const [row] = scope.botId
-    ? await client.$queryRaw<{ allowed: boolean }[]>`SELECT EXISTS(
-        SELECT 1
-        FROM torchling_governance.personal_workspaces h
-        JOIN public.bots b
-          ON b.id = ${scope.botId}
-         AND b."spaceId" = h.space
-         AND b."userId" = h.uid
-         AND b."archivedAt" IS NULL
-        JOIN public.spaces s
-          ON s.id = h.space
-         AND s."organizationId" = h.org
-         AND s."pausedAt" IS NULL
-         AND s."deletingAt" IS NULL
-        JOIN public.space_members sm
-          ON sm."spaceId" = h.space
-         AND sm."organizationId" = h.org
-         AND sm."userId" = h.uid
-         AND sm.role = 'owner'
-        JOIN public.member m
-          ON m."organizationId" = h.org
-         AND m."userId" = h.uid
-         AND m.role IN ('owner', 'admin', 'member')
-        JOIN public."user" u
-          ON u.id = m."userId"
-         AND u."deactivatedAt" IS NULL
-        WHERE h.org = ${org}
-          AND h.uid = ${scope.userId}
-          AND h.space = ${scope.spaceId}
-          AND NOT EXISTS (
-            SELECT 1 FROM public.space_members peer
-            WHERE peer."spaceId" = h.space AND peer."userId" <> h.uid
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM torchling_governance.public_bot_catalog pub
-            WHERE pub.org = h.org AND pub.bot = b.id
-          )
-      ) AS allowed`
-    : await client.$queryRaw<{ allowed: boolean }[]>`SELECT EXISTS(
-        SELECT 1
-        FROM torchling_governance.personal_workspaces h
-        JOIN public.spaces s
-          ON s.id = h.space
-         AND s."organizationId" = h.org
-         AND s."pausedAt" IS NULL
-         AND s."deletingAt" IS NULL
-        JOIN public.space_members sm
-          ON sm."spaceId" = h.space
-         AND sm."organizationId" = h.org
-         AND sm."userId" = h.uid
-         AND sm.role = 'owner'
-        JOIN public.member m
-          ON m."organizationId" = h.org
-         AND m."userId" = h.uid
-         AND m.role IN ('owner', 'admin', 'member')
-        JOIN public."user" u
-          ON u.id = m."userId"
-         AND u."deactivatedAt" IS NULL
-        WHERE h.org = ${org}
-          AND h.uid = ${scope.userId}
-          AND h.space = ${scope.spaceId}
-          AND NOT EXISTS (
-            SELECT 1 FROM public.space_members peer
-            WHERE peer."spaceId" = h.space AND peer."userId" <> h.uid
-          )
-      ) AS allowed`;
-  return Boolean(row?.allowed);
+  if (!org) return scope.spaceId;
+  const context = currentDbContext();
+  if (
+    scope.groupId ||
+    scope.externalConversationId ||
+    (scope.channel && scope.channel !== "native") ||
+    (context?.kind === "tenant" &&
+      (context.spaceId !== scope.spaceId || context.userId !== scope.userId))
+  )
+    return null;
+  if (!scope.botId) {
+    const [row] = await client.$queryRaw<{ allowed: boolean }[]>`SELECT EXISTS(
+      SELECT FROM torchling_governance.personal_workspaces h
+      JOIN public.spaces s ON s.id=h.space AND s."organizationId"=h.org AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
+      JOIN public.space_members sm ON sm."spaceId"=h.space AND sm."organizationId"=h.org AND sm."userId"=h.uid AND sm.role='owner'
+      JOIN public.member m ON m."organizationId"=h.org AND m."userId"=h.uid AND m.role IN ('owner','admin','member')
+      JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
+      WHERE h.org=${org} AND h.uid=${scope.userId} AND h.space=${scope.spaceId}
+      AND NOT EXISTS(SELECT FROM public.space_members peer WHERE peer."spaceId"=h.space AND peer."userId"<>h.uid)
+    ) AS allowed`;
+    return row?.allowed ? scope.spaceId : null;
+  }
+  const [row] = await client.$queryRaw<{ allowed: boolean; sharedHome: string | null }[]>`
+    SELECT TRUE AS allowed, nullif(h.space,b."spaceId") AS "sharedHome"
+    FROM torchling_governance.personal_workspaces h
+    JOIN public.bots b ON b.id=${scope.botId} AND b."userId"=h.uid
+    WHERE h.org=${org} AND h.uid=${scope.userId} AND b."spaceId"=${scope.spaceId}
+    AND h.space=torchling_governance.personal_bot_home(h.org,b."spaceId",h.uid,b.id,
+      ${scope.threadId ?? null},${scope.runId ?? (scope.threadId ? scope.id : null) ?? null})`;
+  if (!row?.allowed) return null;
+  if (row.sharedHome && !scope.threadId && !scope.runId) return null;
+  return row.sharedHome ?? scope.spaceId;
+}
+
+// UI, local browser, command variables and general tools retain the original home-only boundary.
+export async function isPersonalVaultScope(client: VaultClient, scope: BotSecretScope) {
+  return (await resolvePersonalVaultSpaceId(client, scope)) === scope.spaceId;
+}
+
+/** Keep the actual Prisma read inside the checked tenant, never just its filter.
+ * Only redaction sees blocked values, including those left on screen by another bot. */
+export async function readPersonalVault<T>(
+  client: PrismaClient,
+  scope: BotSecretScope,
+  purpose: "names" | "login" | "redact",
+  read: (where: Prisma.VaultCredentialWhereInput, shared: boolean) => PromiseLike<T>,
+): Promise<T> {
+  if (!companyWorkspaceOrg() || !scope.botId) {
+    return read(
+      await (purpose === "redact" ? vaultFields(client, scope) : usableVaultFields(client, scope)),
+      false,
+    );
+  }
+  const homeSpaceId = await resolvePersonalVaultSpaceId(client, scope);
+  if (!homeSpaceId) return read({ id: { in: [] } }, false);
+  const shared = homeSpaceId !== scope.spaceId;
+  const home = { userId: scope.userId, spaceId: homeSpaceId };
+  return runAsTenant(home, () =>
+    read(
+      {
+        ...home,
+        ...(purpose === "redact" ? {} : { policy: { not: "off" } }),
+        ...(shared && purpose === "login" ? { auth: { path: ["type"], equals: "login" } } : {}),
+      },
+      shared,
+    ),
+  );
+}
+
+async function requireVaultWriter(client: Pick<VaultClient, "$queryRaw">, scope: BotSecretScope) {
+  const org = companyWorkspaceOrg();
+  if (!org) return;
+  const [row] = await client.$queryRaw<{ allowed: boolean }[]>`SELECT EXISTS(
+    SELECT FROM torchling_governance.personal_workspaces h
+    WHERE h.org=${org} AND h.uid=${scope.userId} AND h.space=${scope.spaceId}
+      AND (${scope.botId ?? null}::text IS NULL OR (h.main_bot=${scope.botId ?? null}
+        AND h.space=torchling_governance.personal_bot_home(h.org,h.space,h.uid,h.main_bot,
+          ${scope.threadId ?? null},${scope.runId ?? (scope.threadId ? scope.id : null) ?? null})))
+  ) AS allowed`;
+  if (
+    !row?.allowed ||
+    scope.groupId ||
+    scope.externalConversationId ||
+    (scope.channel && scope.channel !== "native")
+  )
+    throw new ClientError("FORBIDDEN", "请通过个人主助手或保险库管理凭据");
 }
 
 /**
@@ -130,6 +150,7 @@ export async function lockVault(
   tx: Pick<Prisma.TransactionClient, "$queryRaw">,
   scope: BotSecretScope,
 ) {
+  await requireVaultWriter(tx, scope);
   await lockSpaceSettings(tx, scope);
   await tx.$queryRaw`SELECT id FROM "user" WHERE id = ${scope.userId} FOR UPDATE`;
 }
@@ -190,6 +211,7 @@ export class SecretAlreadySavedError extends Error {
  * since nothing would read it and it would only wait to be deleted.
  */
 export async function assertVaultInUse(client: VaultClient, scope: BotSecretScope) {
+  await requireVaultWriter(client, scope);
   if (scope.vault !== "space") return;
   if ((await vaultTarget(client, scope)) !== "space") {
     throw new SpaceVaultNotInUseError();

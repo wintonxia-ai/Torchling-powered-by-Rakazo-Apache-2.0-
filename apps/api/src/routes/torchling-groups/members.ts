@@ -1,7 +1,7 @@
 import { fenceSource } from "@rakazo/db/doc-engine";
 import { configured } from "../torchling-documents/acl-and-tickets.js";
 import type { Context, Group, Participant } from "./model.js";
-import { check, manager, ok, requireManagementOpen } from "./model.js";
+import { check, GroupError, manager, ok, requireManagementOpen } from "./model.js";
 import { bots, bump, member, person } from "./store.js";
 
 export async function fenceGroup(ctx: Context, g: Group, user: string) {
@@ -111,7 +111,20 @@ export async function share(ctx: Context, g: Group, id: string) {
   await member(ctx, g);
   requireManagementOpen(g);
   const bot = (await bots(ctx, g)).find((b) => b.id === id);
-  check(bot?.own_private && bot.bot_kind === "private", 404);
+  if (
+    !bot?.own_private ||
+    bot.bot_kind !== "private" ||
+    !(
+      await ctx.tx.query(
+        "SELECT 1 FROM torchling_governance.personal_workspaces WHERE org=$1 AND uid=$2 AND main_bot=$3",
+        [ctx.org, ctx.userId, id],
+      )
+    ).rowCount
+  ) {
+    const error = new GroupError(403);
+    error.message = "仅个人对外身份 Bot 可加入多人协作群，普通私人 Bot 仅限工作台内部使用";
+    throw error;
+  }
   check(!bot.share_id);
   const {
     rows: [row],

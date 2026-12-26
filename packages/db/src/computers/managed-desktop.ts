@@ -1,10 +1,22 @@
 import { ACTIVE_RUN_STATUSES } from "@rakazo/core";
 import type { PrismaClient } from "../database/client.js";
+import { currentDbContext, runAsTenant } from "../database/row-security.js";
 import { withTransactionRetry } from "../database/transaction-retry.js";
 import { companyWorkspaceOrg } from "../spaces/company-workspace.js";
-import { ComputerLimitError, ensureComputerRecord, hasActiveComputerControl } from "./computers.js";
+import {
+  ComputerLimitError,
+  computerScopeKey,
+  ensureComputerRecord,
+  hasActiveComputerControl,
+} from "./computers.js";
 
-type Scope = { userId: string; spaceId: string };
+type Scope = {
+  userId: string;
+  spaceId: string;
+  threadId?: string;
+  groupId?: string | null;
+  externalConversationId?: string | null;
+};
 
 type ManagedDesktopDb = Pick<PrismaClient, "$queryRaw" | "spaceSettingOverride"> &
   Partial<
@@ -12,6 +24,7 @@ type ManagedDesktopDb = Pick<PrismaClient, "$queryRaw" | "spaceSettingOverride">
   >;
 
 export interface ManagedDesktopResolution {
+  homeSpaceId?: string;
   enabled: boolean;
   computerId?: string | null;
   bridgedFromLegacy?: boolean;
@@ -19,6 +32,8 @@ export interface ManagedDesktopResolution {
 }
 
 interface PersonalBotRow {
+  homeSpaceId: string;
+  isAiOrgMember: boolean;
   teamId: string | null;
   botComputerId: string | null;
   botComputerScope: string | null;
@@ -113,24 +128,29 @@ async function queryVerifiedPersonalBot(
   actor: Scope,
   botId: string,
 ): Promise<PersonalBotRow | undefined> {
-  const [row] = await db.$queryRaw<PersonalBotRow[]>`SELECT
-    tc.id AS "teamId",
-    bc.id AS "botComputerId",
-    bc.scope AS "botComputerScope"
+  const context = currentDbContext();
+  if (
+    actor.groupId ||
+    actor.externalConversationId ||
+    (context?.kind === "tenant" &&
+      (context.spaceId !== actor.spaceId || context.userId !== actor.userId))
+  )
+    return;
+  // personal_bot_home checks both memberships, seat provenance, principals and the actual thread.
+  const [row] = await runAsTenant(
+    actor,
+    () => db.$queryRaw<PersonalBotRow[]>`SELECT
+    h.space AS "homeSpaceId", b."spaceId"<>h.space AS "isAiOrgMember",
+    tc.id AS "teamId", bc.id AS "botComputerId", bc.scope AS "botComputerScope"
  FROM torchling_governance.personal_workspaces h
- JOIN public.bots b ON b."spaceId"=h.space AND b."userId"=h.uid
- JOIN public.spaces s ON s.id=h.space AND s."organizationId"=h.org AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
- JOIN public.member m ON m."organizationId"=h.org AND m."userId"=h.uid AND m.role IN ('owner','admin','member')
- JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
- JOIN public.space_members sm ON sm."spaceId"=h.space AND sm."organizationId"=h.org AND sm."userId"=h.uid AND sm.role='owner'
+ JOIN public.bots b ON b."userId"=h.uid
  LEFT JOIN public.computers tc ON tc."spaceId"=h.space AND tc."userId"=h.uid AND tc.scope='team' AND tc.kind='docker'
  LEFT JOIN public.computers bc ON bc.id=b."computerId" AND bc."spaceId"=h.space AND bc."userId"=h.uid AND bc.kind='docker'
- WHERE h.org=${org} AND h.space=${actor.spaceId} AND h.uid=${actor.userId} AND b.id=${botId}
- AND b."archivedAt" IS NULL AND NOT b."computerSwitching"
- AND b."parentBotId" IS NULL AND b."spawnKey" IS NULL
- AND (b."computerId" IS NULL OR bc.id IS NOT NULL)
- AND NOT EXISTS(SELECT FROM public.space_members peer WHERE peer."spaceId"=h.space AND peer."userId"<>h.uid)
- AND NOT EXISTS(SELECT FROM torchling_governance.public_bot_catalog pub WHERE pub.org=h.org AND pub.bot=b.id)`;
+ WHERE h.org=${org} AND b."spaceId"=${actor.spaceId} AND h.uid=${actor.userId} AND b.id=${botId}
+ AND NOT b."computerSwitching"
+ AND (b."spaceId"<>h.space OR b."computerId" IS NULL OR bc.id IS NOT NULL)
+ AND h.space=torchling_governance.personal_bot_home(h.org,b."spaceId",h.uid,b.id,${actor.threadId ?? null},NULL)`,
+  );
   return row;
 }
 
@@ -345,9 +365,26 @@ export async function resolveManagedDesktop(
   if (!org || process.env.SANDBOX_PROVIDER !== "docker") return;
   const row = await queryVerifiedPersonalBot(db, org, actor, botId);
   if (!row) return;
+  const home = { userId: actor.userId, spaceId: row.homeSpaceId };
+  if (row.isAiOrgMember) {
+    // Do not bridge or migrate a seat's own computer. The owner's switch is authoritative.
+    return runAsTenant(home, async () => {
+      const [team] = await db.$queryRaw<{ id: string }[]>`SELECT id FROM public.computers
+      WHERE "spaceId"=${home.spaceId} AND "userId"=${home.userId} AND scope='team' AND kind='docker'
+      AND "scopeKey"=${computerScopeKey({ ...home, mode: "team" })}`;
+      if (!team) return { enabled: false };
+      const setting = await db.spaceSettingOverride.findUnique({
+        where: { spaceId_userId_setting: desktopSetting(home, team.id) },
+        select: { setting: true },
+      });
+      return setting
+        ? { enabled: true, computerId: team.id, homeSpaceId: home.spaceId }
+        : { enabled: false };
+    });
+  }
   const hasTeamSetting = row.teamId
     ? !!(await db.spaceSettingOverride.findUnique({
-        where: { spaceId_userId_setting: desktopSetting(actor, row.teamId) },
+        where: { spaceId_userId_setting: desktopSetting(home, row.teamId) },
         select: { setting: true },
       }))
     : false;
@@ -443,7 +480,25 @@ export async function resolveManagedDesktopComputer<T extends { id: string }>(
   const resolved = await resolveManagedDesktop(db, actor, botId, { migrate: false });
   if (!resolved?.enabled || !resolved.computerId) return currentComputer;
   if (currentComputer && currentComputer.id === resolved.computerId) return currentComputer;
-  if (typeof db.computer?.findUnique !== "function") return currentComputer;
-  const loaded = await db.computer.findUnique({ where: { id: resolved.computerId } });
+  const { computerId, homeSpaceId } = resolved;
+  if (typeof db.computer?.findUnique !== "function") {
+    if (homeSpaceId) throw new Error("无法读取个人云电脑");
+    return currentComputer;
+  }
+  const computer = db.computer;
+  const loaded = homeSpaceId
+    ? await runAsTenant({ userId: actor.userId, spaceId: homeSpaceId }, () =>
+        computer.findUnique({
+          where: {
+            id: computerId,
+            spaceId: homeSpaceId,
+            userId: actor.userId,
+            kind: "docker",
+            scope: "team",
+          },
+        }),
+      )
+    : await computer.findUnique({ where: { id: computerId } });
+  if (!loaded && homeSpaceId) throw new Error("个人云电脑授权已变化");
   return (loaded as T | null) ?? currentComputer;
 }

@@ -34,6 +34,7 @@ import {
   metadata,
   ownerMetadata,
   policyField,
+  readPersonalVault,
   saveItemBots,
   usableVaultFields,
   VAULT_UNLOCK_CONCURRENCY,
@@ -92,11 +93,27 @@ export async function listBotSecrets(
   secretStore: Pick<SecretStore, "load">,
   scope: BotSecretScope,
 ) {
-  const rows = await prisma.vaultCredential.findMany({
-    where: await usableVaultFields(prisma, scope),
-    select: { ...metadata, ...labels, ...vaultRow, alsoOn: true },
-    orderBy: { name: "asc" },
+  const result = await readPersonalVault(prisma, scope, "names", async (where, shared) => {
+    if (shared)
+      return {
+        shared: true as const,
+        rows: await prisma.vaultCredential.findMany({
+          where,
+          select: { name: true },
+          orderBy: { name: "asc" },
+        }),
+      };
+    return {
+      shared: false as const,
+      rows: await prisma.vaultCredential.findMany({
+        where,
+        select: { ...metadata, ...labels, ...vaultRow, alsoOn: true },
+        orderBy: { name: "asc" },
+      }),
+    };
   });
+  if (result.shared) return result.rows;
+  const rows = result.rows;
   // Each preview may be a remote store read: a full Vault reads a few at a time.
   return mapConcurrent(
     rows,

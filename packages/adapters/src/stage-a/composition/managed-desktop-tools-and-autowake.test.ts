@@ -269,6 +269,68 @@ afterEach(() => {
 });
 
 describe("M-11 & M-25: managed desktop tools, WeDrive auto-wake suppression, and post-tool continuation", () => {
+  it.runIf(process.env.TORCHLING_P1A_TEST_URL)(
+    "checks the native seat and thread again before each paid desktop call",
+    async () => {
+      const url = process.env.TORCHLING_P1A_TEST_URL!;
+      if (new URL(url).hostname !== "127.0.0.1" || new URL(url).username !== "rakazo_app")
+        throw Error("Disposable local rakazo_app required");
+      vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+      vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "p1a");
+      vi.stubEnv("SANDBOX_PROVIDER", "docker");
+      vi.spyOn(dbModule, "enterpriseFundsAvailable").mockResolvedValue(true);
+      vi.spyOn(modelRolesModule, "enterpriseComputerChoice").mockResolvedValue({
+        role: "computer",
+        supportsImages: true,
+        provider: computerModel.provider,
+        modelId: computerModel.id,
+        credentialId: computerModel.connectionId,
+      } as never);
+      const db = dbModule.createDb(url, { encryptContent: false });
+      const scope: Scope = {
+        channel: "native",
+        orgId: "p1a",
+        userId: "alice",
+        spaceId: "team",
+        botId: "seat",
+        threadId: "t-seat",
+      };
+      const { ctx } = makePaidRunContext("running");
+      ctx.deps.prisma = db.prisma;
+      Object.assign(ctx.run, { ...scope, id: "run-t-seat" });
+      Object.assign(ctx.bot, { id: "seat", userId: "alice" });
+      Object.assign(ctx.thread, { id: "t-seat", userId: "alice", spaceId: "team", botId: "seat" });
+      ctx.computer.stored.id = "pc-team";
+      const request: AgentRunRequest = {
+        runId: ctx.run.id,
+        threadId: ctx.thread.id,
+        botId: ctx.bot.id,
+        model: { provider: "xiaomi", id: "mimo-v2.6-flash" },
+        computerModel,
+        instructions: "",
+        prompt: "打开托管桌面",
+        history: [],
+        tools: builtinAgentTools.filter((t) => MANAGED_DESKTOP_TOOL_NAMES.has(t.name)),
+      };
+      try {
+        await dbModule.runAsTenant(scope, async () => {
+          const turn = await paidTurn(ctx as never, request)?.(scope, db.pool);
+          expect(turn?.desktopRunning).toBe(false);
+          expect(await turn?.current("browser_act")).toBe(true);
+          expect(turn?.main.some((t) => t.name === "list_secrets")).toBe(true);
+          expect(turn?.main.some((t) => t.name === "request_secret")).toBe(false);
+          expect(await turn?.current("request_secret")).toBe(false);
+          ctx.run.id = "run-t-group";
+          expect(await turn?.current("browser_act")).toBe(false);
+          expect(await paidTurn(ctx as never, request)?.(scope, db.pool)).toBeUndefined();
+        });
+      } finally {
+        await db.prisma.$disconnect();
+        await db.pool.end();
+      }
+    },
+  );
+
   it("detects pure WeDrive read requests without suppressing explicit desktop/browser/login requests", () => {
     expect(isPureWeDriveReadRequest("帮我读取空间微盘里的 500kW 合同.docx 和 报价.xlsx")).toBe(
       true,

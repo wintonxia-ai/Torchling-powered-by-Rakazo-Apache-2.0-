@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRepos } from "../bots/bot-repository.js";
 import type { Prisma, PrismaClient } from "../database/client.js";
+import { currentDbContext, runAsTenant } from "../database/row-security.js";
 import { createAiMemberBot } from "../spaces/private-ai-organizations.js";
 import {
   desktopSetting,
   legacyDesktopSetting,
   managedDesktop,
   resolveManagedDesktopComputer,
+  resolveManagedDesktopComputerId,
 } from "./managed-desktop.js";
 
 describe("managedDesktop personal-space 1+1 semantics", () => {
@@ -19,6 +21,48 @@ describe("managedDesktop personal-space 1+1 semantics", () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+  });
+
+  it("uses only the owner's team setting for native seats and never migrates or bridges a seat VM", async () => {
+    const seat = { userId: "alice", spaceId: "team", threadId: "t-seat" };
+    const home = { userId: seat.userId, spaceId: "home" };
+    let enabled = true;
+    const migrate = vi.fn();
+    const db = {
+      $transaction: migrate,
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+        const sql = strings.join("?");
+        if (sql.includes("personal_bot_home")) {
+          expect(currentDbContext()).toMatchObject({ spaceId: "team" });
+          return [
+            {
+              homeSpaceId: "home",
+              isAiOrgMember: true,
+              teamId: null,
+              botComputerId: "seat-vm",
+              botComputerScope: "dedicated",
+            },
+          ];
+        }
+        expect(sql).toContain("FROM public.computers");
+        expect(currentDbContext()).toMatchObject(home);
+        return [{ id: "owner-vm" }];
+      }),
+      spaceSettingOverride: {
+        findUnique: vi.fn(async ({ where }) => {
+          expect(currentDbContext()).toMatchObject(home);
+          expect(where.spaceId_userId_setting).toEqual(desktopSetting(home, "owner-vm"));
+          return enabled ? { setting: "on" } : null;
+        }),
+      },
+    } as unknown as PrismaClient;
+    await runAsTenant(seat, async () => {
+      expect(await resolveManagedDesktopComputerId(db, seat, "seat", "seat-vm")).toBe("owner-vm");
+      enabled = false;
+      expect(await managedDesktop(db, seat, "seat")).toEqual({ enabled: false });
+      expect(currentDbContext()).toMatchObject({ spaceId: "team" });
+      expect(migrate).not.toHaveBeenCalled();
+    });
   });
 
   it("keys desktopSetting strictly by computerId (space-level) independent of botId", () => {
@@ -194,7 +238,7 @@ describe("managedDesktop personal-space 1+1 semantics", () => {
             memoryScope: null,
             createdAt: new Date("2026-12-25T00:00:00Z"),
             updatedAt: new Date("2026-12-25T00:00:00Z"),
-            thread: { id: "thread-1", reads: [] },
+            threads: [{ id: "thread-1", reads: [] }],
             computer: teamComputer,
           };
         }),
