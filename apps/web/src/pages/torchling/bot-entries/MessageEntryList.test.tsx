@@ -70,6 +70,11 @@ let root: Root;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
 });
@@ -139,4 +144,27 @@ it("does not render a private bot passed in entries", async () => {
 it("renders the empty state when there are no entries", async () => {
   await show([], vi.fn());
   expect(container.textContent).toContain("暂无会话");
+});
+
+it("renders a bot avatar and keeps the full name on the title attribute", async () => {
+  await show(
+    [
+      entry({
+        conversationId: "conv-avatar",
+        name: "行政物业与园区综合服务专员",
+        botScope: "public",
+        botId: "bot-public",
+        color: "violet",
+        avatarSet: "organic",
+      }),
+    ],
+    vi.fn(),
+  );
+  expect(container.querySelector("[data-bot-avatar]")).not.toBeNull();
+  expect(
+    container.querySelector(".torchling-avatar, .rakazo-organic-avatar, .rakazo-mascot-avatar"),
+  ).not.toBeNull();
+  expect(container.querySelector('[title="行政物业与园区综合服务专员"]')?.textContent).toBe(
+    "行政物业与园区综合服务专员",
+  );
 });

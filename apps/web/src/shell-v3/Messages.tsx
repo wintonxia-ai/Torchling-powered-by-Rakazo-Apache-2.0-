@@ -1,4 +1,5 @@
 import { useTimeout } from "@rakazo/chat-ui/hooks";
+import type { BotAvatarSet } from "@rakazo/contracts";
 import { Badge, BotAvatar, Button, Input, SectionHeading } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -72,6 +73,8 @@ export type Contact = Person & {
   projectId?: string;
   groupId?: string;
   spaceId?: string;
+  color?: string;
+  avatarSet?: BotAvatarSet;
 };
 const contactKey = (item: Contact) => `${item.kind}:${item.id}`;
 const keyOf = { human: "person", bot: "bot", group: "group" };

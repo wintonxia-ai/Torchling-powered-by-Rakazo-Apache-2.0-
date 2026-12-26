@@ -67,6 +67,10 @@ export function ConversationRow({
             preview,
             time: clock(hit?.createdAt ?? item.createdAt),
             origin: "messages",
+            botId: item.id,
+            color: item.color ?? "teal",
+            avatarSet: item.avatarSet ?? "rakazo",
+            image: item.image ?? null,
           }}
           preview={
             item.readOnlyReason === "suspended" || item.readOnlyReason === "revoked"

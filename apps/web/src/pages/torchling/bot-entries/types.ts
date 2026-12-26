@@ -1,3 +1,5 @@
+import type { BotAvatarSet } from "@rakazo/contracts";
+
 export interface ConversationEntry {
   conversationId: string;
   name: string;
@@ -9,6 +11,10 @@ export interface ConversationEntry {
   time: string | null;
   group?: string;
   origin: "messages" | "workbench";
+  botId?: string;
+  color?: string;
+  avatarSet?: BotAvatarSet;
+  image?: string | null;
 }
 
 export type MessageFilter = "all" | "human" | "bot" | "group";

@@ -1,3 +1,5 @@
+import type { BotAvatarSet } from "@rakazo/contracts";
+
 export type Person = {
   id: string;
   name: string;
@@ -13,6 +15,8 @@ export type PublicBot = Person & {
   projectId?: string;
   allMembers?: boolean;
   recipients?: string[] | null;
+  color?: string;
+  avatarSet?: BotAvatarSet;
 };
 export type Space = Person & { kind: string; manager?: boolean; nativeManager?: boolean };
 export type Directory = {
