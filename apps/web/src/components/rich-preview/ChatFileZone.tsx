@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useQueryUserId } from "../../lib/query/query";
+import { authorizedList, keepScopedData } from "../../shell-v3/navigation-cache";
 import { UploadZone } from "./FileDropOverlay";
 import { FileCard } from "./RichFilePreviewModal";
 
@@ -36,8 +37,22 @@ export function ChatFileZone({
   const list = useQuery({
     queryKey: ["torchling", "chat-files", uid, space, url, previewSpace],
     enabled: available,
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
+    placeholderData: <T,>(
+      previousData: T | undefined,
+      previousQuery?: { queryKey: readonly unknown[] },
+    ) => {
+      if (space) {
+        return keepScopedData(
+          uid,
+          space,
+          url,
+          ...(previewSpace ? [previewSpace] : []),
+        )(previousData, previousQuery);
+      }
+      const kept = keepScopedData(uid, url)(previousData, previousQuery);
+      return kept !== undefined && previousQuery?.queryKey[3] == null ? kept : undefined;
+    },
     refetchOnWindowFocus: "always",
     queryFn: async ({ signal }): Promise<Entry[]> => {
       const response = await fetch(url, {

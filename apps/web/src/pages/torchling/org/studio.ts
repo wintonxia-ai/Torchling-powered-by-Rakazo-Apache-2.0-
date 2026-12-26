@@ -2,6 +2,7 @@ import catalog from "@rakazo/contracts/role-templates.v1.json";
 import { deadlineSignal, readBoundedJsonResponse } from "@rakazo/core";
 import { useQuery } from "@tanstack/react-query";
 import { recheckSessionOnUnauthorized } from "../../../lib/query/rpc";
+import { authorizedList, keepScopedData } from "../../../shell-v3/navigation-cache";
 import { useWorkspace } from "../../../shell-v3/workspace-context";
 
 export type Family = "norms" | "bot-templates" | "role-templates" | "ai-org-templates";
@@ -272,8 +273,8 @@ export function useRoster() {
         return mergeOrgIndex(roster);
       }
     },
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
+    placeholderData: keepScopedData(uid, home),
   });
 }
 /** Only for editing a saved v1 design or looking up its historical member keys. */
@@ -283,8 +284,7 @@ export function useLegacyCatalog(enabled: boolean) {
     queryKey: ["org-studio", uid, home, "catalog", "legacy"],
     enabled,
     queryFn: ({ signal }) => studio<{ platform: Template[] }>(home, { action: "catalog" }, signal),
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
   });
 }
 export function useLibrary() {
@@ -292,8 +292,7 @@ export function useLibrary() {
   return useQuery({
     queryKey: ["org-studio", uid, home, "catalog", published.edition],
     queryFn: ({ signal }) => studio<Library>(home, { action: "catalogV2" }, signal),
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
   });
 }
 export const botPath = (id: string) => `/w/org/ai-orgs/bots/${encodeURIComponent(id)}`;

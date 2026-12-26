@@ -10,6 +10,7 @@ import { RichEmojiPicker } from "../../../components/rich-preview/RichEmojiPicke
 import { FileCard } from "../../../components/rich-preview/RichFilePreviewModal";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useSave } from "../../../lib/query/query";
+import { authorizedList, keepScopedData } from "../../../shell-v3/navigation-cache";
 import { LinkedRecall } from "../../../stage-a/live/Origins";
 import { useLiveRefresh } from "../../../stage-a/live/transport";
 import { Dictate, MessageTools, ReplyPreview } from "../../shell/chat/MessageTools";
@@ -87,10 +88,9 @@ export function GroupsPane({
   useLiveRefresh(() => listQuery.isEnabled && listQuery.refetch({ cancelRefetch: false }));
   const listQuery = useQuery({
     queryKey: ["torchling", "groups", uid, spaceId],
-    retry: false,
-    gcTime: 0,
+    ...authorizedList,
+    placeholderData: keepScopedData(uid, spaceId),
     queryFn: listGroups,
-    refetchOnMount: "always",
   });
 
   useLiveRefresh(

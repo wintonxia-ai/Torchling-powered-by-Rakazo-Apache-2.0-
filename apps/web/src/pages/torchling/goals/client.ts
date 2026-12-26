@@ -2,6 +2,7 @@ import type { GoalCommand, GoalDetail, GoalDirectory, GoalDraft } from "@rakazo/
 import { deadlineSignal, readBoundedJsonResponse } from "@rakazo/core";
 import { useQuery } from "@tanstack/react-query";
 import { recheckSessionOnUnauthorized } from "../../../lib/query/rpc";
+import { authorizedList, keepScopedData } from "../../../shell-v3/navigation-cache";
 import { useWorkspace } from "../../../shell-v3/workspace-context";
 
 import { assertSpace } from "../connected/wave5/schedule-work-api";
@@ -121,9 +122,10 @@ export function useGoals(id?: string) {
   const { data, activeSpaceId } = useWorkspace();
   const space = activeSpaceId ?? "";
   const key = ["torchling", "goals", data.uid, space];
-  const common = { gcTime: 0, staleTime: 0, retry: false, refetchOnWindowFocus: "always" as const };
   const list = useQuery({
-    ...common,
+    ...authorizedList,
+    placeholderData: keepScopedData(data.uid, space),
+    refetchOnWindowFocus: "always" as const,
     queryKey: [...key, "list"],
     enabled: !!space,
     queryFn: async ({ signal }) => {
@@ -133,7 +135,8 @@ export function useGoals(id?: string) {
     },
   });
   const detail = useQuery({
-    ...common,
+    ...authorizedList,
+    refetchOnWindowFocus: "always" as const,
     queryKey: [...key, "detail", id],
     enabled: !!space && !!id,
     queryFn: async ({ signal }) => {

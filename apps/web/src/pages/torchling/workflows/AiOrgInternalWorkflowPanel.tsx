@@ -4,10 +4,11 @@ import { ChevronDown, History } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Notice } from "../../../components/Notice";
 import { useQueryUserId } from "../../../lib/query/query";
+import { authorizedList, keepScopedData } from "../../../shell-v3/navigation-cache";
 import { useLiveRefresh } from "../../../stage-a/live/transport";
 import { displayText } from "../connected/wave5/schedule-work-api";
 import type { Internal, Task } from "./client";
-import { inFlightTasks, live, states, time, trackingTitle, workflows } from "./client";
+import { inFlightTasks, states, time, trackingTitle, workflows } from "./client";
 import { primaryFlow, useSummary, WorkflowStrip } from "./internal-gov";
 import { focusWorkflowTask, useWorkflowFocus } from "./selection";
 
@@ -16,7 +17,8 @@ export function useInternal({ teamId, spaceId }: Props) {
   const uid = useQueryUserId();
   useLiveRefresh(() => query.isEnabled && query.refetch({ cancelRefetch: false }));
   const query = useQuery({
-    ...live,
+    ...authorizedList,
+    placeholderData: keepScopedData(uid, teamId, spaceId),
     queryKey: ["torchling", "internal-flow", uid, teamId, spaceId],
     enabled: Boolean(teamId && spaceId),
     queryFn: async ({ signal }) => {

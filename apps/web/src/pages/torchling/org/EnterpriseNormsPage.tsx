@@ -7,6 +7,7 @@ import { useNavigate } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { composerDraftKey, replaceComposerDraft } from "../../../lib/composer/composer-draft";
+import { authorizedList } from "../../../shell-v3/navigation-cache";
 import { NormFallback } from "./CurrentNorm";
 import { NormCustomizer } from "./NormCustomizer";
 import {
@@ -39,10 +40,7 @@ export function EnterpriseNormsPage() {
   const [picked, pick] = useState<number>();
   const latest = useQuery({
     queryKey: ["org-studio", uid, home, "enterprise-norms", admin],
-    staleTime: 0,
-    refetchOnMount: "always",
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
     enabled: !!home,
     queryFn: ({ signal }) =>
       orgRequest<Standard>(
@@ -55,8 +53,7 @@ export function EnterpriseNormsPage() {
   const historyItem = useQuery({
     queryKey: ["org-studio", uid, home, "enterprise-norms", "revision", picked],
     enabled: admin && !!picked && !!home,
-    retry: false,
-    gcTime: 0,
+    ...authorizedList,
     queryFn: ({ signal }) =>
       orgRequest<Standard>(
         `enterprise-standards?manage=1&revision=${picked}`,

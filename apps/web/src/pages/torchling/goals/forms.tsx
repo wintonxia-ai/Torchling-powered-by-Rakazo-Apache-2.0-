@@ -13,6 +13,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Notice } from "../../../components/Notice";
 import { useQueryUserId } from "../../../lib/query/query";
+import { authorizedList, keepScopedData } from "../../../shell-v3/navigation-cache";
 import { useBotOptions } from "../../../shell-v3/workspace-context";
 import { getOptions, listWork } from "../tasks/api";
 import type { GoalPage, GoalRow, GoalWrite } from "./client";
@@ -142,8 +143,8 @@ export function Attach({ page, goal, pending, run, close }: DetailProps) {
   const [picked, choose] = useState<string | null>(null);
   const work = useQuery({
     queryKey: ["torchling", "goals", uid, page.spaceId, "attach", q, offset],
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
+    placeholderData: keepScopedData(uid, page.spaceId),
     queryFn: ({ signal }) =>
       listWork({ q: q || undefined, offset, limit: 20 }, { signal, spaceId: page.spaceId }),
   });
@@ -240,8 +241,7 @@ export function Split({ page, goal, pending, run, close }: DetailProps) {
   const options = useQuery({
     queryKey: ["torchling", "goals", useQueryUserId(), page.spaceId, "reviewers"],
     queryFn: ({ signal }) => getOptions(undefined, { spaceId: page.spaceId, signal }),
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
   });
   const people =
     options.isSuccess && options.data.space.id === page.spaceId ? options.data.reviewers : [];

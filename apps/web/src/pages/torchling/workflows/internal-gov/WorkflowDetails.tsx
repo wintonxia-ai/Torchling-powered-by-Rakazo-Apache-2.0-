@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Notice } from "../../../../components/Notice";
 import { TorchlingModal } from "../../../../components/TorchlingModal";
 import { useQueryUserId } from "../../../../lib/query/query";
+import { authorizedList, keepScopedData } from "../../../../shell-v3/navigation-cache";
 import { useLiveRefresh } from "../../../../stage-a/live/transport";
 import { states, time, workTitle } from "../client";
 import type { Details, Workflow } from "./data";
@@ -15,8 +16,8 @@ export function useDetails(teamId: string, flow: Workflow) {
   useLiveRefresh(() => query.isEnabled && query.refetch({ cancelRefetch: false }));
   const query = useQuery({
     queryKey: ["torchling", "internal-governance", uid, teamId, flow.workflowId],
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
+    placeholderData: keepScopedData(uid, teamId, flow.workflowId),
     queryFn: ({ signal }) => request<Details>(teamId, "/" + flow.workflowId, signal),
   });
   return query;

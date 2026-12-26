@@ -3,6 +3,7 @@ import { Input, OptionSelect } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
 import { useQueryUserId } from "../../../lib/query/query";
+import { authorizedList } from "../../../shell-v3/navigation-cache";
 import { displayCode, displayText } from "../../torchling/connected/wave5/schedule-work-api";
 import { goalDraftCommand, requestGoal, usableCriterion } from "../../torchling/goals/client";
 import type { Catalog } from "../../torchling/permissions/client";
@@ -31,9 +32,7 @@ export function useGoalTarget(
     queryKey: ["torchling", "goals", uid, space, "composer", bot, sessionKey],
     queryFn: ({ signal }) => requestGoal<GoalDirectory>(space ?? "", null, undefined, signal),
     enabled: !!(open && space && uid && data?.kind !== "shared"),
-    retry: false,
-    gcTime: 0,
-    staleTime: 0,
+    ...authorizedList,
   });
   const active =
     !query.isError && query.data?.spaceId === space

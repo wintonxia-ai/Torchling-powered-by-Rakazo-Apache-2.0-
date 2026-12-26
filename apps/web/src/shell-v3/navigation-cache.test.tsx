@@ -12,8 +12,11 @@ import { announce } from "../stage-a/live/transport";
 import {
   archivePrivateBot,
   authorizedList,
+  bindNavigationSession,
+  clearNavigationQueries,
   guardWorkspaceRequests,
   invalidateNavigation,
+  keepScopedData,
   navigationAccess,
   navigationKey,
   navigationSignal,
@@ -73,7 +76,7 @@ it("shares imports across intents and retries a rejected preload", async () => {
 it("warms visible modules after the deep link, sharing two pairs with at most two idle imports", async () => {
   expect(sectionLoaders.tasks).toBe(sectionLoaders.capability);
   expect(sectionLoaders.mail).toBe(sectionLoaders.calendar);
-  expect(Object.keys(sectionLoaders)).toHaveLength(9);
+  expect(Object.keys(sectionLoaders)).toHaveLength(10);
   const current = deferred<never>();
   const background = deferred<never>();
   const idle: (() => void)[] = [];
@@ -144,6 +147,128 @@ it("shows only the same key while refreshing, even when an older space finishes 
   await flush();
   expect(frames).toEqual(["fresh y"]);
   unwatch();
+});
+
+it("keeps previous list data when the same space changes filter or page", async () => {
+  const pending = deferred<string>();
+  const key = (filter: string, page: number) => ["rows", "space-a", filter, page];
+  queryClient.setQueryData(key("open", 1), "cached page");
+  const observer = new QueryObserver(queryClient, {
+    ...authorizedList,
+    queryKey: key("open", 1),
+    queryFn: () => pending.promise,
+    placeholderData: keepScopedData("space-a"),
+  });
+  const unwatch = observer.subscribe(() => {});
+  expect(observer.getCurrentResult().data).toBe("cached page");
+  observer.setOptions({
+    ...authorizedList,
+    queryKey: key("done", 2),
+    queryFn: () => pending.promise,
+    placeholderData: keepScopedData("space-a"),
+  });
+  expect(observer.getCurrentResult().data).toBe("cached page");
+  pending.resolve("fresh page");
+  await flush();
+  expect(observer.getCurrentResult().data).toBe("fresh page");
+  unwatch();
+});
+
+it("never flashes previous-space data when keepScopedData changes scope", async () => {
+  const pending = deferred<string>();
+  queryClient.setQueryData(["rows", "space-a", "open"], "cached a");
+  const observer = new QueryObserver(queryClient, {
+    ...authorizedList,
+    queryKey: ["rows", "space-a", "open"],
+    queryFn: () => pending.promise,
+    placeholderData: keepScopedData("space-a"),
+  });
+  const frames: (string | undefined)[] = [];
+  const unwatch = observer.subscribe((r) => frames.push(r.data));
+  expect(observer.getCurrentResult().data).toBe("cached a");
+  observer.setOptions({
+    ...authorizedList,
+    queryKey: ["rows", "space-b", "open"],
+    queryFn: () => pending.promise,
+    placeholderData: keepScopedData("space-b"),
+  });
+  expect(observer.getCurrentResult().data).toBeUndefined();
+  expect(frames.slice(1)).not.toContain("cached a");
+  expect(
+    keepScopedData("space-b")("cached a", { queryKey: ["rows", "space-a", "open"] }),
+  ).toBeUndefined();
+  pending.resolve("fresh b");
+  await flush();
+  expect(observer.getCurrentResult().data).toBe("fresh b");
+  unwatch();
+});
+
+it("drops keepScopedData placeholders as soon as navigation is blocked", () => {
+  const keep = keepScopedData("space-a");
+  expect(keep("cached a", { queryKey: ["rows", "space-a"] })).toBe("cached a");
+  reportNavigationStatus(401);
+  expect(navigationAccess().blocked).toBe(401);
+  expect(keep("cached a", { queryKey: ["rows", "space-a"] })).toBeUndefined();
+  expect(keepScopedData(null)("cached a", { queryKey: ["rows", "space-a"] })).toBeUndefined();
+});
+
+it("rejects empty-string keepScopedData scopes", () => {
+  expect(keepScopedData("")("cached a", { queryKey: ["rows", ""] })).toBeUndefined();
+  expect(
+    keepScopedData("space-a", "")("cached a", { queryKey: ["rows", "space-a", ""] }),
+  ).toBeUndefined();
+  expect(keepScopedData()("cached a", { queryKey: ["rows", "space-a"] })).toBeUndefined();
+});
+
+it("never flashes previous-space data when multi-scope keepScopedData changes space", async () => {
+  const pending = deferred<string>();
+  queryClient.setQueryData(["rows", "a", "space-a", "open"], "cached a");
+  const observer = new QueryObserver(queryClient, {
+    ...authorizedList,
+    queryKey: ["rows", "a", "space-a", "open"],
+    queryFn: () => pending.promise,
+    placeholderData: keepScopedData("a", "space-a"),
+  });
+  const frames: (string | undefined)[] = [];
+  const unwatch = observer.subscribe((r) => frames.push(r.data));
+  expect(observer.getCurrentResult().data).toBe("cached a");
+  observer.setOptions({
+    ...authorizedList,
+    queryKey: ["rows", "a", "space-b", "open"],
+    queryFn: () => pending.promise,
+    placeholderData: keepScopedData("a", "space-b"),
+  });
+  expect(observer.getCurrentResult().data).toBeUndefined();
+  expect(frames.slice(1)).not.toContain("cached a");
+  expect(
+    keepScopedData("a", "space-b")("cached a", { queryKey: ["rows", "a", "space-a", "open"] }),
+  ).toBeUndefined();
+  pending.resolve("fresh b");
+  await flush();
+  expect(observer.getCurrentResult().data).toBe("fresh b");
+  unwatch();
+});
+
+it.each([
+  ["account switch", () => bindNavigationSession("b", "org", 2)],
+  ["401", () => reportNavigationStatus(401)],
+  ["403", () => reportNavigationStatus(403)],
+] as const)("zeros authorizedList cache within milliseconds on %s", (_label, revoke) => {
+  queryClient.setQueryData(["torchling", "groups", "a", "space-a"], { items: ["secret"] });
+  queryClient.setQueryData(["torchling", "goals", "a", "space-a", "list"], { goals: ["secret"] });
+  expect(queryClient.getQueryCache().getAll().length).toBeGreaterThan(0);
+  revoke();
+  expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+  expect(queryClient.getQueryData(["torchling", "groups", "a", "space-a"])).toBeUndefined();
+  expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+  if (navigationAccess().uid === "a") expect(navigationAccess().blocked).not.toBeNull();
+});
+
+it("clears the cache through clearNavigationQueries even when no observer remains", () => {
+  queryClient.setQueryData(["authorized-list", "space-a"], "cached");
+  expect(queryClient.getQueryCache().getAll()).toHaveLength(1);
+  clearNavigationQueries(queryClient);
+  expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
 });
 
 it("purges in-flight queries, previews and snapshots before a new user can read them", async () => {

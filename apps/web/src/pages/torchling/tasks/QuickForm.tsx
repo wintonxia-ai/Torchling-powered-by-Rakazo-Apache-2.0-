@@ -27,6 +27,7 @@ type QuickFields = {
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useQueryUserId, useSave } from "../../../lib/query/query";
+import { authorizedList } from "../../../shell-v3/navigation-cache";
 import { useLiveRefresh } from "../../../stage-a/live/transport";
 import { request, WorkApiError } from "./api";
 import { ExecutionForm } from "./TaskCreate";
@@ -54,8 +55,7 @@ export function QuickForm({
   const uid = useQueryUserId();
   const options = useQuery({
     queryKey: ["quick-options", uid, spaceId],
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
     queryFn: ({ signal }) =>
       request<QuickOptions>("/quick/options", undefined, { signal, spaceId }),
   });
@@ -267,8 +267,7 @@ export function QuickDetail({ spaceId, id }: { spaceId: string; id: string }) {
   const path = "/quick/" + encodeURIComponent(id);
   const detail = useQuery({
     queryKey: ["quick-detail", uid, spaceId, id],
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
     queryFn: ({ signal }) => request<{ item: Item }>(path, undefined, { spaceId, signal }),
   });
   useWorkChanges(detail.refetch);

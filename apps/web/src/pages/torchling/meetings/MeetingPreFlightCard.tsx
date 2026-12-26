@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { capMicros, yuan } from "../../../../../../packages/contracts/src/ai-meetings/currency";
 import { TorchlingModal } from "../../../components/TorchlingModal";
+import { authorizedList } from "../../../shell-v3/navigation-cache";
 import { scheduleBlocks } from "../connected/model";
 import { fetchWorkItems } from "../connected/wave5/schedule-work-api";
 import type { Listing, Meeting, Preflight, Scope, Template } from "./client";
@@ -133,8 +134,7 @@ function Planner({ scope, anchor, done }: { scope: Scope; anchor: Anchor; done: 
   const tasks = useQuery({
     queryKey: ["meeting-orders", scope.uid, scope.space],
     enabled: !standalone,
-    retry: false,
-    gcTime: 0,
+    ...authorizedList,
     queryFn: async ({ signal }) =>
       scheduleBlocks(
         await fetchWorkItems(scope.uid, undefined, undefined, "UTC", signal, scope.space),

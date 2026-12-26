@@ -1,6 +1,7 @@
 import { Button, Checkbox, FieldLabel, SectionHeading } from "@rakazo/ui-web";
 import { useQueries } from "@tanstack/react-query";
 import { useState } from "react";
+import { authorizedList, keepScopedData } from "../../../shell-v3/navigation-cache";
 import { isoDay } from "../connected/model";
 import { adapterOptions, useConnection } from "./connection";
 
@@ -107,8 +108,8 @@ export function useExternalLayer({ uid, spaceId, weeks, search, enabled }: Props
   const [query] = useQueries({
     queries: (active ? [weeks] : []).map((range) => ({
       queryKey: ["torchling", uid, "torchlink", spaceId, "week", ...range],
-      retry: false,
-      gcTime: 0,
+      ...authorizedList,
+      placeholderData: keepScopedData(uid, spaceId),
       refetchOnWindowFocus: false,
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
         try {

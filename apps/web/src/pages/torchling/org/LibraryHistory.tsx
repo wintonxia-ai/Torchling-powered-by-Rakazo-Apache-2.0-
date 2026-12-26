@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
+import { authorizedList } from "../../../shell-v3/navigation-cache";
 import type { Design, Publication, Template } from "./studio";
 import { botPath, orgRequest, studio, useStudio } from "./studio";
 
@@ -32,9 +33,7 @@ export function DesignHistory({ item }: { item: Template }) {
   const keys = ["org-studio", uid, home, "history", item.family, item.id, item.revision];
   const versions = useQuery({
     queryKey: keys,
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
     queryFn: ({ signal }) =>
       studio<{ versions: Version[] }>(
         home,
@@ -45,9 +44,7 @@ export function DesignHistory({ item }: { item: Template }) {
   const selected = useQuery({
     queryKey: [...keys, revision],
     enabled: !!revision,
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
     queryFn: ({ signal }) =>
       studio<{ versions: Version[] }>(
         home,
@@ -226,9 +223,7 @@ export function SpecIndex() {
   const { uid, home } = useStudio();
   const query = useQuery({
     queryKey: ["org-studio", uid, home, "specIndex"],
-    gcTime: 0,
-    staleTime: 0,
-    retry: false,
+    ...authorizedList,
     queryFn: ({ signal }) =>
       studio<{ items: PublicIndex[] }>(home, { action: "specIndex" }, signal),
   });
@@ -253,7 +248,7 @@ export function SpecIndex() {
       </div>
       {query.isError ? (
         <Notice tone="error">{query.error.message}</Notice>
-      ) : query.isFetching ? (
+      ) : !query.data && query.isFetching ? (
         <p>正在核对岗位授权…</p>
       ) : !query.data?.items.length ? (
         <p className="text-body-sm text-muted-foreground">

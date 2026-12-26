@@ -3,6 +3,7 @@ import { useRef } from "react";
 import { meetingRate, yuan } from "../../../../../../packages/contracts/src/ai-meetings/currency";
 import type { Meeting, Template } from "../../../../../../packages/contracts/src/ai-meetings/types";
 import { useSave } from "../../../lib/query/query";
+import { authorizedList, keepScopedData } from "../../../shell-v3/navigation-cache";
 import { useLiveRefresh } from "../../../stage-a/live/transport";
 
 export type {
@@ -97,8 +98,9 @@ export function useMeetings<T>({ uid, space }: Scope, path: string) {
   const read = useQuery({
     queryKey: key,
     enabled: !!space,
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
+    placeholderData:
+      !path || path.startsWith("?") ? keepScopedData(uid, space) : keepScopedData(uid, space, path),
     queryFn: ({ signal }) => request<T>(space, path, undefined, undefined, signal),
   });
   useLiveRefresh(

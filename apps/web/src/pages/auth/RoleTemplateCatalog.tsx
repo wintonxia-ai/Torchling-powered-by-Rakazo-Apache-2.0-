@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import data from "../../../../api/src/routes/torchling-org/public-library/data.json";
 import { useQueryUserId } from "../../lib/query/query";
 import { selectedSpaceId } from "../../lib/query/rpc";
+import { authorizedList } from "../../shell-v3/navigation-cache";
 import { useWorkspaceHome } from "../../shell-v3/workspace-context";
 import type { Job, Library } from "../torchling/org/studio";
 import { studio } from "../torchling/org/studio";
@@ -32,8 +33,7 @@ export function RoleTemplateCatalog({ expanded = false }: { expanded?: boolean }
     queryKey: ["org-studio", uid, space, "catalog", data.edition],
     enabled: Boolean(space),
     queryFn: ({ signal }) => studio<Library>(space, { action: "catalogV2" }, signal),
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
   });
 
   const dynamicRoles: RoleEntry[] = (library.data?.platform ?? [])

@@ -7,6 +7,7 @@ import { Link, useLocation } from "react-router-dom";
 import { Notice } from "../../../../components/Notice";
 import { TorchlingModal } from "../../../../components/TorchlingModal";
 import { useQueryUserId, useSave } from "../../../../lib/query/query";
+import { authorizedList, keepScopedData } from "../../../../shell-v3/navigation-cache";
 import { useLiveRefresh } from "../../../../stage-a/live/transport";
 import type { Summary, Workflow } from "./data";
 import { duration, rate, request, stars } from "./data";
@@ -85,8 +86,8 @@ export function useSummary(teamId: string) {
   useLiveRefresh(() => query.isEnabled && query.refetch({ cancelRefetch: false }));
   const query = useQuery({
     queryKey: key(uid, teamId),
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
+    placeholderData: keepScopedData(uid, teamId),
     queryFn: ({ signal }) => request<Summary>(teamId, "", signal),
   });
   return query;

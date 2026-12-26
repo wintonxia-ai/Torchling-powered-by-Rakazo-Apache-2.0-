@@ -32,6 +32,17 @@ const cleanup = new Set<() => void>();
 const previews = new Set<string>();
 
 export const navigationAccess = () => access;
+export function keepScopedData(...scopes: (string | null | undefined)[]) {
+  return <T>(previousData: T | undefined, previousQuery?: { queryKey: readonly unknown[] }) =>
+    previousData !== undefined &&
+    scopes.length > 0 &&
+    scopes.every((scope) => typeof scope === "string" && scope.length > 0) &&
+    navigationAccess().uid !== null &&
+    !navigationAccess().blocked &&
+    scopes.every((scope) => previousQuery?.queryKey.includes(scope))
+      ? previousData
+      : undefined;
+}
 export function useNavigationAccess() {
   return useSyncExternalStore(subscribe, navigationAccess, navigationAccess);
 }

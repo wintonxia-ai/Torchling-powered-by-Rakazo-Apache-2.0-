@@ -14,6 +14,7 @@ import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useSave } from "../../../lib/query/query";
 import { SpaceRpcProvider } from "../../../lib/query/space-rpc";
 import { titleIssue } from "../../../lib/title-guard";
+import { authorizedList, keepScopedData } from "../../../shell-v3/navigation-cache";
 import { useLiveRefresh } from "../../../stage-a/live/transport";
 import type { Scope, Slot } from "./EventGrid";
 import { changeBody, key, localInput, path, writeEvent } from "./EventGrid";
@@ -26,8 +27,8 @@ export function useNativeEvents(scope: Scope, from: string, to: string, enabled:
   const query = useQuery({
     queryKey: [...key(scope), from, to],
     enabled: enabled && !!scope.spaceId && !!scope.uid,
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
+    placeholderData: keepScopedData(scope.uid, scope.spaceId),
     refetchInterval: enabled ? 30000 : false,
     queryFn: ({ signal }) =>
       waveRequest<{ events: NativeEvent[] }>(
@@ -102,8 +103,7 @@ export function NativeForm({
         undefined,
         signal,
       ),
-    retry: false,
-    gcTime: 0,
+    ...authorizedList,
   });
   const invalid = allDay ? start.slice(0, 10) > end.slice(0, 10) : start >= end;
   const busy = useQuery({

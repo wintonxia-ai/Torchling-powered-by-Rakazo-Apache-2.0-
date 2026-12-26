@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { Notice } from "../../../../components/Notice";
 import { TorchlingModal } from "../../../../components/TorchlingModal";
 import { useSave } from "../../../../lib/query/query";
+import { authorizedList } from "../../../../shell-v3/navigation-cache";
 import {
   displayCode,
   displayText,
@@ -135,8 +136,7 @@ function TraceLauncher(props: ExecutionTraceProps) {
   const list = useQuery({
     queryKey: ["torchling", "attempts", props.uid, props.spaceId, props.workId],
     queryFn: ({ signal }) => fetchAttempts(props.workId, props.spaceId, signal),
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
     enabled: !props.attempts?.length,
   });
   const attempts = props.attempts?.length ? props.attempts : list.isSuccess ? list.data : [];
