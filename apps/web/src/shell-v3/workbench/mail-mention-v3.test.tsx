@@ -25,6 +25,7 @@ let host: HTMLDivElement;
 let root: ReturnType<typeof createQueryRoot>;
 
 beforeEach(() => {
+  vi.stubEnv("VITE_TORCHLING_V3", "1");
   i18n.load("zh", {});
   i18n.activate("zh");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -143,16 +144,95 @@ it("keeps sequential @邮件 typing in the composer and opens the mail picker", 
     ),
   );
   const textarea = host.querySelector("textarea")!;
+  expect(host.textContent).not.toContain("@邮件");
+  expect(host.textContent).not.toContain("写邮件草稿");
   textarea.focus();
   type(textarea, "@");
   expect(document.activeElement).toBe(textarea);
   expect(host.textContent).toContain("邮件");
+  expect(host.textContent).toContain("引用只读邮件");
   type(textarea, "@邮");
   expect(textarea.value).toBe("@邮");
   type(textarea, "@邮件");
   await act(async () => {});
   expect(pick).toHaveBeenCalledOnce();
   expect(textarea.value).not.toContain("@邮件");
+});
+
+it("opens the mail mention list from the composer @ toolbar button", async () => {
+  const pick = vi.fn();
+  await act(async () =>
+    root.render(
+      <DeskContext.Provider
+        value={{
+          uid: "self",
+          spaceId: "home",
+          rpc: {} as never,
+          open: () => {},
+          card: {
+            mode: "private",
+            botId: "bot-1",
+            name: "主 Bot",
+            spaceId: "home",
+            serviceSpaceId: null,
+            assignmentId: null,
+            teamId: null,
+            label: "私人 Bot",
+            leader: true,
+            color: "#000",
+            avatarSet: "organic",
+            shape: null,
+            avatarUrl: null,
+            lastVisibleActivityAt: null,
+            preview: "",
+            unread: 0,
+          },
+        }}
+      >
+        <Composer
+          {...({
+            artifactTarget: { botId: "bot-1" },
+            activeName: "主 Bot",
+            running: false,
+            pendingAttachments: [],
+            attachmentNotice: null,
+            sendError: null,
+            onOpenModels: () => {},
+            onOpenConnections: () => {},
+            runError: null,
+            runErrorId: null,
+            onRunErrorPresented: () => {},
+            onDismissError: () => {},
+            sending: false,
+            fileInputRef: createRef(),
+            onAttachmentPick: () => true,
+            onRemoveAttachment: () => {},
+            onSend: async () => true,
+            onStop: async () => {},
+            draftKey: "bot:bot-1",
+            enterToSend: true,
+            mentionTargets: [mailMentionTarget()],
+            onMailMention: pick,
+          } satisfies ComponentProps<typeof Composer>)}
+        />
+      </DeskContext.Provider>,
+    ),
+  );
+  await vi.waitFor(() => {
+    expect(host.querySelector('[aria-label="提及同事、Bot 或文件"]')).toBeTruthy();
+  });
+  const toolbar = host.querySelector<HTMLButtonElement>('[aria-label="提及同事、Bot 或文件"]')!;
+  await act(async () => toolbar.click());
+  await vi.waitFor(() => {
+    expect(host.textContent).toContain("邮件");
+    expect(host.textContent).toContain("引用只读邮件");
+  });
+  await act(async () =>
+    [...host.querySelectorAll("button")]
+      .find((button) => button.textContent?.includes("邮件"))!
+      .click(),
+  );
+  expect(pick).toHaveBeenCalledOnce();
 });
 
 it("keeps @ typing in a group composer and opens the mail picker from 邮件", async () => {

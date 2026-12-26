@@ -41,7 +41,7 @@ import { ThreadMeetingCard } from "../../pages/torchling/meetings/MeetingPreFlig
 import { EvolutionProposalInbox } from "../../stage-a/evolution/EvolutionProposalInbox";
 import { DesktopScreen, ManagedDesktop } from "../../stage-a/runtime/ManagedDesktop";
 import { sameSession, WaitingForTarget } from "../access-retry";
-import { MailContext } from "../MailKeepAlive";
+import { MailContext, mailCanUseInSpace } from "../MailKeepAlive";
 import { navigationAccess } from "../navigation-cache";
 import type { TopicResetDetail } from "./clean-topic";
 import {
@@ -547,7 +547,7 @@ export function WorkbenchChatArea({
   );
   const composerMentionList = useMemo(
     () =>
-      mail && active && mail.space === active.spaceId
+      mail && active && mailCanUseInSpace(mail, active.spaceId)
         ? [...composerMentionTargets, mailMentionTarget()]
         : composerMentionTargets,
     [active, composerMentionTargets, mail],
@@ -560,7 +560,7 @@ export function WorkbenchChatArea({
     mail &&
       active &&
       (inGroup ? !!activeSnapshot?.threadId : activeSnapshot?.threadId === active.threadId) &&
-      mail.space === active.spaceId,
+      mailCanUseInSpace(mail, active.spaceId),
   );
   const mailMentionThreadId = inGroup
     ? (activeSnapshot?.threadId ?? active?.threadId)

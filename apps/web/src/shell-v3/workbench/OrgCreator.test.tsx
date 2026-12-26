@@ -49,12 +49,13 @@ it("keeps the built-in in the first slash page and opens a draft without overwri
   }
 });
 
-it("keeps both mail actions operable and scoped to the active space and thread", () => {
+it("keeps mail references scoped to the active space and thread without a floating shortcut bar", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
   const root = createRoot(host);
   const mail = {
     space: "home",
+    canUseInSpace: (spaceId: string) => spaceId === "home",
     pick: vi.fn(),
     clear: vi.fn(),
     draft: vi.fn(),
@@ -70,18 +71,19 @@ it("keeps both mail actions operable and scoped to the active space and thread",
     );
   try {
     render("current");
-    const buttons = Array.from(host.querySelectorAll("button"));
-    expect(buttons.map((b) => b.textContent)).toEqual(["@邮件", "写邮件草稿"]);
-    act(() => {
-      for (const button of buttons) button.click();
-    });
-    expect(mail.pick).toHaveBeenCalledWith("current");
-    expect(mail.draft).toHaveBeenCalledOnce();
+    expect(host.querySelector("button")).toBeNull();
+    expect(host.textContent).not.toContain("@邮件");
+    expect(host.textContent).not.toContain("写邮件草稿");
+    expect(mail.pick).not.toHaveBeenCalled();
+    expect(mail.draft).not.toHaveBeenCalled();
     render("other");
+    expect(host.textContent).toContain("外部邮件");
+    expect(host.textContent).toContain("仅供阅读");
     act(() => host.querySelector("button")!.click());
     expect(mail.clear).toHaveBeenCalledOnce();
     render("current", "elsewhere");
     expect(host.querySelector("button")).toBeNull();
+    expect(host.querySelector("[data-mail-ref]")).toBeNull();
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

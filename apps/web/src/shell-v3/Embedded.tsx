@@ -15,10 +15,12 @@ export function Embedded({
   surface,
   children,
   scroll,
+  lockScroll = false,
 }: {
   surface: "embedded";
   children: ReactNode;
   scroll?: Ref<HTMLDivElement>;
+  lockScroll?: boolean;
 }) {
   const { data } = useWorkspace();
   return (
@@ -26,7 +28,7 @@ export function Embedded({
       <div
         ref={scroll}
         data-surface={surface}
-        className="torch-embedded flex min-h-0 min-w-0 flex-1 flex-col overflow-auto"
+        className={`torch-embedded flex min-h-0 min-w-0 flex-1 flex-col ${lockScroll ? "overflow-hidden" : "overflow-auto"}`}
       >
         {children}
       </div>
@@ -41,6 +43,7 @@ export function ModuleTabs({
   active,
   children,
   search = "",
+  dense = false,
 }: {
   label: string;
   root: string;
@@ -48,6 +51,7 @@ export function ModuleTabs({
   active: string;
   children?: ReactNode;
   search?: string;
+  dense?: boolean;
 }) {
   const location = useLocation();
   const compact = root === "/w/org" || root === "/w/capability";
@@ -58,7 +62,7 @@ export function ModuleTabs({
   return (
     <nav
       aria-label={label}
-      className={`torch-module-tabs flex h-[52px] w-full min-w-0 scroll-smooth whitespace-nowrap shrink-0 items-stretch gap-1 overflow-x-auto border-b px-5 ${
+      className={`torch-module-tabs flex ${dense ? "h-11" : "h-[52px]"} w-full min-w-0 scroll-smooth whitespace-nowrap shrink-0 items-stretch gap-1 overflow-x-auto border-b px-5 ${
         compact
           ? "max-md:h-auto max-md:flex-wrap max-md:[&>a]:min-h-10 max-md:[&>div]:w-full max-md:[&>div]:justify-end max-md:[&>div]:ps-0 max-md:[&>div]:pb-2 max-md:[&>div:empty]:hidden"
           : tasksBar

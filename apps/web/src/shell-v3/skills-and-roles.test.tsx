@@ -20,6 +20,16 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   request.mockReset();
   vi.stubGlobal("fetch", request);
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+    onchange: null,
+  }));
   host = document.createElement("div");
   root = createQueryRoot(host);
 });
@@ -111,16 +121,18 @@ it("opens official skills by default in Skill Center without a builtin fold", as
   );
   await vi.waitFor(async () => {
     await act(flush);
-    expect(host.textContent).toContain("官方技能");
-    expect(host.textContent).toContain("企业技能");
+    expect(host.textContent).toContain("官方");
+    expect(host.textContent).toContain("企业");
     expect(host.textContent).toContain("建立 AI 组织");
     expect(host.querySelector('[data-testid="skill-lane-count"]')?.textContent).toMatch(/[1-9]/);
   });
   expect(host.textContent).not.toContain("暂无官方技能");
   expect(host.textContent).not.toContain("平台基础内置技能");
   expect(host.textContent).not.toContain("官方与内置");
-  const tabs = [...host.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
-  expect(tabs).toEqual(["官方技能", "企业技能", "自建技能", "Bot 自训练"]);
+  const tabs = [...host.querySelectorAll('[role="tab"]')].map((tab) =>
+    tab.textContent?.replace(/\d+$/, "").trim(),
+  );
+  expect(tabs).toEqual(["全部", "官方", "企业", "自建", "自训练"]);
 });
 
 it("retries only the missing engineering guide and renders the returned document", async () => {
@@ -155,7 +167,7 @@ it("retries only the missing engineering guide and renders the returned document
   ]);
 });
 
-it("opens Bot 自训练 directly via ?tab=training and jumps there from 自建技能 guidance", async () => {
+it("opens Bot 自训练 directly via ?tab=training and can switch from 自建", async () => {
   let currentSearch = "";
   function SearchProbe() {
     currentSearch = useLocation().search;
@@ -182,11 +194,10 @@ it("opens Bot 自训练 directly via ?tab=training and jumps there from 自建�
   );
   await vi.waitFor(async () => {
     await act(flush);
-    const trainingTab = [...host.querySelectorAll('[role="tab"]')].find(
-      (tab) => tab.textContent === "Bot 自训练",
+    const trainingTab = [...host.querySelectorAll('[role="tab"]')].find((tab) =>
+      tab.textContent?.startsWith("自训练"),
     );
     expect(trainingTab?.getAttribute("aria-selected")).toBe("true");
-    expect(host.textContent).toContain("在对话中开发技能");
   });
 
   await act(async () => root.unmount());
@@ -203,25 +214,19 @@ it("opens Bot 自训练 directly via ?tab=training and jumps there from 自建�
   );
   await vi.waitFor(async () => {
     await act(flush);
-    const customTab = [...host.querySelectorAll('[role="tab"]')].find(
-      (tab) => tab.textContent === "自建技能",
+    const customTab = [...host.querySelectorAll('[role="tab"]')].find((tab) =>
+      tab.textContent?.startsWith("自建"),
     );
     expect(customTab?.getAttribute("aria-selected")).toBe("true");
-    expect(host.textContent).toContain("教它做任务");
   });
-  const jumpButton = [...host.querySelectorAll("button")].find((button) =>
-    button.textContent?.includes("去「Bot 自训练」管理与删除"),
+  const trainingTab = [...host.querySelectorAll('[role="tab"]')].find((tab) =>
+    tab.textContent?.startsWith("自训练"),
   )!;
-  expect(jumpButton).toBeTruthy();
-  await act(async () => jumpButton.click());
+  await act(async () => (trainingTab as HTMLButtonElement).click());
   await vi.waitFor(async () => {
     await act(flush);
-    const trainingTab = [...host.querySelectorAll('[role="tab"]')].find(
-      (tab) => tab.textContent === "Bot 自训练",
-    );
-    expect(trainingTab?.getAttribute("aria-selected")).toBe("true");
+    expect(trainingTab.getAttribute("aria-selected")).toBe("true");
     expect(currentSearch).toBe("?tab=training");
-    expect(host.textContent).toContain("在对话中开发技能");
   });
 });
 

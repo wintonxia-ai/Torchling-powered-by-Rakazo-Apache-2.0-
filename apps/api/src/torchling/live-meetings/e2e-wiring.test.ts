@@ -1,16 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
+import { quickInput } from "@rakazo/contracts/stage-a";
 import { ClientError } from "@rakazo/core";
 import type { Pool, PoolClient } from "@rakazo/db";
-import { Hono } from "hono";
-import { expect, it, vi } from "vitest";
-import { quickInput } from "../../../../../packages/contracts/src/stage-a/quick-work.js";
 import {
+  appendTranscript,
   notifyLiveMeetingRevocation,
   RevocationListener,
-} from "../../../../../packages/db/src/live-meetings/revocation-listener.js";
-import { appendTranscript } from "../../../../../packages/db/src/live-meetings/transcript-store.js";
+} from "@rakazo/db/live-meetings";
+import { Hono } from "hono";
+import { expect, it, vi } from "vitest";
 import { liveMeetingConfig } from "../../env.js";
 import { quickCreate } from "../../routes/torchling-work/quick-work.js";
 import { createLiveMeetingRuntime } from "../live-meetings-runtime/index.js";

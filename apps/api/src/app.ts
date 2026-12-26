@@ -87,6 +87,7 @@ import {
   parsePositiveInteger,
   runAsSystem,
 } from "@rakazo/db";
+import { RevocationListener } from "@rakazo/db/live-meetings";
 import type { Logger } from "@rakazo/logging";
 import {
   bestEffort,
@@ -99,7 +100,6 @@ import { requestLogging } from "@rakazo/logging/hono";
 import { MarkdownMemoryStore } from "@rakazo/memory";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import { RevocationListener } from "../../../packages/db/src/live-meetings/revocation-listener.js";
 import { finishStalledOrganizationDeletions } from "./account/account-deletion.js";
 import { mountAccountExportRoute } from "./account/account-export.js";
 import { mountAccountImportRoute } from "./account/account-import.js";

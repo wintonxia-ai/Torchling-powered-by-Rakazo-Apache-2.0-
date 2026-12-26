@@ -55,6 +55,16 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   request.mockReset();
   vi.stubGlobal("fetch", request);
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+    onchange: null,
+  }));
   host = document.createElement("div");
   root = createQueryRoot(host);
 });
@@ -65,7 +75,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("switches the four skill-center tabs and keeps official counts above zero", async () => {
+it("switches the four skill-center sources and keeps official counts above zero", async () => {
   request.mockImplementation(async (input) => {
     const url =
       typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -116,11 +126,20 @@ it("switches the four skill-center tabs and keeps official counts above zero", a
     expect(host.textContent).not.toContain("需求理解与澄清");
     expect(host.textContent).toContain("主助手自带");
     expect(host.textContent).toContain("进化观察与独立评测");
-    expect(host.textContent).toContain("不占 5 槽");
     expect(host.textContent).toContain("建立 AI 组织");
-    expect(host.textContent).toContain("炬灵使用指南");
+  });
+  const officialTab = [...host.querySelectorAll('[role="tab"]')].find((tab) =>
+    tab.textContent?.startsWith("官方"),
+  )!;
+  await act(async () => (officialTab as HTMLButtonElement).click());
+  await vi.waitFor(async () => {
+    await act(flush);
+    expect(host.textContent).toContain("建立 AI 组织");
   });
   expect(host.textContent).not.toContain("软件开发与工程实现");
+  expect(host.textContent).not.toContain("AI 组织起草");
+  expect(host.textContent).not.toContain("创建新 Bot");
+  expect(host.textContent).not.toContain("技能编写与封装");
   expect(host.textContent).not.toMatch(/暂无官方技能|平台基础内置技能|官方与内置/);
   expect(host.textContent).not.toMatch(/(^|[^企自])内置/);
   const officialCount = Number(
@@ -128,8 +147,8 @@ it("switches the four skill-center tabs and keeps official counts above zero", a
   );
   expect(officialCount).toBeGreaterThan(0);
 
-  const enterpriseTab = [...host.querySelectorAll('[role="tab"]')].find(
-    (tab) => tab.textContent === "企业技能",
+  const enterpriseTab = [...host.querySelectorAll('[role="tab"]')].find((tab) =>
+    tab.textContent?.startsWith("企业"),
   )!;
   await act(async () => (enterpriseTab as HTMLButtonElement).click());
   await vi.waitFor(async () => {
@@ -140,19 +159,9 @@ it("switches the four skill-center tabs and keeps official counts above zero", a
     expect(host.textContent).toContain("组织技能");
     expect(host.textContent).toContain("多席任务交接与成果验收");
     expect(host.textContent).toContain("自由选配");
-    expect(host.textContent).toContain("企业托管规范");
   });
   expect(host.textContent).not.toContain("需求理解与澄清");
-
-  const writing = [...host.querySelectorAll("button")].find(
-    (button) => button.textContent === "开发规范",
-  );
-  await act(async () => writing!.click());
-  await vi.waitFor(async () => {
-    await act(flush);
-    expect(host.textContent).toContain("软件开发与工程实现");
-    expect(host.textContent).not.toContain("企业规范设计技能");
-  });
+  expect(host.textContent).not.toContain("建立 AI 组织");
 });
 
 it("classifies hosted enterprise uploads and trained skills onto the unified badges", () => {
@@ -293,29 +302,17 @@ it("keeps official and enterprise filter counts above zero when the SK catalog i
   };
 
   await assertFilled("建立 AI 组织");
-  for (const tag of ["汇报沟通", "办公写作", "调研分析"]) {
-    const button = [...host.querySelectorAll("button")].find((item) => item.textContent === tag)!;
-    await act(async () => button.click());
-    await assertFilled(
-      tag === "汇报沟通"
-        ? "周报月报与向上汇报"
-        : tag === "办公写作"
-          ? "炬灵使用指南"
-          : "多源资料调研与证据核验",
-    );
-  }
+  const officialTab = [...host.querySelectorAll('[role="tab"]')].find((tab) =>
+    tab.textContent?.startsWith("官方"),
+  )!;
+  await act(async () => (officialTab as HTMLButtonElement).click());
+  await assertFilled("建立 AI 组织");
 
-  const enterpriseTab = [...host.querySelectorAll('[role="tab"]')].find(
-    (tab) => tab.textContent === "企业技能",
+  const enterpriseTab = [...host.querySelectorAll('[role="tab"]')].find((tab) =>
+    tab.textContent?.startsWith("企业"),
   )!;
   await act(async () => (enterpriseTab as HTMLButtonElement).click());
-  const restricted = [...host.querySelectorAll("button")].find(
-    (item) => item.textContent === "岗位受限",
-  )!;
-  await act(async () => restricted.click());
   await assertFilled("3D 参数化建模");
-  const all = [...host.querySelectorAll("button")].find((item) => item.textContent === "全部")!;
-  await act(async () => all.click());
   await assertFilled("企业规范设计技能");
 });
 

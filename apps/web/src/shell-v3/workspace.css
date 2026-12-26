@@ -669,6 +669,20 @@ body[data-torchling-workspace],
       box-shadow: none;
       padding-inline: 0;
     }
+    /* Persona chrome lives on the inner button, so section.border never flattens it.
+       Memory keeps px-4 on the toggle after the outer section is flattened. */
+    & [data-testid="bot-persona-open"] {
+      background: transparent;
+      border: 0;
+      box-shadow: none;
+      padding-inline: 0;
+    }
+    & [data-testid="bot-persona-open"]:hover {
+      background: color-mix(in oklab, var(--accent) 60%, transparent);
+    }
+    & :is([data-testid="bot-memory-toggle"], [data-testid="bot-memory-panel"]) {
+      padding-inline: 0;
+    }
     & .torch-card-elevated {
       padding-block: 1rem;
     }

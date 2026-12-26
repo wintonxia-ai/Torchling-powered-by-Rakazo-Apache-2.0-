@@ -13,5 +13,6 @@ export * from "./policy-conflicts.js";
 export * from "./ports.js";
 export * from "./position.js";
 export * from "./prompt.js";
+export * from "./quick-work.js";
 export * from "./schedule.js";
 export * from "./write-approval.js";

@@ -1,4 +1,5 @@
 import { useLingui } from "@lingui/react/macro";
+import { Button } from "@rakazo/ui-web";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { PluginsPanel } from "../pages/plugins/PluginsOverlay";
 import { DevicesPage } from "../pages/torchling/devices/DevicesPage";
@@ -50,8 +51,24 @@ export function Services({ section, tab }: { section: "capability" | "tasks"; ta
     );
   }
   return (
-    <Embedded key={identity} surface="embedded" scroll={scroll}>
-      <ModuleTabs label={task ? "任务分类" : "能力分类"} items={items} active={active} root={root}>
+    <Embedded key={identity} surface="embedded" scroll={scroll} lockScroll={active === "skills"}>
+      <ModuleTabs
+        label={task ? "任务分类" : "能力分类"}
+        items={items}
+        active={active}
+        root={root}
+        dense={active === "skills"}
+      >
+        {active === "skills" && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => navigate("/w/capability/skills?create=1")}
+          >
+            + 新建技能
+          </Button>
+        )}
         {!enterprise && !list && (task || workflows) && (
           <SpaceSwitcher
             workflows={workflows}
@@ -95,6 +112,7 @@ export function Services({ section, tab }: { section: "capability" | "tasks"; ta
       )}
       {active === "skills" && (
         <SkillCenter
+          embedded
           bots={bots}
           activeBotId={bot}
           openChat={(b) => navigate(`/w/workbench/${encodeURIComponent(b.id)}`)}

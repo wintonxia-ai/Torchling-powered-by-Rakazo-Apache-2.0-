@@ -204,10 +204,41 @@ describe("mount policies shared by cards and management", () => {
     ["builtin:Interrogate", "builtin:torchling:dual-bot-red-blue-review"],
     ["builtin:office:qa-checklist", "builtin:torchling:qa-five-gate-testing"],
     ["software-testing", "builtin:torchling:qa-five-gate-testing"],
+    ["platform:gov:org-creator", "platform:gov:create-ai-org"],
+    ["torchling-org-creator", "platform:gov:create-ai-org"],
+    ["torchling-bot-creator", "platform:gov:recruit-org-bot"],
+    ["torchling-skill-creator", "platform:gov:skill-authoring"],
   ])("redirects %s without changing the old ID", (id, canonicalTarget) => {
     expect(resolveSkillGovernanceMeta(id)).toMatchObject({
       hiddenInCatalog: true,
       canonicalTarget,
     });
+  });
+  it.each([
+    "platform:gov:org-creator",
+    "torchling-org-creator",
+    "torchling-bot-creator",
+    "torchling-skill-creator",
+  ] as const)("keeps %s on the main assistant after catalog merge", (id) => {
+    expect(resolveSkillGovernanceMeta(id)).toMatchObject({
+      mountPolicy: "main_assistant",
+      mountPolicyBadge: "主助手自带",
+      hiddenInCatalog: true,
+    });
+  });
+  it("keeps one catalog card for each merged official pair", () => {
+    const visible = SKILL_DISPLAY_SEED.filter(
+      (item) => !classifySkillDisplay(item).hiddenInCatalog,
+    );
+    const names = visible.map((item) => item.name);
+    expect(names.filter((name) => name === "建立 AI 组织" || name === "AI 组织起草")).toEqual([
+      "建立 AI 组织",
+    ]);
+    expect(names.filter((name) => name === "建立与编入 Bot" || name === "创建新 Bot")).toEqual([
+      "建立与编入 Bot",
+    ]);
+    expect(
+      names.filter((name) => name === "技能编写与换版迭代" || name === "技能编写与封装"),
+    ).toEqual(["技能编写与换版迭代"]);
   });
 });

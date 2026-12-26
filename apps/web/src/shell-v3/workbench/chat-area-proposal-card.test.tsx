@@ -20,6 +20,7 @@ vi.mock("./use-insight", () => ({
 }));
 vi.mock("../workspace-context", () => ({
   useWorkspace: () => ({ lastMessages: "/w/messages?thread=previous" }),
+  usePersonalBotKind: () => null,
 }));
 vi.mock("../../pages/shell/chat/transcript", () => ({ Transcript: () => <div>消息列表</div> }));
 vi.mock("../../pages/shell/chat/CompanyPrivateChat", () => ({ CompanyPrivateChat: () => null }));

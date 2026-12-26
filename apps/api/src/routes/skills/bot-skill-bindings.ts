@@ -1,9 +1,9 @@
 import { LIVE_MEETING_SKILL_ID } from "@rakazo/contracts/live-meetings";
 import type { Pool } from "@rakazo/db";
+import { notifyLiveMeetingRevocation } from "@rakazo/db/live-meetings";
 import { botSkillCommand } from "@rakazo/db/stage-a";
 import type { Hono } from "hono";
 import { z } from "zod";
-import { notifyLiveMeetingRevocation } from "../../../../../packages/db/src/live-meetings/revocation-listener.js";
 import type { BrowserSession } from "../organization/personal-positions.js";
 import { key, mountManagement } from "../organization/personal-positions.js";
 

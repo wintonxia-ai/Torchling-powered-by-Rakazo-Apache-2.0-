@@ -3,8 +3,8 @@ import { abortableDelay } from "@rakazo/core";
 import type { Scope, Settings } from "@rakazo/core/node/torchlink-assertion";
 import { issueAssertion } from "@rakazo/core/node/torchlink-assertion";
 import type { Pool, PoolClient } from "@rakazo/db";
+import { notifyLiveMeetingRevocation } from "@rakazo/db/live-meetings";
 import type { Logger } from "@rakazo/logging";
-import { notifyLiveMeetingRevocation } from "../../../packages/db/src/live-meetings/revocation-listener.js";
 
 type Event = {
   event_id: string;

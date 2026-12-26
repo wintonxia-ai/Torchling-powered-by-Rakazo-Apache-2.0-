@@ -52,14 +52,44 @@ const Fallback = lazy(async () => ({
   default: (await import("../pages/torchling/connected/ConnectedPage")).ConnectedPage,
 }));
 type Reference = { thread: string; refId: string };
+type SpaceRef = { id: string; kind?: string };
 type Commands = {
   space: string;
+  canUseInSpace: (spaceId: string) => boolean;
   pick: (thread: string) => Promise<void>;
   draft: (text: string) => void;
   reference?: Reference;
   clear: () => void;
 };
 export const MailContext = createContext<Commands | null>(null);
+const PERSONAL_MAIL_SPACE_KINDS = new Set(["private", "ai-organization", "project"]);
+
+export function isPersonalMailReferenceSpace(
+  spaces: readonly SpaceRef[],
+  spaceId: string | undefined,
+): boolean {
+  if (!spaceId) return false;
+  const space = spaces.find((item) => item.id === spaceId);
+  if (!space || space.kind === "shared") return false;
+  return !space.kind || PERSONAL_MAIL_SPACE_KINDS.has(space.kind);
+}
+
+export function mailCanUseInSpace(
+  mail: { space: string; canUseInSpace?: (spaceId: string) => boolean } | null,
+  spaceId: string | undefined,
+): boolean {
+  if (!mail || !spaceId) return false;
+  return mail.canUseInSpace ? mail.canUseInSpace(spaceId) : mail.space === spaceId;
+}
+
+function keepAliveMailSpace(spaces: readonly SpaceRef[], live: string): string {
+  if (!live) return "";
+  const privateId = spaces.find((space) => space.kind === "private")?.id;
+  if (privateId) return privateId;
+  const liveSpace = spaces.find((space) => space.id === live);
+  if (liveSpace && liveSpace.kind !== "shared") return live;
+  return spaces.find((space) => space.kind !== "shared")?.id ?? live;
+}
 type Disk = { id: string; kind: string; name: string; permission: string };
 type Pending = { req: Action; finish: (result: Result) => void };
 
@@ -70,18 +100,20 @@ export function MailKeepAlive({ children }: { children: ReactNode }) {
   const allowed = !denied && !access.blocked && (!access.uid || access.uid === data.uid);
   const live =
     allowed && data.spaces.some((s) => s.id === activeSpaceId) ? (activeSpaceId ?? "") : "";
-  // Keep the last mailbox while switching conversations within the same access scope.
-  const held = useRef({ scopeKey, space: live });
+  // Anchor the keep-alive mailbox to the private space (or first non-shared space)
+  // so switching private Bot / AI organization / project chats reuses one Panel.
+  const preferred = live ? keepAliveMailSpace(data.spaces, live) : "";
+  const held = useRef({ scopeKey, space: preferred });
   if (
     !allowed ||
     held.current.scopeKey !== scopeKey ||
     (held.current.space && !data.spaces.some((s) => s.id === held.current.space))
   ) {
-    held.current = { scopeKey, space: live };
-  } else if (live && (route === "mail" || !held.current.space)) {
-    held.current.space = live;
+    held.current = { scopeKey, space: preferred };
+  } else if (preferred && !held.current.space) {
+    held.current.space = preferred;
   }
-  const space = held.current.space || live;
+  const space = held.current.space || preferred;
   const id = mailKey(
     data.uid,
     access.org ?? location.origin,
@@ -122,6 +154,8 @@ function Panel({
   bind: (entry: { id: string; value: Commands } | undefined) => void;
 }) {
   const { data, directory } = useWorkspace();
+  const spacesRef = useRef(data.spaces);
+  spacesRef.current = data.spaces;
   const cache = useQueryClient();
   const navigate = useNavigate();
   const handle = useRef<TorchlingMountHandle | null>(null);
@@ -213,6 +247,7 @@ function Panel({
       id,
       value: {
         space,
+        canUseInSpace: (spaceId) => isPersonalMailReferenceSpace(spacesRef.current, spaceId),
         reference,
         clear: () => setReference(undefined),
         pick: async (thread) => {

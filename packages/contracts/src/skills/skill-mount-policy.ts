@@ -268,7 +268,19 @@ const REDIRECTS = new Map([
   ["SK-301", "builtin:office:task-breakdown"],
   ["SK-302", "builtin:torchling:ui-craft-standard"],
   ["SK-304", "builtin:torchling:qa-five-gate-testing"],
+  ["platform:gov:org-creator", "platform:gov:create-ai-org"],
+  ["torchling-org-creator", "platform:gov:create-ai-org"],
+  ["torchling-bot-creator", "platform:gov:recruit-org-bot"],
+  ["torchling-skill-creator", "platform:gov:skill-authoring"],
 ]);
+
+const CANONICAL_LABEL: Record<string, string> = {
+  "platform:gov:create-ai-org": "建立 AI 组织",
+  "platform:gov:recruit-org-bot": "建立与编入 Bot",
+  "platform:gov:skill-authoring": "技能编写与换版迭代",
+  "builtin:torchling:guide": "炬灵使用指南",
+  "builtin:torchling:qa-five-gate-testing": "独立质量测试与五关验收",
+};
 
 /** All workflow drafts remain addressable for historical detail reads. */
 export const HIDDEN_SKILL_DRAFT_IDS = Object.freeze([
@@ -390,9 +402,7 @@ export function skillMountDenial(
   if (meta.hiddenInCatalog && action === "mount") {
     const replacement =
       ORG_SKILL_PACKS.find((pack) => pack.id === meta.canonicalTarget)?.name ??
-      (meta.canonicalTarget === "builtin:torchling:qa-five-gate-testing"
-        ? "独立质量测试与五关验收"
-        : undefined);
+      CANONICAL_LABEL[meta.canonicalTarget ?? ""];
     return deny(
       replacement
         ? `该历史技能已归并至「${replacement}」，请在技能中心查看。既有历史绑定不受影响。`

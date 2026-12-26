@@ -142,64 +142,46 @@ body,
   }
 }
 
-@supports selector(::-webkit-scrollbar) {
-  :is(.rk-scroll, [data-torchling-workspace], [data-torchling-workspace] *)::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-  :is(
-    .rk-scroll,
-    [data-torchling-workspace],
-    [data-torchling-workspace] *
-  )::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  :is(
-    .rk-scroll,
-    [data-torchling-workspace],
-    [data-torchling-workspace] *
-  )::-webkit-scrollbar-thumb {
-    background: var(--scrollbar);
-    border-radius: 3px;
-  }
-  :is(
-    .rk-scroll,
-    [data-torchling-workspace],
-    [data-torchling-workspace] *
-  )::-webkit-scrollbar-thumb:hover {
-    background: var(--scrollbar-hover);
-  }
+/* Torchling V3 thin silent scrollbars: 6px, no native arrows, token colors for both themes. */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
 }
 
-/* Chromium otherwise lets the standard thin width override the 6px thumb. */
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  background: var(--scrollbar-hover);
+}
+
+/* Chromium 121+ ignores ::-webkit-scrollbar when scrollbar-width is set. */
 @supports not selector(::-webkit-scrollbar) {
-  :is(.rk-scroll, [data-torchling-workspace], [data-torchling-workspace] *) {
-    scrollbar-color: var(--scrollbar) transparent;
+  html,
+  * {
     scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar) transparent;
   }
 }
 
 /* Keep the page width stable if its responsive layout starts or stops overflowing. */
 @media (pointer: fine) {
-  .rk-page-preview {
+  .rk-page-preview,
+  .skill-center-scroll {
     scrollbar-gutter: stable;
-  }
-}
-
-@media (hover: hover) and (pointer: fine) and (forced-colors: none) {
-  :is(.rk-scroll, .rk-page-preview, [data-torchling-workspace], [data-torchling-workspace] *):not(
-    :hover,
-    :focus-visible,
-    [data-scrolling]
-  ) {
-    scrollbar-color: transparent transparent;
-  }
-  :is(.rk-scroll, .rk-page-preview, [data-torchling-workspace], [data-torchling-workspace] *):not(
-    :hover,
-    :focus-visible,
-    [data-scrolling]
-  )::-webkit-scrollbar-thumb {
-    background: transparent;
   }
 }
 

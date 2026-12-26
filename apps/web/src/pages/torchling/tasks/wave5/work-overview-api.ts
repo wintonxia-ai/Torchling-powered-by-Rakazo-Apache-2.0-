@@ -212,6 +212,23 @@ export function useWorkChanges(reload: () => void) {
   );
 }
 
+type OverviewPage = {
+  key: string;
+  uid: string | null;
+  data?: Overview;
+  error?: string;
+  remaining?: Overview["visibleSpaces"];
+  denied?: boolean;
+  fetching?: boolean;
+};
+
+function sameUserSnapshot(
+  page: OverviewPage | undefined,
+  uid: string | null,
+): page is OverviewPage & { data: Overview } {
+  return !!page && page.uid === uid && !!uid && !!page.data && !page.denied;
+}
+
 // Re-read the authorized range as a unit. Never append fresh counts to a cached first page.
 export function useOverview(search: string, depth = 1, anchor?: string) {
   const [version, bump] = useState(0);
@@ -219,13 +236,7 @@ export function useOverview(search: string, depth = 1, anchor?: string) {
   const uid = useQueryUserId();
   useWorkChanges(reload);
   const key = JSON.stringify([uid, search, depth, anchor, version]);
-  const [page, set] = useState<{
-    key: string;
-    data?: Overview;
-    error?: string;
-    remaining?: Overview["visibleSpaces"];
-    denied?: boolean;
-  }>();
+  const [page, set] = useState<OverviewPage>();
   const generation = useRef(0);
   useEventListener(window, "focus", reload);
   useEventListener(window, "online", reload);
@@ -233,12 +244,18 @@ export function useOverview(search: string, depth = 1, anchor?: string) {
     reload,
     () => {
       generation.current++;
-      set({ key, denied: true, error: "访问范围已变化，请重新选择空间。" });
+      set({ key, uid, denied: true, error: "访问范围已变化，请重新选择空间。" });
     },
     "execution",
   );
   useEffect(() => {
-    set(undefined);
+    // Same uid keeps the last authorized snapshot while the next filter or silent
+    // refresh is in flight. A uid change, empty search, or prior deny drops it now.
+    set((prev) =>
+      search && sameUserSnapshot(prev, uid)
+        ? { key, uid, data: prev.data, fetching: true }
+        : undefined,
+    );
     if (!search) return;
     const current = ++generation.current;
     const controller = new AbortController();
@@ -255,7 +272,12 @@ export function useOverview(search: string, depth = 1, anchor?: string) {
         previous = identity;
         for (const item of data.items) rows.set(item.workId, item);
         if (!data.nextCursor || (i >= depth && (!anchor || rows.has(anchor)))) {
-          set({ key, data: { ...data, items: [...rows.values()] } });
+          set({
+            key,
+            uid,
+            data: { ...data, items: [...rows.values()] },
+            fetching: false,
+          });
           return;
         }
         if (seen.has(data.nextCursor) || !data.items.length) throw Error("分页未推进");
@@ -267,8 +289,10 @@ export function useOverview(search: string, depth = 1, anchor?: string) {
       if (!controller.signal.aborted && current === generation.current)
         set({
           key,
+          uid,
           remaining: error instanceof ChangedSelection ? error.remaining : undefined,
           denied: error instanceof WorkApiError && [401, 403].includes(error.status),
+          fetching: false,
           error:
             error instanceof WorkApiError && error.status >= 500 && error.status < 600
               ? "任务服务暂时不可用，请稍后点击重试"
@@ -278,6 +302,17 @@ export function useOverview(search: string, depth = 1, anchor?: string) {
         });
     });
     return () => controller.abort();
-  }, [key, search, depth, anchor]);
-  return { ...(page?.key === key ? page : undefined), reload };
+  }, [key, search, depth, anchor, uid]);
+  if (page?.key === key)
+    return {
+      data: page.data,
+      error: page.error,
+      remaining: page.remaining,
+      denied: page.denied,
+      fetching: page.fetching === true,
+      reload,
+    };
+  // First paint after a same-uid key change still holds the previous snapshot.
+  if (search && sameUserSnapshot(page, uid)) return { data: page.data, fetching: true, reload };
+  return { fetching: Boolean(search), reload };
 }

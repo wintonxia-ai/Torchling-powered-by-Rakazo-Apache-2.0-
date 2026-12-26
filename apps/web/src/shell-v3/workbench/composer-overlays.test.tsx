@@ -190,6 +190,8 @@ it("renders a single mention overlay for @ and @邮件 without swallowing keys",
   expect(host.querySelector('[data-testid="mention-picker"]')).toBeNull();
   expect(host.querySelector('section[aria-label="快捷操作"]')).toBeTruthy();
   expect(host.textContent).toContain("邮件");
+  expect(host.textContent).toContain("引用只读邮件");
+  expect(host.textContent).not.toContain("写邮件草稿");
   expect(document.activeElement).toBe(textarea);
   type(textarea, "@邮");
   expect(textarea.value).toBe("@邮");
@@ -460,7 +462,9 @@ it("opens the file picker from + and keeps @ / overlays usable after real mouseD
     });
     expect(overlay()?.textContent).toContain("@文档");
     expect(overlay()?.textContent).toContain("邮件");
+    expect(overlay()?.textContent).toContain("引用只读邮件");
     expect(overlay()?.textContent).toContain("同事乙");
+    expect(host.textContent).not.toContain("写邮件草稿");
 
     await press(overlayButton("邮件"));
     expect(pick).toHaveBeenCalledOnce();
@@ -540,6 +544,73 @@ it("opens the file picker from + and keeps @ / overlays usable after real mouseD
   } finally {
     HTMLInputElement.prototype.click = originalClick;
   }
+});
+
+it("hides the mail option from the @ overlay when the shared bot composer omits mail mention", async () => {
+  await act(async () =>
+    root.render(
+      <DeskContext.Provider
+        value={
+          {
+            uid: "self",
+            spaceId: "shared-bot",
+            rpc: {} as never,
+            open: () => {},
+            card: {
+              mode: "private",
+              botId: "bot-shared",
+              name: "公共服务",
+              spaceId: "shared-bot",
+              serviceSpaceId: "shared-bot",
+              assignmentId: null,
+              teamId: null,
+              label: "公共服务",
+              leader: false,
+              color: "#000",
+              avatarSet: "organic",
+              shape: null,
+              avatarUrl: null,
+              lastVisibleActivityAt: null,
+              preview: "",
+              unread: 0,
+            },
+          } as never
+        }
+      >
+        <Composer
+          {...({
+            artifactTarget: { botId: "bot-shared" },
+            activeName: "公共服务",
+            running: false,
+            pendingAttachments: [],
+            attachmentNotice: null,
+            sendError: null,
+            onOpenModels: () => {},
+            onOpenConnections: () => {},
+            runError: null,
+            runErrorId: null,
+            onRunErrorPresented: () => {},
+            onDismissError: () => {},
+            sending: false,
+            fileInputRef: createRef(),
+            onAttachmentPick: () => true,
+            onRemoveAttachment: () => {},
+            onSend: async () => true,
+            onStop: async () => {},
+            draftKey: "bot:bot-shared",
+            enterToSend: true,
+            mentionTargets: [{ kind: "bot", id: "bot-2", name: "同事乙" }],
+            allowWorkbenchModes: false,
+          } satisfies ComponentProps<typeof Composer>)}
+        />
+      </DeskContext.Provider>,
+    ),
+  );
+  await press(toolbarButton("提及同事、Bot 或文件"));
+  await vi.waitFor(() => expect(overlay()).toBeTruthy());
+  expect(overlay()?.textContent).toContain("同事乙");
+  expect(overlay()?.textContent).not.toContain("引用只读邮件");
+  expect(host.textContent).not.toContain("写邮件草稿");
 });
 
 it("runs slash commands from typed / and mouse picks, including empty composer Enter", async () => {

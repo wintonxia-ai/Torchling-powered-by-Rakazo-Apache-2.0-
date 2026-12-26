@@ -210,20 +210,8 @@ export function BotRoutineCard({
           <span>正在读取例行任务…</span>
         </div>
       ) : visible.length === 0 ? (
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-dashed bg-muted/35 px-3 py-2.5 text-label text-muted-foreground">
+        <div className="rounded-lg border border-dashed bg-muted/35 px-3 py-2.5 text-label text-muted-foreground">
           <span>暂无例行任务</span>
-          {canCreate && (
-            <Button
-              type="button"
-              size="xs"
-              variant="secondary"
-              data-testid="workbench-routine-empty-create"
-              onClick={routineList?.onCreate}
-            >
-              <Plus aria-hidden className="size-3" />
-              新建任务
-            </Button>
-          )}
         </div>
       ) : (
         <ul data-testid="workbench-routine-list" className="space-y-1.5">

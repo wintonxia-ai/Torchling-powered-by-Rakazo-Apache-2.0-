@@ -171,7 +171,11 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
   if (source) request.set("externalSource", source);
   if (mine) request.set("mine", "true");
   const hintId = useId();
-  const { data, error, reload, remaining, denied } = useOverview(request.toString(), depth, anchor);
+  const { data, error, reload, remaining, denied, fetching } = useOverview(
+    request.toString(),
+    depth,
+    anchor,
+  );
   const inbox = useWorkDecisions({ status: "open", mine: true, spaces }, !error);
   const count = inbox.error ? undefined : (data?.counts.myOpenDecisions ?? inbox.items.length);
   const eligible = (data?.visibleSpaces ?? remaining ?? []).filter(
@@ -545,51 +549,57 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
       />
       {error ? null : !data ? (
         <Skeleton className="h-32 rounded-xl" />
-      ) : !data.items.length ? (
-        <div role="status" className="py-12 text-center text-body-sm text-muted-foreground">
-          {filtered ? "没有匹配的任务，请清除筛选后重试。" : "暂无任务。可以先和 Bot 讨论计划。"}
-        </div>
       ) : (
-        <>
-          {anchor && !data.items.some((row) => row.workId === anchor) && (
-            <p role="status">原任务已不在当前结果中。</p>
+        <div className={fetching ? "opacity-60 transition-opacity" : "transition-opacity"}>
+          {!data.items.length ? (
+            <div role="status" className="py-12 text-center text-body-sm text-muted-foreground">
+              {filtered
+                ? "没有匹配的任务，请清除筛选后重试。"
+                : "暂无任务。可以先和 Bot 讨论计划。"}
+            </div>
+          ) : (
+            <>
+              {anchor && !data.items.some((row) => row.workId === anchor) && (
+                <p role="status">原任务已不在当前结果中。</p>
+              )}
+              <OverviewRows
+                data={data}
+                mode={mode}
+                anchor={anchor}
+                open={open}
+                decide={openDecision}
+                onDelete={(item) => {
+                  setDeleteError("");
+                  setDeleting(item);
+                }}
+              />
+              {deleting && (
+                <ConfirmDialog
+                  open={!!deleting}
+                  title="删除任务？"
+                  description={`删除后「${deleting.title}」将从任务列表中移除，且无法恢复。`}
+                  confirmLabel={removeQuick.pending ? "删除中…" : "确认删除"}
+                  busy={removeQuick.pending}
+                  error={deleteError}
+                  onCancel={() => {
+                    setDeleting(undefined);
+                    setDeleteError("");
+                  }}
+                  onConfirm={() => removeQuick.run(deleting)}
+                />
+              )}
+              {data.nextCursor && (
+                <Button
+                  className="self-center"
+                  variant="ghost"
+                  onClick={() => change("page", String(depth + 1))}
+                >
+                  加载更多
+                </Button>
+              )}
+            </>
           )}
-          <OverviewRows
-            data={data}
-            mode={mode}
-            anchor={anchor}
-            open={open}
-            decide={openDecision}
-            onDelete={(item) => {
-              setDeleteError("");
-              setDeleting(item);
-            }}
-          />
-          {deleting && (
-            <ConfirmDialog
-              open={!!deleting}
-              title="删除任务？"
-              description={`删除后「${deleting.title}」将从任务列表中移除，且无法恢复。`}
-              confirmLabel={removeQuick.pending ? "删除中…" : "确认删除"}
-              busy={removeQuick.pending}
-              error={deleteError}
-              onCancel={() => {
-                setDeleting(undefined);
-                setDeleteError("");
-              }}
-              onConfirm={() => removeQuick.run(deleting)}
-            />
-          )}
-          {data.nextCursor && (
-            <Button
-              className="self-center"
-              variant="ghost"
-              onClick={() => change("page", String(depth + 1))}
-            >
-              加载更多
-            </Button>
-          )}
-        </>
+        </div>
       )}
     </main>
   );

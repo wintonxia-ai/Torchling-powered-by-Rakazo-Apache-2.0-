@@ -6,6 +6,7 @@
   "exports": {
     "./external-ai-org": "./src/external-ai-org/index.ts",
     "./doc-engine": "./src/doc-engine/index.ts",
+    "./live-meetings": "./src/live-meetings/index.ts",
     "./torchling-bot-drafts": "./src/torchling/bot-drafts.ts",
     ".": {
       "types": "./src/index.ts",

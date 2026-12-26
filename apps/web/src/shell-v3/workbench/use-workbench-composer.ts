@@ -8,7 +8,7 @@ import { rightPanelStorageKey } from "../../pages/shell/right-panel-state";
 import { useRightPanelRestore } from "../../pages/shell/use-right-panel";
 import { useRoutineList } from "../../pages/shell/use-routine-list";
 import { useShellReadyMarks } from "../../pages/shell/use-shell-ready-marks";
-import { MailContext } from "../MailKeepAlive";
+import { MailContext, mailCanUseInSpace } from "../MailKeepAlive";
 import { useArtifactActivity } from "../workspace-context";
 import { applyTopicBoundaryToSnapshot, useTopicBoundaryStartSeq } from "./clean-topic";
 import { DeskContext } from "./target";
@@ -179,7 +179,7 @@ export function useWorkbenchComposer(
       !mail ||
       inGroup ||
       !active ||
-      active.spaceId !== mail.space ||
+      !mailCanUseInSpace(mail, active.spaceId) ||
       active.threadId !== ref.thread ||
       activeSnapshot?.threadId !== ref.thread ||
       composerRunning

@@ -1,7 +1,7 @@
 import type { Pool, PoolClient, PrismaClient } from "@rakazo/db";
 import { enqueueBotTorchLinkLifecycleOnClient, runAsTenant } from "@rakazo/db";
+import { notifyLiveMeetingRevocation } from "@rakazo/db/live-meetings";
 import type { Context, Hono } from "hono";
-import { notifyLiveMeetingRevocation } from "../../../../../packages/db/src/live-meetings/revocation-listener.js";
 import type { requestSessions } from "../../auth/request-session.js";
 import type { Scope } from "./assertion.js";
 import { configuration, issueAssertion } from "./assertion.js";

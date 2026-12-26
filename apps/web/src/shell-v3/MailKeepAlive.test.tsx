@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { toast } from "@rakazo/ui-web";
-import { act, useLayoutEffect, useState } from "react";
+import { act, useContext, useLayoutEffect, useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createQueryRoot } from "../lib/query/query-root.test-support";
 import type { MailBridge } from "../pages/torchling/torchlink/mail-bridge";
-import { MailKeepAlive } from "./MailKeepAlive";
+import { MailContext, MailKeepAlive } from "./MailKeepAlive";
 import { MailReference } from "./workbench/MailReference";
 
 const state = vi.hoisted(() => ({
@@ -290,14 +290,25 @@ it("shows the saved schedule time and a jump to that date after converting mail"
   }
 });
 
+function MailSpaceProbe({ space }: { space: string }) {
+  const mail = useContext(MailContext);
+  return (
+    <span
+      data-mail-ready={mail ? "yes" : "no"}
+      data-mail-allowed={mail?.canUseInSpace(space) ? "yes" : "no"}
+    />
+  );
+}
+
 function mailbox() {
   const host = document.createElement("div");
   const root = createQueryRoot(host);
   const render = () =>
     act(async () =>
       root.render(
-        <MemoryRouter initialEntries={["/w/" + state.route]}>
+        <MemoryRouter initialEntries={[`/w/${state.route}`]}>
           <MailKeepAlive>
+            <MailSpaceProbe space={state.space} />
             <MailReference thread="thread" space={state.space} />
           </MailKeepAlive>
         </MemoryRouter>,
@@ -344,7 +355,7 @@ it.each([
   }
 });
 
-it("recovers a direct /w/workbench visit with no initial space, then enables @邮件 and the same panel", async () => {
+it("recovers a direct /w/workbench visit with no initial space, then keeps one panel across personal spaces", async () => {
   state.route = "workbench";
   state.space = "";
   const { host, render, close } = mailbox();
@@ -352,6 +363,7 @@ it("recovers a direct /w/workbench visit with no initial space, then enables @�
     await render();
     expect(state.probes).not.toHaveBeenCalled();
     expect(host.textContent).not.toContain("@邮件");
+    expect(host.textContent).not.toContain("写邮件草稿");
     state.space = "s";
     await render();
     expect(state.probes).toHaveBeenCalledWith("u", "s");
@@ -365,17 +377,78 @@ it("recovers a direct /w/workbench visit with no initial space, then enables @�
         mailboxId: "box",
       });
     });
-    expect(host.textContent).toContain("@邮件");
+    expect(host.querySelector("[data-mail-allowed]")?.getAttribute("data-mail-allowed")).toBe(
+      "yes",
+    );
+    expect(host.textContent).not.toContain("@邮件");
+    expect(host.textContent).not.toContain("写邮件草稿");
     state.space = "project";
     await render();
     expect(host.querySelector("[data-space]")?.getAttribute("data-space")).toBe("s");
-    expect(host.textContent).not.toContain("@邮件");
+    expect(host.querySelector("[data-mail-allowed]")?.getAttribute("data-mail-allowed")).toBe(
+      "yes",
+    );
+    expect(state.mounts).toBe(1);
+    expect(state.disposed).toBe(0);
     state.route = "mail";
     state.space = "s";
     await render();
     expect(state.bridge?.visible).toBe(true);
     expect(state.mounts).toBe(1);
     expect(state.disposed).toBe(0);
+  } finally {
+    await close();
+  }
+});
+
+it("keeps one mailbox panel across private and AI organization spaces and isolates shared enterprise bots", async () => {
+  state.route = "workbench";
+  state.spaces = ["private-home", "ai-org", "public-bot"];
+  state.spaceKinds = {
+    "private-home": "private",
+    "ai-org": "ai-organization",
+    "public-bot": "shared",
+  };
+  state.space = "private-home";
+  const { host, render, close } = mailbox();
+  try {
+    await render();
+    expect(state.probes).toHaveBeenCalledWith("u", "private-home");
+    await act(async () => {
+      await state.bridge?.action({
+        v: 1,
+        type: "mail.ready",
+        requestId: "start",
+        nonce: "n",
+        issuedAt: new Date().toISOString(),
+        mailboxId: "box",
+      });
+    });
+    expect(host.querySelector("[data-mail-allowed]")?.getAttribute("data-mail-allowed")).toBe(
+      "yes",
+    );
+    state.space = "ai-org";
+    await render();
+    expect(host.querySelector("[data-space]")?.getAttribute("data-space")).toBe("private-home");
+    expect(host.querySelector("[data-mail-allowed]")?.getAttribute("data-mail-allowed")).toBe(
+      "yes",
+    );
+    expect(state.mounts).toBe(1);
+    expect(state.disposed).toBe(0);
+    state.space = "public-bot";
+    await render();
+    expect(host.querySelector("[data-space]")?.getAttribute("data-space")).toBe("private-home");
+    expect(host.querySelector("[data-mail-allowed]")?.getAttribute("data-mail-allowed")).toBe("no");
+    expect(host.querySelector("[data-mail-ref]")).toBeNull();
+    expect(host.textContent).not.toContain("外部邮件");
+    expect(state.mounts).toBe(1);
+    expect(state.disposed).toBe(0);
+    state.space = "private-home";
+    await render();
+    expect(host.querySelector("[data-mail-allowed]")?.getAttribute("data-mail-allowed")).toBe(
+      "yes",
+    );
+    expect(state.mounts).toBe(1);
   } finally {
     await close();
   }
