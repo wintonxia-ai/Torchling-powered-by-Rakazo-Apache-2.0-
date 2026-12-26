@@ -18,9 +18,11 @@ import {
   requireCharterTarget,
   submitEvolution,
 } from "@rakazo/db/stage-a";
+import { getLogger } from "@rakazo/logging";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { transact } from "../../../torchling/stage-a-composition/status.js";
+import { ensureOrganizationGroup } from "../../torchling-groups/index.js";
 import type { Facts } from "./audit.js";
 import { capture, facts, verifyPublished, versionFields } from "./audit.js";
 import { prepareCharter } from "./charter-apply.js";
@@ -674,6 +676,23 @@ async function respond(
     if (outcome.error) throw outcome.error;
     const { response, s } = outcome;
     if ("applied" in response && response.applied) {
+      if (response.kind === "create_ai_org") {
+        const { teamId, spaceId } = response.readback;
+        if (typeof teamId === "string" && typeof spaceId === "string") {
+          try {
+            await ensureOrganizationGroup(
+              config.pool,
+              undefined,
+              { org: config.org, spaceId, userId },
+              teamId,
+              session.sessionId,
+            );
+          } catch {
+            // The proposal already committed. The owner's next inbox read can retry.
+            getLogger().warn("evolution.org_default_group_failed");
+          }
+        }
+      }
       const status =
         response.kind === "skill"
           ? await skillReadback(config.pool, s, session.sessionId, response.readback)

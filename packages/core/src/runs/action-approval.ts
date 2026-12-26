@@ -43,10 +43,7 @@ const APPROVAL_EXEMPT_TOOLS = new Set([
   "request_purchase",
 ]);
 
-/**
- * Built-ins that only look, or only speak to the owner: free even when outside text started the
- * run. Anything else, new tools included, is gated there (see outsideRunToolRequiresApproval).
- */
+// Read-only or owner-only tools remain free in outside runs. New tools default to gated.
 const OUTSIDE_RUN_SAFE_BUILTIN_TOOLS = new Set([
   "ask_user",
   "attach_file",
@@ -181,11 +178,7 @@ export function connectorKindFromToolName(toolName: string, connectorKinds: stri
   return (segment ?? toolName).toLowerCase();
 }
 
-/**
- * `readOnly` is the connector tool's declared effect (for installed APIs, derived from the stored
- * HTTP method and read-only flag). A declared write always needs approval. A declared read never
- * relaxes the name check: the provider chooses both the name and the hint.
- */
+// A declared write always asks. A provider-controlled read hint cannot waive name checks.
 export function connectorToolRequiresApproval(toolName: string, readOnly?: boolean): boolean {
   if (readOnly === false) return true;
   if (MUTATING_CONNECTOR_PATTERN.test(toolName)) return true;
@@ -234,20 +227,12 @@ export function toolRequiresApproval(
   return false;
 }
 
-/**
- * A run a webhook or an email started carries text someone else may have written, so a built-in
- * that changes something is gated there even if the owner's own runs never ask for it. It is gated
- * like any other consequential action: Always allow, the approval model or Never ask can pass it.
- */
+// Webhooks include incoming mail. Gate consequential writes even for permissive owners.
 export function outsideRunToolRequiresApproval(trigger: string, toolName: string): boolean {
   return trigger === "webhook" && !OUTSIDE_RUN_SAFE_BUILTIN_TOOLS.has(toolName);
 }
 
-/**
- * Whether this call repeats one of `denied`, the requests a person denied for this tool earlier in
- * the run. A Composio multi-execute repeats only when it shares an inner tool slug. Telling the
- * model not to retry did not stop it.
- */
+// Prevent retries of denied calls. For multi-execute, compare the inner tool slugs.
 export function repeatsDeniedAction(input: {
   toolName: string;
   args: unknown;
@@ -283,12 +268,7 @@ export function toolAllowsStandingApproval(toolName: string): boolean {
   return !toolRequiresExplicitApproval(name) && !MCP_CONTINUATION_RULE_NAME.test(name);
 }
 
-/**
- * A run the owner started: their own message in the app or a chat app they linked, a follow-up
- * they wrote, the close of their call, or a routine, whose prompt they wrote. A chat-app message
- * from anyone else (`otherPersonChat`), bot messages, spawns, tickets and webhooks are not, nor is
- * anything new.
- */
+// Owner-authored messages and routines only. New triggers default to outside runs.
 export function isOwnerStartedRun(
   trigger: string,
   followUpFromUser: boolean,
@@ -299,23 +279,14 @@ export function isOwnerStartedRun(
   return trigger === "user" || trigger === "call_end" || trigger === "routine";
 }
 
-/**
- * Runs nobody is watching when they ask: a schedule, a webhook, another bot (a message or a new
- * bot's first task) or a ticket started them. An approval card one of them posts expires unanswered after this long, and the action does
- * not run; a card from a chat someone is in stays open until answered.
- */
+// Only unattended cards expire unanswered.
 export const UNATTENDED_APPROVAL_EXPIRE_AFTER_MS = 30 * 60 * 1000;
 
 /** One minute to thirty days, the same span the stuck-work settings accept. */
 const UNATTENDED_APPROVAL_MIN_MS = 60 * 1000;
 const UNATTENDED_APPROVAL_MAX_MS = 30 * 24 * 60 * 60 * 1000;
 
-/**
- * How long an unattended approval card stays open, in ms: the deployment's
- * `UNATTENDED_APPROVAL_EXPIRE_AFTER_MS` when it names a span from one minute to thirty days,
- * else the 30-minute default. A routine that should wait for an evening approval and one that
- * should give up before the next tick cannot both use one constant.
- */
+// Deployment override for unattended cards, independent of routine timeouts.
 export function unattendedApprovalExpireAfterMs(
   raw: string | undefined = process.env.UNATTENDED_APPROVAL_EXPIRE_AFTER_MS,
 ): number {
@@ -333,17 +304,13 @@ export function approvalCardExpires(trigger: string): boolean {
   return UNATTENDED_TRIGGERS.has(trigger);
 }
 
-/**
- * Tools whose results bring in nothing from outside during the run: confirmations of the bot's own
- * writes, the owner's answers, and the product's own saved state (memory, skills, history), which
- * is treated like the conversation already in context. save_page confirms the bot's own write; its
- * read mode returns a page's stored source and taints the run in its handler. Every other result
- * (pages, search hits, files, connector data, the screen, shell output, other bots) can carry text
- * an attacker wrote, and taints the run. New tools taint by default.
- */
+// Own writes and saved state do not import outside text. Handlers mark exceptions
+// (e.g. save_page reads) separately. Unknown tools taint by default.
 const OWN_STATE_RESULT_TOOLS = new Set([
   "ask_user",
-  // Only confirms what the bot itself sent.
+  // Asynchronous dispatch confirms delivery. A peer reply arrives separately.
+  "message_bot",
+  "handoff_to_bot",
   "send_email",
   "connect_app",
   "attach_file",
@@ -385,16 +352,42 @@ const OWN_STATE_RESULT_TOOLS = new Set([
   "write_file",
 ]);
 
+export function isBotDispatchTool(name: string) {
+  return name === "message_bot" || name === "handoff_to_bot";
+}
+
+export function isBotDispatchReceipt(name: string, result: unknown, peers: ReadonlySet<string>) {
+  if (!result || typeof result !== "object") return false;
+  const r = result as Record<string, unknown>;
+  if (
+    r.ok !== true ||
+    typeof r.botId !== "string" ||
+    !peers.has(r.botId) ||
+    typeof r.note !== "string"
+  )
+    return false;
+  const keys =
+    name === "message_bot"
+      ? ["ok", "botId", "name", "note"]
+      : ["ok", "botId", "runId", "runIds", "groupId", "groupName", "note"];
+  return (
+    isBotDispatchTool(name) &&
+    Object.entries(r).every(
+      ([key, value]) =>
+        keys.includes(key) &&
+        (key === "ok" ||
+          (key === "runIds"
+            ? Array.isArray(value) && value.every((id) => typeof id === "string")
+            : typeof value === "string")),
+    )
+  );
+}
+
 export function toolResultTaintsRun(toolName: string): boolean {
   return !OWN_STATE_RESULT_TOOLS.has(toolName);
 }
 
-/**
- * A connector read still sends its arguments to the connector's server. Until outside content
- * enters the run, those arguments come from the owner's request. After that, injected text could
- * choose them, so a read skips approval only on a connector this run already used before then or
- * was approved for. Reads on that connector stay free, so list-then-get flows never ask twice.
- */
+// After outside input, even read arguments may exfiltrate data. Only trusted connectors skip review.
 export function connectorReadRequiresApproval(input: {
   tainted: boolean;
   connectorTrusted: boolean;
@@ -405,12 +398,7 @@ export function connectorReadRequiresApproval(input: {
 const MEMORY_WRITE_TOOLS = new Set(["remember", "save_memory"]);
 const SKILL_WRITE_TOOLS = new Set(["skill_create", "skill_update"]);
 
-/**
- * A memory or skill save is checked by the approval model in Auto once outside text entered the
- * run (see isRunTainted): saved text outlives the run, so text written there would steer every
- * later run. Like every taint check it only informs the review; Ask and Never ask treat the save
- * as they treat any other. The predicate is only checked for these writes.
- */
+// In Auto, review memory and skill saves after outside input. Saved text steers later runs.
 export async function savedContextWriteNeedsReview(
   toolName: string,
   actionTainted: () => Promise<boolean>,
@@ -422,13 +410,7 @@ export async function savedContextWriteNeedsReview(
 
 export type LastingWrite = "memory" | "routine" | "instructions";
 
-/**
- * The write that outlives the run an Auto Review is about, which gets its own narrow question:
- * a memory or skill save after outside content, a routine's words, or the bot's own instructions.
- * A routine update writes its words only when it changes its prompt or events; a pause or a new
- * time does not. A child bot's instructions always ask its owner, unreviewed. Each is judged on the
- * owner's own words only.
- */
+// Review persistent changes against owner input only. Child instructions require the owner.
 export function lastingWriteKind(input: {
   toolName: string;
   args: Record<string, unknown>;
@@ -467,15 +449,7 @@ function actionsOf(args: Record<string, unknown>): Record<string, unknown>[] {
     : [];
 }
 
-/**
- * Whether a call on the bot's own computer could send something off it, and so goes to the approval
- * model in Auto once outside text entered the run (see isRunTainted): a shell command, which can
- * reach anything; a page opened, or typed or uploaded into, on a site the run was not given
- * (`pageSiteGiven`, see outboundSiteGate); desktop typing or key presses (which can paste), or an
- * app opened with a URI, or products shown with photo or store addresses. Page clicks, pointer
- * moves, scrolling and opening a file or app send nothing the bot chose. Like every taint check it
- * only informs the review. The predicates are only checked for calls that could send something.
- */
+// In Auto, check potential egress after outside input. Known page sites are already trusted.
 export async function ownComputerActionNeedsReview(
   toolName: string,
   args: Record<string, unknown>,
@@ -638,10 +612,7 @@ export type ActionApprovalResolved = {
   decisiveRules: ActionApprovalRule[];
 };
 
-/**
- * The saved rules responsible for an ask or block. Broader rules that also matched
- * are omitted so a refusal points at the decisive rule instead of every candidate.
- */
+// Explain refusals using only the decisive rules.
 export function decisiveActionApprovalRules(
   resolved: ActionApprovalResolved,
 ): ActionApprovalRule[] {
@@ -649,11 +620,7 @@ export function decisiveActionApprovalRules(
   return resolved.decisiveRules.filter((rule) => rule.effect === resolved.source);
 }
 
-/**
- * Deterministic rule resolution. A block always wins, so a narrower allow cannot punch through it.
- * Otherwise the most specific rule decides, and `site`, the destination of an outbound fetch,
- * beats a rule for the tool.
- */
+// Blocks always win. Otherwise prefer the most specific rule, including destination over tool.
 export function resolveActionApprovalDetail(input: {
   toolName: string;
   toolAliases?: readonly string[];
@@ -777,10 +744,7 @@ export function resolveActionApprovalForTools(input: {
   };
 }
 
-/**
- * How much a space asks before acting. `never` runs everything without waiting, `auto` lets the approval model pass what
- * fits the owner's request, and `ask` asks before anything that changes something.
- */
+/** Never ask, auto-review, or ask before changes. */
 export type ApprovalMode = "never" | "auto" | "ask";
 
 /** The mode a stored preference means. Skipping approvals is Never ask, an enabled review is Auto. */
@@ -854,10 +818,7 @@ export function applyJudgeDecision(input: {
   return input.consequential ? "ask" : "allow";
 }
 
-/**
- * The Markdown characters an approval card title escapes in the names it shows, as a regular
- * expression character class. Web renders the title as Markdown; plain-text surfaces unescape them.
- */
+// Plain-text clients undo the Markdown escaping that web titles require.
 export const CARD_TITLE_ESCAPED_CHARACTERS = "[\\\\`*_[\\]<>~|]";
 
 export function isApprovalAskBlock(block: {
@@ -874,10 +835,7 @@ export function isApprovalAskBlock(block: {
   );
 }
 
-/**
- * A payment receipt's page lines, leaving out any the page named like one of the card's own rows
- * (`labels`, as the app words them), so merchant text never reads as the card's.
- */
+// Never display merchant text as one of the approval card’s own rows.
 export function receiptItems<Item extends { name: string }>(
   items: readonly Item[],
   labels: readonly string[],

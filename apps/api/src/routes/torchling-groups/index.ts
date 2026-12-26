@@ -49,7 +49,7 @@ type GroupOperation = (ctx: Context, g: Group) => Promise<unknown>;
 
 async function transact<T>(
   pool: Pool,
-  prisma: PrismaClient,
+  prisma: PrismaClient | undefined,
   identity: Identity,
   op: (ctx: Context) => Promise<T>,
   dispatch?: (jobs: DiscussionJob[]) => void,
@@ -59,7 +59,11 @@ async function transact<T>(
   try {
     await tx.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     await tx.query("SET LOCAL lock_timeout='2s'");
-    const ctx = await authorize(tx, identity, contentEncryptionOf(prisma)?.ring);
+    const ctx = await authorize(
+      tx,
+      identity,
+      prisma ? contentEncryptionOf(prisma)?.ring : undefined,
+    );
     const jobs: DiscussionJob[] = [];
     ctx.schedule = (job) => jobs.push(job);
     const result = await op(ctx);
@@ -87,32 +91,63 @@ async function transact<T>(
   }
 }
 
+async function nativeSeats(ctx: Context, missingGroup: boolean) {
+  const { rows } = await ctx.tx.query<{
+    id: string;
+    name: string;
+    botKind: string;
+    teamId: string;
+  }>(
+    `SELECT a.id AS "teamId", b.id,b.name,'project' AS "botKind" FROM torchling_governance.ai_organizations a
+             JOIN torchling_governance.ai_org_members m ON m.ai_org=a.id AND m.link_space_id IS NULL
+             JOIN public.bots b ON b.id=m.bot AND b."spaceId"=a.space_id AND b."userId"=a.owner_id
+             WHERE a.org=$1 AND a.space_id=$2 AND a.owner_id=$3 AND a.service_scope='internal'
+              AND a.archived_at IS NULL AND a.paused_at IS NULL AND b."archivedAt" IS NULL
+              AND b."spawnKey" IS NULL AND b."parentBotId" IS NULL
+              AND torchling_governance.bot_principal_active($1,b.id) AND (NOT $4::boolean OR NOT EXISTS (
+                SELECT FROM torchling_governance.group_conversations g
+                WHERE g.org=a.org AND g.space_id=a.space_id AND g.creator_id=a.owner_id AND g.request_id=a.id
+              )) ORDER BY b.name,b.id`,
+    [ctx.org, ctx.spaceId, ctx.userId, missingGroup],
+  );
+  return rows;
+}
+
+async function createDefaultGroup(ctx: Context, teamId: string, rows: { id: string }[]) {
+  const { spaceId } = ctx;
+  const created = await createGroup(ctx, {
+    name: `${ctx.space.name} · 协作群`,
+    createSpaceId: spaceId,
+    requestId: teamId,
+  });
+  // Creation and admission commit together. Never re-add manually removed seats on retry.
+  if (created.replayed) return;
+  const group = await lockGroup(ctx, created.groupId, true);
+  for (const seat of rows) await invite(ctx, group, { kind: "bot", targetId: seat.id });
+}
+
 export async function ensureOrganizationGroup(
   pool: Pool,
-  prisma: PrismaClient,
+  prisma: PrismaClient | undefined,
   identity: Identity,
   teamId: string,
-  sessionId: string,
+  sessionId?: string,
 ) {
   const { org, spaceId, userId } = identity;
   await runAsTenant({ spaceId, userId }, () =>
     transact(pool, prisma, identity, async (ctx) => {
       await ctx.tx.query("SELECT set_config('app.org_id',$1,true)", [org]);
-      const { rows } = await ctx.tx.query<{ id: string }>(
-        `SELECT d.id FROM torchling_governance.org_member_directory($1,$2::uuid) d
+      const rows = sessionId
+        ? (
+            await ctx.tx.query<{ id: string }>(
+              `SELECT d.id FROM torchling_governance.org_member_directory($1,$2::uuid) d
          WHERE d."membershipKind"='native' ORDER BY d.id`,
-        [sessionId, teamId],
-      );
+              [sessionId, teamId],
+            )
+          ).rows
+        : (await nativeSeats(ctx, true)).filter((seat) => seat.teamId === teamId);
       check(ctx.aiOrganization && rows.length, 403);
-      const created = await createGroup(ctx, {
-        name: `${ctx.space.name} · 协作群`,
-        createSpaceId: spaceId,
-        requestId: teamId,
-      });
-      // Creation and admission commit together. Never re-add manually removed seats on retry.
-      if (created.replayed) return;
-      const group = await lockGroup(ctx, created.groupId, true);
-      for (const seat of rows) await invite(ctx, group, { kind: "bot", targetId: seat.id });
+      await createDefaultGroup(ctx, teamId, rows);
     }),
   );
 }
@@ -298,7 +333,16 @@ export function mountTorchlingGroups(
     "/",
     handle((_, query) => {
       parse(empty, query);
-      return list;
+      return async (ctx) => {
+        if (ctx.aiOrganization && ctx.createScope) {
+          // A dissolved default still owns its request id. Never restore it or removed seats.
+          const seats = await nativeSeats(ctx, true);
+          const teamId = seats[0]?.teamId;
+          if (teamId && seats.every((seat) => seat.teamId === teamId))
+            await createDefaultGroup(ctx, teamId, seats);
+        }
+        return list(ctx);
+      };
     }),
   );
   api.post(
@@ -341,17 +385,8 @@ export function mountTorchlingGroups(
           )
         ).rows;
         if (ctx.aiOrganization) {
-          const { rows } = await ctx.tx.query(
-            `SELECT b.id,b.name,'project' AS "botKind" FROM torchling_governance.ai_organizations a
-             JOIN torchling_governance.ai_org_members m ON m.ai_org=a.id AND m.link_space_id IS NULL
-             JOIN public.bots b ON b.id=m.bot AND b."spaceId"=a.space_id AND b."userId"=a.owner_id
-             WHERE a.org=$1 AND a.space_id=$2 AND a.owner_id=$3 AND a.service_scope='internal'
-              AND a.archived_at IS NULL AND a.paused_at IS NULL AND b."archivedAt" IS NULL
-              AND b."spawnKey" IS NULL AND b."parentBotId" IS NULL
-              AND torchling_governance.bot_principal_active($1,b.id) ORDER BY b.name,b.id`,
-            [ctx.org, ctx.spaceId, ctx.userId],
-          );
-          return { humans, bots: rows };
+          const rows = await nativeSeats(ctx, false);
+          return { humans, bots: rows.map(({ id, name, botKind }) => ({ id, name, botKind })) };
         }
         const bots = (
           await ctx.tx.query(

@@ -1,5 +1,5 @@
 import { BotAvatar, Button } from "@rakazo/ui-web";
-import { Building2, ChevronDown, ChevronRight, Plus, Star } from "lucide-react";
+import { Building2, ChevronDown, ChevronRight, Plus, Settings, Star } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { BotPreview } from "./bot-preview";
@@ -190,6 +190,19 @@ export function AvatarGrid({
                 </span>
                 {folded ? <ChevronRight /> : <ChevronDown />}
               </Button>
+              {id.startsWith("team/") &&
+                cards.some((card) => card.mode === "organization" && !card.assignmentId) && (
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label="管理组织"
+                    title={`管理组织「${name}」`}
+                    nativeButton={false}
+                    render={<Link to={`/w/org/ai-orgs?team=${encodeURIComponent(id.slice(5))}`} />}
+                  >
+                    <Settings />
+                  </Button>
+                )}
               {id === "personal" && create}
             </div>
             {!folded &&

@@ -1,4 +1,9 @@
-import { botMessageAllowsSilence, userTurnMessageForRun } from "@rakazo/core";
+import {
+  botMessageAllowsSilence,
+  isBotDispatchReceipt,
+  isBotDispatchTool,
+  userTurnMessageForRun,
+} from "@rakazo/core";
 import {
   companyWorkspaceOrg,
   isPartialReplyClientNonce,
@@ -10,6 +15,7 @@ import { loadAgentMemoryContext } from "../../memory/memory-context.js";
 import { latestEndedDate } from "../../memory/memory-expiry.js";
 import { reportRecallFailure } from "../../memory/memory-failures.js";
 import { PARTIAL_REPLY_NOTE } from "../../messaging/automated-messages.prompt.js";
+import { aiOrgRoutingPeers } from "../../models/torchling-router/routing-peers.js";
 import {
   historyWindowSize,
   selectCompactedHistory,
@@ -62,16 +68,61 @@ const guideResults = new Set(
   ),
 );
 
+function dispatchReceipt(
+  tool: string,
+  text: string | undefined,
+  failed: boolean | undefined,
+  peers: ReadonlySet<string>,
+) {
+  if (!text || !peers.size) return false;
+  // Old policy refusals contain no peer output. Never exempt arbitrary tool errors.
+  for (const error of ["需要当前授权人确认", "当前策略禁止此操作"]) {
+    if (text === error || text === JSON.stringify({ error })) return true;
+  }
+  if (failed) return false;
+  try {
+    const receipt: unknown = JSON.parse(text);
+    return !hasUntrustedMailRef(receipt) && isBotDispatchReceipt(tool, receipt, peers);
+  } catch {
+    return false;
+  }
+}
+
 // Native topics send business text, never these earlier receipts. Remove them
 // before replay and taint detection together. Mixed turns and screenshots stay guarded.
 function topicReceiptOnly(
   segments: ReturnType<typeof messageToAgentHistorySegments>,
   transcript: string | undefined,
   privateTopic: boolean,
+  peers: ReadonlySet<string>,
 ) {
+  if (hasUntrustedMailRef([segments, transcript])) return false;
   const steps = segments?.flatMap((part) => ("steps" in part ? part.steps : []));
+  if (steps?.some((step) => step.tool && isBotDispatchTool(step.tool))) {
+    const calls = steps.flatMap(({ tool, calls }) => (calls ?? []).map((call) => ({ tool, call })));
+    if (
+      !steps.every((step) => step.tool && isBotDispatchTool(step.tool) && step.calls?.length) ||
+      !calls.every(
+        ({ tool, call }) =>
+          tool && !call.image && dispatchReceipt(tool, call.result, call.failed, peers),
+      )
+    )
+      return false;
+    if (!transcript) return true;
+    const messages = readTurnTranscript(transcript)?.messages;
+    const results = messages?.filter((m) => m.role === "toolResult");
+    return (
+      results?.length === calls.length &&
+      results.every(
+        (m, i) =>
+          m.toolName === calls[i]?.tool &&
+          m.content.length === 1 &&
+          m.content[0]?.type === "text" &&
+          dispatchReceipt(m.toolName, m.content[0].text, m.isError, peers),
+      )
+    );
+  }
   if (privateTopic && steps?.length && steps.every((step) => step.tool === "skill_read")) {
-    if (hasUntrustedMailRef([segments, transcript])) return false;
     if (
       !steps.every(
         (step) =>
@@ -160,6 +211,26 @@ export async function readThreadHistory(hold: RunHold, parts: { records: RunReco
     messages,
     people,
   );
+  const peers = new Set<string>();
+  if (
+    org &&
+    parts.records.topicThread &&
+    replaysToolHistory &&
+    !speakers &&
+    !run.delegatedFromRunId &&
+    messages.some(
+      (m) =>
+        m.role === "bot" &&
+        m.botId === run.botId &&
+        typeof m.toolHistory === "string" &&
+        /"message_bot"|"handoff_to_bot"/.test(m.toolHistory),
+    )
+  ) {
+    const seats = await aiOrgRoutingPeers(deps.prisma, org, run);
+    if (seats.some((seat) => seat.self)) {
+      for (const seat of seats) if (!seat.self) peers.add(seat.id);
+    }
+  }
   const threadContext = threadContextForRun(
     run.trigger,
     {
@@ -208,7 +279,7 @@ export async function readThreadHistory(hold: RunHold, parts: { records: RunReco
           !run.delegatedFromRunId &&
           m.role === "bot" &&
           m.botId === run.botId &&
-          topicReceiptOnly(segments, transcript, !!boundary);
+          topicReceiptOnly(segments, transcript, !!boundary, peers);
         return {
           id: m.id,
           createdAt: m.createdAt?.toISOString(),

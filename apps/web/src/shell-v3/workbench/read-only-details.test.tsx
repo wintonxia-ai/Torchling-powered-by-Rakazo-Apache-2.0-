@@ -30,6 +30,7 @@ vi.mock("@lingui/react/macro", async (original) => ({
   Trans: ({ children }: { children: ReactNode }) => children,
 }));
 const workspace = {
+  refreshDirectory: vi.fn(),
   activeSpaceId: "team",
   data: {
     uid: "u",
@@ -1209,3 +1210,110 @@ it("R1-A-02: never mounts WorkbenchComputerCard or fires POST /rpc/computer/stat
   expect(host.querySelector('[data-testid="inline-computer-card"]')).toBeNull();
   expect(computerStatusCalls).not.toHaveBeenCalled();
 });
+
+it.each([true, false])(
+  "requires an owned organization in the exact workbench space before dissolution (%s)",
+  async (owner) => {
+    const teamId = "43cfb7fa-2e63-4dd2-8e77-2b855d2180d5";
+    const team = {
+      id: teamId,
+      space: "team",
+      leader: "b",
+      name: "甲组",
+      kind: "custom",
+      charter: "协作",
+      revision: 3,
+      memberRevision: 4,
+      members: [],
+      pending: null,
+    };
+    const actions: string[] = [];
+    vi.stubGlobal("fetch", async (input: Request | string, init?: RequestInit) => {
+      if (!String(input).includes("ai-organizations"))
+        return Response.json({ models: [], selected: null });
+      if (!init?.body)
+        return Response.json({
+          templates: [],
+          items: owner && !actions.includes("archive") ? [team] : [],
+        });
+      const op = JSON.parse(String(init.body));
+      actions.push(op.action);
+      expect(new Headers(init.headers).get("x-rakazo-space-id")).toBe(team.space);
+      expect(op.id).toBe(teamId);
+      if (op.action === "archive_preview")
+        return Response.json({
+          teamId,
+          name: "甲组",
+          activeBotCount: 2,
+          linkedBotCount: 0,
+          activeWorkflowCount: 1,
+          openTaskStateCount: 0,
+        });
+      expect(op).toMatchObject({
+        action: "archive",
+        confirmName: team.name,
+        expectedRevision: 3,
+        expectedMemberRevision: 4,
+      });
+      return Response.json({
+        archivedBotIds: ["b"],
+        unlinkedBotIds: [],
+        disabledWorkflows: 1,
+        closedTaskStates: 0,
+      });
+    });
+    workspace.data.admin = !owner;
+    await render({ ...target, status: "ready" }, snapshot, undefined, "u", {
+      ...personal,
+      spaceId: "team",
+      teamId,
+      mode: "organization",
+    });
+    await act(async () => {
+      await vi.waitFor(() =>
+        expect(root.queryClient.getQueryState(["ai-organizations", "u", "team"])?.status).toBe(
+          "success",
+        ),
+      );
+      await flush();
+    });
+    const button = [...host.querySelectorAll<HTMLButtonElement>("aside button")].find(
+      (el) => el.textContent === "解散 AI 组织",
+    );
+    expect(Boolean(button)).toBe(owner);
+    if (!owner) {
+      expect(actions).toEqual([]);
+      return;
+    }
+    expect(host.querySelector("aside a[href*='ai-orgs']")?.getAttribute("href")).toBe(
+      "/w/org/ai-orgs?team=" + teamId,
+    );
+    await clickButton(button!);
+    const dialog = document.querySelector('[role="alertdialog"]')!;
+    expect(actions).toEqual(["archive_preview"]);
+    const submit = [...dialog.querySelectorAll("button")].find(
+      (el) => el.textContent === "确认解散组织",
+    )!;
+    expect(submit.disabled).toBe(true);
+    const field = dialog.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        field,
+        "另一组",
+      );
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(submit.disabled).toBe(true);
+    expect(actions).toEqual(["archive_preview"]);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        field,
+        team.name,
+      );
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await clickButton(submit);
+    expect(actions).toEqual(["archive_preview", "archive"]);
+    expect(host.querySelector("output")?.textContent).toBe("/w/workbench");
+  },
+);

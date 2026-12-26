@@ -326,6 +326,26 @@ export function Mail({
       ),
     [navigate],
   );
+  const mountHost = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const host = mountHost.current;
+    if (!host) return;
+    // The frozen mount renders its own navigation after mailbox startup.
+    const syncLabel = () => {
+      const tab = host.querySelector(
+        '[data-testid="torchling-embedded-workspace-bar"] [role="tablist"][aria-label="邮箱视图"] > button[role="tab"]:first-child',
+      );
+      if (!tab) return;
+      for (const node of tab.childNodes) {
+        if (node.nodeType === Node.TEXT_NODE && node.nodeValue?.trim() === "邮件")
+          node.nodeValue = "收件箱";
+      }
+    };
+    syncLabel();
+    const observer = new MutationObserver(syncLabel);
+    observer.observe(host, { subtree: true, childList: true, characterData: true });
+    return () => observer.disconnect();
+  }, [adapter]);
   if (!adapter) return null;
   return (
     <>
@@ -367,16 +387,18 @@ export function Mail({
           </div>
         </div>
       ) : null}
-      <TorchlingMount
-        ref={bridge?.handle}
-        visible={bridge?.visible ?? true}
-        hostCapabilities={bridge?.capabilities}
-        onHostAction={bridge?.action}
-        hostMode="torchling-embedded"
-        apiBaseUrl={apiBaseUrl}
-        adapter={adapter}
-        onNavigateToHostOrgBot={openBot}
-      />
+      <div ref={mountHost} className="contents">
+        <TorchlingMount
+          ref={bridge?.handle}
+          visible={bridge?.visible ?? true}
+          hostCapabilities={bridge?.capabilities}
+          onHostAction={bridge?.action}
+          hostMode="torchling-embedded"
+          apiBaseUrl={apiBaseUrl}
+          adapter={adapter}
+          onNavigateToHostOrgBot={openBot}
+        />
+      </div>
     </>
   );
 }

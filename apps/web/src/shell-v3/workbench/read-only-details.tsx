@@ -22,14 +22,16 @@ import {
 } from "@rakazo/ui-web";
 import { PanelRight, Settings } from "lucide-react";
 import { memo, useContext, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { DocumentHostModal } from "../../components/doc-host/DocumentReferencesDrawer";
 import type { FileReference } from "../../components/doc-host/types";
 import type { BotVoicePatch, BotVoiceRpc } from "../../components/voice/BotVoiceCard";
 import { BotVoiceCard } from "../../components/voice/BotVoiceCard";
 import { useReplyProfile } from "../../lib/models/reply-model";
 import { useSave, useSpaceQueries } from "../../lib/query/query";
+import { useTeamDirectory } from "../../pages/role-workbench/ai-organizations";
 import { messageCount } from "../../pages/shell/composer/thread-delivery";
+import { ArchiveAiOrgDialog } from "../../pages/torchling/org/ArchiveAiOrgDialog";
 import { WorkflowFocusSummary } from "../../pages/torchling/workflows/AiOrgInternalWorkflowPanel";
 import { Slot } from "../Slot";
 import { useWorkspace } from "../workspace-context";
@@ -321,7 +323,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
       size="sm"
       data-testid="bot-settings-button"
       onClick={() => setSettingsOpen(true)}
-      className="h-7 shrink-0 gap-1.5 rounded-full px-2.5 text-label font-medium whitespace-nowrap"
+      className="shrink-0 gap-1.5 rounded-full px-2.5 text-label font-medium whitespace-nowrap"
     >
       <Settings aria-hidden className="size-3.5" />
       设置
@@ -492,6 +494,20 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
                 </div>
               ))}
             </div>
+            {team &&
+              bound &&
+              !supervision &&
+              card?.mode === "organization" &&
+              card.teamId &&
+              status === "ready" &&
+              !bot.archivedAt && (
+                <OrganizationActions
+                  key={card.teamId}
+                  uid={data.uid}
+                  spaceId={bot.spaceId}
+                  teamId={card.teamId}
+                />
+              )}
             {personal &&
               edit &&
               mine?.isMain === false &&
@@ -561,3 +577,42 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
     </Slot>
   );
 });
+
+// The directory endpoint returns only internal organizations owned by this user.
+function OrganizationActions({
+  uid,
+  spaceId,
+  teamId,
+}: {
+  uid: string;
+  spaceId: string;
+  teamId: string;
+}) {
+  const { data, isError } = useTeamDirectory(uid, spaceId);
+  const team = data?.items.find((item) => item.id === teamId && item.space === spaceId);
+  const [open, setOpen] = useState(false);
+  const navigate = useNavigate();
+  if (isError || !team?.memberRevision) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        variant="outline"
+        size="sm"
+        nativeButton={false}
+        render={<Link to={`/w/org/ai-orgs?team=${encodeURIComponent(team.id)}`} />}
+      >
+        组织设置
+      </Button>
+      <Button variant="destructive-secondary" size="sm" onClick={() => setOpen(true)}>
+        解散 AI 组织
+      </Button>
+      {open && (
+        <ArchiveAiOrgDialog
+          team={{ ...team, memberRevision: team.memberRevision, edit: true }}
+          onClose={() => setOpen(false)}
+          onDissolved={() => navigate("/w/workbench", { replace: true })}
+        />
+      )}
+    </div>
+  );
+}

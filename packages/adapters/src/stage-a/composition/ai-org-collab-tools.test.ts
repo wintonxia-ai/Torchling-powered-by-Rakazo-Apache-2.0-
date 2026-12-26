@@ -2,6 +2,7 @@ import type { AgentRunRequest, AgentRuntimeEvent } from "@rakazo/adapter-kit";
 import type { Scope, StepRequest } from "@rakazo/contracts/stage-a";
 import { ToolDefinitionSchema } from "@rakazo/contracts/stage-a";
 import { multiPositionAfterTool as fixture } from "@rakazo/contracts/stage-a/fixtures";
+import { isBotDispatchReceipt, toolResultTaintsRun } from "@rakazo/core";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import * as dbModule from "@rakazo/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,15 +12,19 @@ import { runTorchlingTurn } from "../../models/torchling-router/route.js";
 import type { Deps } from "../../models/torchling-router/turn-routing.js";
 import { builtinAgentTools } from "../../tools/builtin.tool-definition.js";
 import { checkAction } from "../access/check-action.js";
+import { toolDecision } from "../access/dispatch-guard.js";
 import { subject } from "../access/fixture.js";
 import { systemSlot } from "../access/position.prompt.js";
 import { digest, reference } from "../intent/digest.js";
+import { fundedTool } from "../intent/effects.js";
 import { buildStepRequest } from "../schedule/step-request.js";
+import { evaluatePolicy } from "./effective-policy.js";
 import type { PhaseOneServices } from "./mount.js";
 import { mountPhaseOne } from "./mount.js";
 import { renderOrgWorkflowContext } from "./org-workflow-context.js";
 import { phaseOneRuntime } from "./runtime.js";
 import { AI_ORG_COLLAB_TOOL_NAMES, facts as tenantFacts } from "./tenant.js";
+import { connectTurn } from "./turn.js";
 
 const model = reference("mimo-v2.6-flash", "1", "mimo-v2.6-flash");
 const permission = { ...fixture.before.permission, validUntil: "2099-01-01T00:00:00Z" };
@@ -461,7 +466,7 @@ describe("R1-A-01: AI organization cross-bot collaboration tools", () => {
     );
   });
 
-  it("permits AI org collab tools in tenant facts while enforcing owner, target ref and org policy constraints", () => {
+  it("permits AI org collab tools in tenant facts while enforcing owner, target ref and org policy constraints", async () => {
     const scope: Scope = {
       orgId: "org",
       userId: "u-1",
@@ -512,6 +517,97 @@ describe("R1-A-01: AI organization cross-bot collaboration tools", () => {
     expect(decision.allowed).toBe(true);
     expect(AI_ORG_COLLAB_TOOL_NAMES.has("message_bot")).toBe(true);
     expect(AI_ORG_COLLAB_TOOL_NAMES.has("handoff_to_bot")).toBe(true);
+
+    const ctx = {
+      ...fixture.before,
+      ...subject,
+      scope,
+      identity,
+      authEpoch: "1",
+      selectedModel: model,
+      position: {
+        ...fixture.before.position!,
+        appointment,
+        additions: [],
+        contentDigest: digest(appointment),
+      },
+      skills: [],
+      permission: { ...permission, actorMode: "position" as const },
+    };
+    // Only the database inputs are synthetic. The one-shot classification, tenant facts,
+    // mandatory risk binding and final access decision all run through the production chain.
+    async function authorize(name: string, funded: boolean, ask = false, owner_id = "u-1") {
+      const turn = connectTurn({
+        initial: { ctx, step: {} as StepRequest, system: "" },
+        tx: {} as never,
+        ports: {} as never,
+        signal,
+        decode: async () => {
+          throw Error("no outbound request");
+        },
+        resolve: async (_, input) => ({
+          args: {
+            scope,
+            actor: scope.userId,
+            operationId: input.id,
+            action: input.name,
+            objects: [identity],
+            recipients: [],
+            count: 1,
+            bytes: 32,
+            contentDigest: digest(input.args),
+            impact: input.phase,
+            reversible: false,
+            expiresAt: permission.validUntil,
+            decider: scope.userId,
+          },
+          policy: {
+            ref: reference("policy", "1", identity),
+            batch: 5,
+            largeBytes: 65536,
+            mandatory: ["tool", "commit"],
+            ...(funded ? { [fundedTool]: input.name } : {}),
+          },
+        }),
+        facts: async (_, e) =>
+          tenantFacts(
+            scope,
+            {
+              ...auth,
+              row: { ...auth.row, owner_id },
+              member: { ...auth.member, policy: { mode: "auto_review", ask: ask ? [name] : [] } },
+            },
+            e,
+            model,
+            false,
+            false,
+            false,
+            true,
+          ),
+      });
+      return toolDecision(turn, name, { bot_id: "bot-b" }, "call-id", "tool");
+    }
+    for (const action of ["message_bot", "handoff_to_bot"]) {
+      expect(await authorize(action, true)).toMatchObject({ allowed: true });
+      expect(await authorize(action, false)).toMatchObject({ allowed: false, decision: "confirm" });
+      expect(await authorize(action, true, true)).toMatchObject({
+        allowed: false,
+        decision: "confirm",
+      });
+      expect(await authorize(action, true, false, "other")).toMatchObject({ allowed: false });
+      for (const source of ["external_mail", "web", "file", "live_meeting_transcript"])
+        expect(evaluatePolicy({ action, write: true, sources: [{ source }] }).decision).toBe(
+          "deny",
+        );
+      expect(evaluatePolicy({ action, write: true, tainted: true }).decision).toBe("deny");
+      expect(toolResultTaintsRun(action)).toBe(false);
+      const receipt = { ok: true, botId: "bot-b", note: "sent" };
+      expect(isBotDispatchReceipt(action, receipt, new Set(["bot-b"]))).toBe(true);
+      expect(isBotDispatchReceipt(action, receipt, new Set(["bot-c"]))).toBe(false);
+      expect(
+        isBotDispatchReceipt(action, { ...receipt, body: "outside" }, new Set(["bot-b"])),
+      ).toBe(false);
+    }
 
     // Cross-user owner_id mismatch is strictly denied
     const crossUserFacts = tenantFacts(

@@ -6,11 +6,14 @@ import {
   connectorKindFromToolName,
   connectorToolApprovalIdentity,
   displayName,
+  isBotDispatchReceipt,
+  isBotDispatchTool,
   isPersonalCalendarWrite,
   isRetiredConnector,
   isRetiredConnectorTool,
   repeatsDeniedAction,
   resolveActionApprovalForTools,
+  resolveBotAddress,
   toolRequiresExplicitApproval,
   toolResultTaintsRun,
 } from "@rakazo/core";
@@ -38,6 +41,7 @@ import {
 import { reportBotMessageWait } from "../../messaging/bot-messages.js";
 import { IMAGE_RETURNING_COMPUTER_TOOLS } from "../../models/model-vision.js";
 import { MODEL_CANNOT_SEE_MESSAGE } from "../../models/model-vision.prompt.js";
+import { aiOrgRoutingPeers } from "../../models/torchling-router/routing-peers.js";
 import { personalCalendarTools } from "../../personal-calendar/personal-calendar.tool-definition.js";
 import { calendarTool } from "../../personal-calendar/run-calendar-tool.js";
 import { strategicInitiativeToolAllowed } from "../../routines/strategic-initiative.js";
@@ -51,6 +55,7 @@ import { digest } from "../../stage-a/intent/digest.js";
 import { executeStorageTool } from "../../storage/run-storage.js";
 import { storageNames } from "../../storage/storage.tool-definition.js";
 import { COMFY_SKILL_TOOL_NAMES } from "../../tools/comfy-skill.tool-definition.js";
+import { hasUntrustedMailRef } from "../../tools/meta-creation-guard.js";
 import type { RunContext } from "../assembly/run-context.js";
 import {
   isRunTainted,
@@ -64,7 +69,7 @@ import { enqueueSteeringContinuation, renewRunLease } from "../lifecycle/run-lif
 import { notifyRun } from "../lifecycle/run-notifications.js";
 import { noteComputerTaskStep, publishNarrationBeforeAsk } from "../lifecycle/run-progress.js";
 import { logToolRefusal } from "../turn/tool-completion-audit.js";
-import { refusal } from "../turn/tool-refusal.js";
+import { refusal, refusalCode } from "../turn/tool-refusal.js";
 import { organizationGate } from "./org-policy.js";
 import { auditToolCall } from "./run-tool-audit.js";
 import type { ToolHandler } from "./run-tool-gate.js";
@@ -321,12 +326,15 @@ async function reviewPolicyCall(
   scheduledApproval: unknown,
   manual: boolean,
   batch: ReturnType<typeof batchActions> | undefined,
+  nativeRefusal?: ToolGate,
 ): Promise<ToolGate> {
   const { runId, run, deps, state } = ctx;
   const { name, args, executionId, replayEffectToolName: kind, approvedEffectKey } = request;
   const denied = () => ({ result: refusal("approval_denied", "当前工具或审批授权已失效") });
   const access = currentAccess(runId);
   const initial = access ? await toolDecision(access, name, args, executionId, "tool") : undefined;
+  // A native refusal may also mean a hard denial. Only a live confirm can start review.
+  if (nativeRefusal && initial?.decision !== "confirm") return nativeRefusal;
   if (access && (!initial || (!initial.allowed && initial.decision !== "confirm"))) return denied();
   if (initial?.decision === "confirm") manual = true;
   const connector = request.resolvedTool ?? ctx.tools.connector.get(name);
@@ -671,6 +679,7 @@ async function dispatchTool(
   const refused = await prepareToolRequest(ctx, request);
   if (refused) return refuse(refused, request.name);
   const orgId = companyWorkspaceOrg();
+  let targets: Set<string> | undefined;
   let batch: ReturnType<typeof batchActions> | undefined;
   let calendar: Awaited<ReturnType<typeof calendarException>>;
   let manual = false,
@@ -752,12 +761,63 @@ async function dispatchTool(
       manual ||= verdict.decision === "manual_confirm";
       auto ||= verdict.decision === "auto_review";
     }
+    if (scope && isBotDispatchTool(request.name)) {
+      const seats = await aiOrgRoutingPeers(ctx.deps.prisma, orgId, ctx.run);
+      const { bot_ids, bot_id, confirm_name } = request.args;
+      const ids = request.name === "handoff_to_bot" && Array.isArray(bot_ids) ? bot_ids : [bot_id];
+      targets = new Set<string>();
+      if (
+        scope.channel !== "native" ||
+        route ||
+        !seats.some((s) => s.self) ||
+        !ids.length ||
+        !ctx.tools.offered.some((t) => t.name === request.name && !t.route)
+      )
+        return refuse(refusal("approval_denied", "本轮禁止派发"), request.name);
+      for (const id of ids) {
+        const target = resolveBotAddress(seats, {
+          botId: typeof id === "string" ? id : undefined,
+          name: typeof confirm_name === "string" ? confirm_name : undefined,
+        });
+        if (!target || target.self)
+          return refuse(
+            refusal("approval_denied", "目标 Bot 不在当前 AI 组织有效协作范围内"),
+            request.name,
+          );
+        targets.add(target.id);
+      }
+    }
   }
+  const taints = (result: unknown) =>
+    isBotDispatchTool(request.name)
+      ? !targets ||
+        hasUntrustedMailRef(result) ||
+        !isBotDispatchReceipt(request.name, result, targets)
+      : toolResultTaintsRun(request.name);
   noteComputerTaskStep(ctx.state.reply, request.name);
-  const invoke = () =>
-    orgId && (manual || auto)
-      ? reviewPolicyCall(ctx, request, observer, orgId, scheduledApproval, manual, batch)
-      : gateToolCall(ctx, request, observer);
+  const invoke = async () => {
+    if (orgId && (manual || auto))
+      return reviewPolicyCall(ctx, request, observer, orgId, scheduledApproval, manual, batch);
+    const native = await gateToolCall(ctx, request, observer);
+    if (
+      orgId &&
+      "result" in native &&
+      refusalCode(native.result) === "approval_denied" &&
+      currentAccess(ctx.runId) &&
+      !request.approvedEffectKey
+    )
+      return reviewPolicyCall(
+        ctx,
+        request,
+        observer,
+        orgId,
+        scheduledApproval,
+        true,
+        batch,
+        native,
+      );
+    return native;
+  };
   const gate = calendar
     ? await withCalendarTarget(
         ctx.runId,
@@ -771,7 +831,7 @@ async function dispatchTool(
   if ("result" in gate) {
     if (gate.replayed && name === "project_draft_append") return invokeProjectTool(true);
     const ownProfile = name === "update_bot" && !argumentGiven(args.bot_id);
-    if (gate.replayed && toolResultTaintsRun(request.name) && !ownProfile) {
+    if (gate.replayed && taints(gate.result) && !ownProfile) {
       await markReadOutsideContent(ctx, gate.result, {
         ownComputer: ownComputerResult(request.name),
         byToolName: true,
@@ -794,7 +854,7 @@ async function dispatchTool(
       // Editing its own profile returns only what this run wrote; a child's profile is another
       // bot's.
       const ownProfile = name === "update_bot" && !argumentGiven(args.bot_id);
-      if (toolResultTaintsRun(name) && !ownProfile)
+      if (taints(result) && !ownProfile)
         await markReadOutsideContent(ctx, result, {
           ownComputer: ownComputerResult(name),
           byToolName: true,

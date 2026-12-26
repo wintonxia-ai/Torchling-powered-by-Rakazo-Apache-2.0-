@@ -11,6 +11,8 @@ async function replay(
   topicThread = true,
   transcript?: string,
   result = "stored result",
+  failed = false,
+  aiOrg = true,
 ) {
   vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
   vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "company");
@@ -26,12 +28,32 @@ async function replay(
       { kind: "text", text: "已提交" },
     ],
     toolHistory: JSON.stringify({
-      steps: tools.map((tool) => ({ tool, calls: [{ result }] })),
+      steps: tools.map((tool) => ({
+        tool,
+        calls: [{ result, ...(failed ? { failed: true } : {}) }],
+      })),
       transcript,
     }),
   };
   const args = [
-    { run, deps: { prisma: { $queryRaw: async () => (topicThread ? [{ start_seq: 1 }] : []) } } },
+    {
+      run,
+      deps: {
+        prisma: {
+          $queryRaw: async (sql: TemplateStringsArray) =>
+            sql.join("").includes("ai_org_members")
+              ? aiOrg
+                ? [
+                    { id: "bot", self: true },
+                    { id: "peer", self: false },
+                  ]
+                : []
+              : topicThread
+                ? [{ start_seq: 1 }]
+                : [],
+        },
+      },
+    },
     {
       records: {
         bot: { id: run.botId },
@@ -85,3 +107,46 @@ it("keeps outside results tainted even beside a media receipt or inside a transc
   const stored = await replay(["generate_image"], true, transcript);
   expect(historyReplaysOutsideContent(stored)).toBe(true);
 });
+
+it.each(["message_bot", "handoff_to_bot"])(
+  "drops only native peer receipts and exact policy refusals from %s",
+  async (tool) => {
+    const receipt = JSON.stringify({ ok: true, botId: "peer", note: "sent" });
+    const stored = (text: string, isError = false, name = tool) =>
+      JSON.stringify({
+        version: 1,
+        represents: ["request"],
+        messages: [
+          {
+            role: "toolResult",
+            toolCallId: "id",
+            toolName: name,
+            isError,
+            content: [{ type: "text", text }],
+          },
+          { role: "assistant", content: [{ type: "text", text: "已提交" }] },
+        ],
+      });
+    for (const [result, failed] of [
+      [receipt, false],
+      [JSON.stringify({ error: "需要当前授权人确认" }), true],
+      ["当前策略禁止此操作", true],
+    ] as const) {
+      const clean = await replay([tool], true, stored(result, failed), result, failed);
+      expect(clean[0]?.content).toBe("已提交");
+      expect(historyReplaysOutsideContent(clean)).toBe(false);
+      expect(JSON.stringify(clean)).not.toContain("toolResult");
+    }
+    for (const history of [
+      await replay([tool], true, undefined, receipt, false, false),
+      await replay([tool, "web_fetch"], true, undefined, receipt),
+      await replay([tool], true, stored(receipt, false, "computer_observe"), receipt),
+      await replay([tool], true, stored("UntrustedMailRef"), receipt),
+      await replay([tool], true, undefined, receipt.replace("sent", "external_mail")),
+      await replay([tool], true, undefined, receipt.replace("peer", "other")),
+      await replay([tool], true, undefined, "unexpected external error", true),
+      await replay([tool], false, undefined, receipt),
+    ])
+      expect(historyReplaysOutsideContent(history)).toBe(true);
+  },
+);

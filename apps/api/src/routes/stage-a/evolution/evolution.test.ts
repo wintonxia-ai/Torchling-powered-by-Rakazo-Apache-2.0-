@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { Pool } from "@rakazo/db";
+import type { Pool, PrismaClient } from "@rakazo/db";
 import type { EvolutionDB } from "@rakazo/db/stage-a";
 import { evolutionDigest } from "@rakazo/db/stage-a";
 import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
+import { mountTorchlingGroups } from "../../torchling-groups/index.js";
 import { capture, cardFields, versionFields } from "./audit.js";
 import {
   evolutionBase,
@@ -607,5 +608,189 @@ it("uses the verified bot result for position confirmations and keeps legacy sub
   expect(cardFields({ ...event, subject: "position:lead" })).toEqual({ change: event.change });
   for (const resultRef of ["position:lead", "bot:other"]) {
     await expect(capture(context, { ...prepared, resultRef })).rejects.toThrow();
+  }
+});
+
+function inboxFixture() {
+  const app = new Hono();
+  const spaceId = "team-space";
+  const seats = Array.from({ length: 4 }, (_, i) => ({
+    id: "seat-" + i,
+    teamId: team,
+    bot_kind: "project",
+    can_invite: true,
+  }));
+  const admitted: unknown[] = [];
+  const group = {
+    group_id: "group",
+    name: "小组 · 协作群",
+    role: "owner",
+    management_frozen: false,
+  };
+  let existing = false;
+  const query = vi.fn(async (sql: string, params: unknown[] = []) => {
+    if (sql.includes("AS ai_org"))
+      return {
+        rows: [
+          { id: "u", member_key: "owner", space_name: "小组", ai_org: true, can_create: true },
+        ],
+      };
+    if (sql.includes("org_member_directory")) return { rows: seats };
+    if (sql.includes("ai_org_members")) {
+      expect(params).toEqual(["o", spaceId, "u", true]);
+      expect(sql).toContain("a.owner_id=$3");
+      expect(sql).toContain("a.paused_at IS NULL");
+      expect(sql).toContain("a.archived_at IS NULL");
+      expect(sql).toContain("m.link_space_id IS NULL");
+      expect(sql).toContain("g.request_id=a.id");
+      expect(sql).not.toContain("dissolved_at");
+      return { rows: existing ? [] : seats };
+    }
+    if (sql.includes("INSERT INTO torchling_governance.group_conversations")) {
+      expect(params.slice(4)).toEqual([group.name, "u", team]);
+      const rowCount = existing ? 0 : 1;
+      existing = true;
+      return { rowCount, rows: [] };
+    }
+    if (sql.includes("INSERT INTO torchling_governance.group_participants"))
+      admitted.push(params[3]);
+    if (sql.includes("INSERT INTO torchling_governance.group_invites"))
+      return { rows: [{ expires_at: new Date() }] };
+    if (sql.includes("AS total")) return { rows: [{ total: admitted.length }] };
+    if (sql.includes("group_bots(")) return { rows: seats };
+    if (
+      sql.includes("FROM torchling_governance.group_conversations") ||
+      sql.includes("SELECT participant_id,subject_id")
+    )
+      return { rows: [group] };
+    return { rows: [] };
+  });
+  const pool = { connect: async () => ({ query, release: vi.fn() }) } as unknown as Pool;
+  mountTorchlingGroups(
+    app,
+    pool,
+    origin,
+    {} as PrismaClient,
+    async () => ({ ...session, actor: { ...session.actor, spaceId } }),
+    {} as never,
+  );
+  return { app, spaceId, admitted, query, pool };
+}
+
+it("repairs a missing organization group once and preserves removed seats on later inbox reads", async () => {
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "o");
+  try {
+    const { app, admitted, query } = inboxFixture();
+    const inbox = () => app.request("/api/torchling/groups");
+    expect(await (await inbox()).json()).toMatchObject({
+      items: [{ groupId: "group", active: true }],
+    });
+    expect(admitted).toEqual(["seat-0", "seat-1", "seat-2", "seat-3"]);
+    admitted.pop();
+    expect((await inbox()).status).toBe(200);
+    expect(admitted).toHaveLength(3);
+    expect(
+      query.mock.calls.filter(([sql]) =>
+        sql.includes("INSERT INTO torchling_governance.group_conversations"),
+      ),
+    ).toHaveLength(1);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("creates the group after a confirmed proposal commits and deduplicates confirmation retries", async () => {
+  const { app, spaceId, pool, query, admitted } = inboxFixture();
+  const snapshot = {
+    kind: "create_ai_org",
+    orgKind: "custom",
+    orgName: "小组",
+    positioning: "协作",
+    charter: "章程",
+    dedicatedSpaceName: "小组",
+    usedSpacesBefore: 1,
+    maxSpacesPerMember: 32,
+    leader: {
+      templateId: "t",
+      templateName: "模板",
+      templateVersion: 1,
+      roleId: "r",
+      roleName: "负责人",
+      customName: null,
+      botName: "召集人",
+      initialDuties: "分工",
+    },
+    initialMembers: [],
+    initialWorkflowBlueprint: null,
+  };
+  const diffDigest = evolutionDigest([digest, snapshot, payload]);
+  const read = async (sql: string) => {
+    if (sql.includes("current_user=session_user")) return [{ personal: true }];
+    if (sql.includes("personal_workspaces h"))
+      return [{ personal: true, leader: "b", thread: "t", epoch: "1" }];
+    if (sql.includes("a_evolution_proposals"))
+      return [
+        {
+          ...row,
+          state: "confirmed",
+          kind: snapshot.kind,
+          scope_kind: "personal_home",
+          diff_summary: snapshot,
+          diff_digest: diffDigest,
+        },
+      ];
+    if (sql.includes("a_governance_rollout")) return [{ allowed_kinds: [snapshot.kind] }];
+    if (sql.includes("a_evolution_decisions"))
+      return [
+        {
+          ...decision,
+          diff_digest: diffDigest,
+          result_ref: "ai_org:" + team,
+          readback_json: { receipt: { teamId: team, spaceId, leaderBotId: "b" } },
+        },
+      ];
+    return [];
+  };
+  const committed = vi.fn();
+  const evolutionPool = {
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+      const result = await fn({ $queryRawUnsafe: read });
+      committed();
+      return result;
+    },
+  } as unknown as PrismaClient;
+  mountEvolutionProposals(app, {
+    org: "o",
+    origin,
+    session: async () => session,
+    pool,
+    evolutionPool,
+    policies: {
+      evolutionRollout: {
+        orgIds: ["o"],
+        personalSpaceIds: ["s"],
+        personalAllowedKinds: [snapshot.kind],
+      },
+    },
+  });
+  vi.stubEnv("TORCHLING_AI_ORG_EVOLUTION_PROPOSALS", "1");
+  try {
+    const confirm = () =>
+      app.request(evolutionBase + "/" + id + "/confirm", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ ...command, diffDigest }),
+      });
+    expect(await (await confirm()).json()).toMatchObject({ applied: true, kind: snapshot.kind });
+    expect(committed).toHaveBeenCalledBefore(query);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("org_member_directory"), [
+      session.sessionId,
+      team,
+    ]);
+    expect((await confirm()).status).toBe(200);
+    expect(admitted).toHaveLength(4);
+  } finally {
+    vi.unstubAllEnvs();
   }
 });

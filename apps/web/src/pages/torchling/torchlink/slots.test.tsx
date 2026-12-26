@@ -256,6 +256,16 @@ it("renders the real embedded mailbox and ledger without the standalone shell or
   expect(mount.querySelectorAll('[data-testid="torchling-embedded-workspace-bar"]')).toHaveLength(
     1,
   );
+  const views = mount.querySelector('[role="tablist"][aria-label="邮箱视图"]')!;
+  const inbox = views.querySelector<HTMLButtonElement>('button[role="tab"]:first-child')!;
+  expect(inbox.textContent).toBe("收件箱");
+  const icon = inbox.querySelector("svg");
+  expect(icon).toBeTruthy();
+  expect(views.children[1]?.textContent).toBe("联系人");
+  const label = Array.from(inbox.childNodes).find((node) => node.nodeType === Node.TEXT_NODE)!;
+  label.nodeValue = "邮件";
+  await vi.waitFor(() => expect(inbox.textContent).toBe("收件箱"));
+  expect(inbox.querySelector("svg")).toBe(icon);
   expect(mount.querySelector('header,[class*="w-[68px]"]')).toBeNull();
   const click = async (text: string) =>
     act(async () => {

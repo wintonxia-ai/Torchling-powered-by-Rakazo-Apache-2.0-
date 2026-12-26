@@ -96,6 +96,8 @@ export function classifyEffect(args: Arguments, policy: Policy) {
     policy[fundedTool] === action &&
     ((args.scope.channel === "native" &&
       [
+        "message_bot",
+        "handoff_to_bot",
         "generate_image",
         "generate_video",
         "comfy_generate_2d",
