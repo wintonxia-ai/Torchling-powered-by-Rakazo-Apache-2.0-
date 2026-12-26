@@ -1,12 +1,23 @@
 import { randomUUID } from "node:crypto";
 import type { AgentRunModel } from "@rakazo/adapter-kit";
+import {
+  BotExternalIdentitySchema,
+  LIVE_MEETING_SKILL_ID,
+  LiveMeetingBotSeatSchema,
+} from "@rakazo/contracts/live-meetings";
 import type { Effect, ExecutionContext, Ref, Scope, Trace } from "@rakazo/contracts/stage-a";
 import {
+  DescriptionSchema,
   ExecutionContextSchema,
+  IdSchema,
+  PolicyLayersSchema,
   PositionPinSchema,
   RefSchema,
+  RevisionSchema,
+  ScopeSchema,
   StageAConfigSchema,
   sameRef,
+  TraceSchema,
 } from "@rakazo/contracts/stage-a";
 import type { AccessFacts, Pool, PoolClient } from "@rakazo/db";
 import { measurePosition, privatePosition, runAsTenant } from "@rakazo/db";
@@ -20,8 +31,11 @@ import { z } from "zod";
 import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
 import { COMFY_SKILL_TOOL_NAMES } from "../../tools/comfy-skill.tool-definition.js";
 import { checkAction } from "../access/check-action.js";
+import { meetingReadArgs } from "../access/dispatch-guard.js";
+import { meetingPosition, meetingStep, systemSlot } from "../access/position.prompt.js";
 import { digest, reference } from "../intent/digest.js";
 import { discussionPosition } from "./discussion.prompt.js";
+import { isMeetingRead } from "./effective-policy.js";
 import { loadOrgWorkflowContext } from "./org-workflow-context.js";
 import { MANAGED_DESKTOP_ACTION_TOOLS } from "./paid-tools.js";
 import { freezePersona, personaModeName } from "./persona-prompt.js";
@@ -58,6 +72,12 @@ export type Runtime = {
   signal: AbortSignal;
   policies?: unknown;
   reviewPolicies?: unknown;
+  liveMeeting?: (
+    db: PoolClient,
+    scope: Scope,
+    trace: Trace,
+    sessionId: string,
+  ) => Promise<MeetingGrant>;
 };
 export function transaction<T>(
   pool: Pool,
@@ -95,6 +115,8 @@ export async function membership(r: Runtime, db: Pick<PoolClient, "query">, s: S
   const actor = await r.caller?.();
   if (s.orgId !== r.org || (r.caller && (!actor || actor.actor.userId !== s.userId)))
     throw Error("登录身份与操作不一致");
+  if (s.channel === "live_meeting" && (!actor?.sessionId || actor.actor.spaceId !== s.spaceId))
+    throw Error("在线会议会话已失效");
   if (s.channel === "group" && (!actor?.sessionId || actor.actor.spaceId !== s.spaceId))
     throw Error("群讨论会话已失效");
   const values = [s.orgId, s.userId, s.spaceId, actor?.sessionId ?? null];
@@ -159,7 +181,7 @@ export async function resolveModel(
     )
       throw Error("督导答复模型已变化");
   }
-  if (s.channel === "group") {
+  if (s.channel === "group" || s.channel === "live_meeting") {
     const main = await db.query(
       'select 1 from torchling_governance.platform_reply_models where "organizationId"=$1 and position=0 and id=$2 and provider=$3 and "modelId"=$4',
       [s.orgId, id, model.provider, model.id],
@@ -243,6 +265,154 @@ async function discussionAuthority(
   };
 }
 
+// Populated from the live control plane, never from the speak body. Re-resolve
+// the authoritative identity and skill for each read, model dispatch and egress.
+const meetingGrant = z.object({
+  orgId: IdSchema,
+  spaceId: IdSchema,
+  meetingId: IdSchema,
+  turnId: IdSchema,
+  sessionId: IdSchema,
+  roomState: z.literal("active"),
+  ownerOnline: z.literal(true),
+  member: z.enum(["owner", "admin", "member"]),
+  seat: LiveMeetingBotSeatSchema,
+  identity: BotExternalIdentitySchema,
+  identitySource: z.enum(["torchlink", "bot_email"]),
+  identityFencingEpoch: z.number().int().nonnegative().nullable(),
+  skill: z.object({
+    id: z.literal(LIVE_MEETING_SKILL_ID),
+    active: z.literal(true),
+    revision: RevisionSchema,
+    body: DescriptionSchema,
+  }),
+  disk: z
+    .object({ id: IdSchema, native: IdSchema, kind: z.enum(["project", "ai-org"]) })
+    .nullable(),
+  model: RefSchema,
+  policy: PolicyLayersSchema,
+  epoch: RevisionSchema,
+});
+type MeetingGrant = z.infer<typeof meetingGrant>;
+function liveMeetingAuthority(s: Scope, t: Trace, sessionId: string, raw: MeetingGrant) {
+  const parsed = meetingGrant.safeParse(raw);
+  if (!parsed.success) throw Error("在线会议授权无效");
+  const g = parsed.data;
+  const { seat, identity, skill } = g;
+  if (
+    s.channel !== "live_meeting" ||
+    g.orgId !== s.orgId ||
+    g.spaceId !== s.spaceId ||
+    (g.disk && g.disk.native !== s.spaceId) ||
+    g.meetingId !== s.threadId ||
+    g.sessionId !== sessionId ||
+    t.runId !== t.turnId ||
+    t.turnId !== g.turnId ||
+    t.messageId !== seat.seatId ||
+    seat.botId !== s.botId ||
+    seat.broughtByUserId !== s.userId ||
+    !["listening", "queued", "inferring", "speaking"].includes(seat.state) ||
+    !identity.eligible ||
+    identity.source !== g.identitySource ||
+    identity.fencingEpoch !== g.identityFencingEpoch
+  )
+    throw Error("在线会议席位或身份已失效");
+  const ref = reference(skill.id, skill.revision, skill.body);
+  const { text: _text, ...content } = meetingPosition();
+  const appointment = reference(seat.seatId, g.epoch, [
+    s,
+    t.turnId,
+    g.sessionId,
+    g.identitySource,
+    g.identityFencingEpoch,
+    g.disk,
+    ref,
+    g.model,
+  ]);
+  const position = PositionPinSchema.parse({
+    ...content,
+    primary: { id: s.botId, rev: g.epoch, digest: content.contentDigest },
+    appointment,
+    reason: "single",
+    additions: [],
+    locked: false,
+  });
+  return {
+    member: { role: g.member, space_role: "member", policy: {}, timezone: null },
+    row: { owner: s.userId, owner_id: null, epoch: g.epoch },
+    identity: reference(s.userId, g.epoch, [appointment, identity]),
+    position,
+    mode: virtualMode(),
+    skills: [{ name: "在线会议", ref }],
+    instructions: "",
+    projected: [
+      {
+        name: "在线会议",
+        skill: skill.id,
+        revision: skill.revision,
+        version: ref.digest,
+        body: skill.body,
+      },
+    ],
+    grant: g,
+  };
+}
+
+// Dedicated entry through the public Stage-A membership export. The ordinary
+// chat router does not own a meeting seat and cannot select this channel.
+membership.liveMeeting = (scope: Scope, trace: Trace, sessionId: string, raw: MeetingGrant) => {
+  const s = ScopeSchema.parse(scope),
+    t = TraceSchema.parse(trace);
+  const b = liveMeetingAuthority(s, t, sessionId, raw);
+  const { model, disk, skill, policy } = b.grant;
+  const diskId = disk?.id;
+  const base = {
+    v: 1 as const,
+    scope: s,
+    trace: t,
+    identity: b.identity,
+    position: b.position,
+    purpose: "chat" as const,
+    basis: [b.mode.source],
+    requiredEvidence: [],
+    skills: b.skills.map((x) => x.ref),
+    eligibleModels: [model],
+    selectedModel: model,
+    selectedPath: "conversation" as const,
+    rootId: t.runId,
+    ancestors: [],
+    authEpoch: b.row.epoch,
+  };
+  const check = (action: string, value: unknown) => {
+    const effect = operation(t, b.identity, action, value);
+    const decision = checkAction({ ...base, actorMode: "position" }, effect, {
+      ...facts(s, b, effect, model, false, !!diskId),
+      policyLayers: policy,
+    });
+    if (!decision.allowed) throw Error(decision.reason);
+    return decision;
+  };
+  const permission = check("read", s);
+  return {
+    pin: b.identity.digest,
+    prepare(body: string) {
+      const ctx = ExecutionContextSchema.parse({ ...base, permission });
+      const step = meetingStep(body, skill.body, !!diskId);
+      const system = systemSlot(ctx, step);
+      check("send", step);
+      return { system, model, tools: step.tools, history: step.layers[6], latest: step.layers[7] };
+    },
+    read(name: string, args: unknown) {
+      const read = meetingReadArgs(name, args, diskId);
+      check(read.name, read.args);
+      return read;
+    },
+    authorizeOutput(value: unknown) {
+      check("send", value);
+    },
+  };
+};
+
 export async function authority(
   r: Runtime,
   db: PoolClient,
@@ -251,6 +421,24 @@ export async function authority(
   selection?: string | readonly Ref[],
 ) {
   const member = await membership(r, db, s);
+  if (s.channel === "live_meeting") {
+    const actor = await r.caller?.();
+    if (
+      !actor?.sessionId ||
+      actor.actor.userId !== s.userId ||
+      actor.actor.spaceId !== s.spaceId ||
+      !member.space_role ||
+      !r.liveMeeting
+    )
+      throw Error("在线会议授权已失效");
+    const b = liveMeetingAuthority(
+      s,
+      t,
+      actor.sessionId,
+      await r.liveMeeting(db, s, t, actor.sessionId),
+    );
+    return { ...b, member };
+  }
   if (s.channel === "group") return discussionAuthority(db, s, t, member);
   const row = await runtimeBot(db, s);
   const service = s.channel === "service";
@@ -443,8 +631,10 @@ export function facts(
   const validUntil = new Date(Date.now() + 60000).toISOString();
   const readOnlyStorage =
     storageRead &&
-    (s.channel === "native" || s.channel === "supervision") &&
-    readOnlyStorageNames.has(effect.action);
+    (s.channel === "live_meeting"
+      ? isMeetingRead(effect.action)
+      : (s.channel === "native" || s.channel === "supervision") &&
+        readOnlyStorageNames.has(effect.action));
   const authorizedComfySkill =
     comfySkill && s.channel === "native" && COMFY_SKILL_TOOL_NAMES.has(effect.action);
   const authorizedAiOrgCollab =
@@ -474,7 +664,10 @@ export function facts(
     membership: member.role,
     governance: "ordinary",
     space:
-      s.channel === "service" || s.channel === "supervision" || s.channel === "group"
+      s.channel === "live_meeting" ||
+      s.channel === "service" ||
+      s.channel === "supervision" ||
+      s.channel === "group"
         ? "public"
         : row.owner_id
           ? "ai"
@@ -484,16 +677,18 @@ export function facts(
     audience: permitted,
     participant: row.owner_id === s.userId,
     access: permitted
-      ? s.channel === "supervision"
-        ? ["read", "send", "supervise", ...(readOnlyStorage ? [effect.action] : [])]
-        : [
-            "read",
-            "send",
-            "service",
-            ...(funded || readOnlyStorage || authorizedComfySkill || authorizedAiOrgCollab
-              ? [effect.action]
-              : []),
-          ]
+      ? s.channel === "live_meeting"
+        ? ["read", "send", ...(readOnlyStorage ? [effect.action] : [])]
+        : s.channel === "supervision"
+          ? ["read", "send", "supervise", ...(readOnlyStorage ? [effect.action] : [])]
+          : [
+              "read",
+              "send",
+              "service",
+              ...(funded || readOnlyStorage || authorizedComfySkill || authorizedAiOrgCollab
+                ? [effect.action]
+                : []),
+            ]
       : [],
     supervisionStore: s.channel === "supervision" ? "separate-encrypted" : undefined,
     domain: "execution",
@@ -550,7 +745,8 @@ export async function context(
   };
   return transaction(r.pool, s, async (db) => {
     const b = await authority(r, db, s, trace, prompt);
-    if (!includeOffice) b.skills = b.skills.filter(({ ref }) => !ref.id.startsWith("builtin:"));
+    if (!includeOffice && s.channel !== "live_meeting")
+      b.skills = b.skills.filter(({ ref }) => !ref.id.startsWith("builtin:"));
     const sources = await activeSources(db, s);
     const persona = s.channel === "native" ? await privatePosition.persona(db, s) : null;
     const config =

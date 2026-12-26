@@ -11,9 +11,11 @@ import type {
 } from "@rakazo/contracts/stage-a";
 import { StepRequestSchema } from "@rakazo/contracts/stage-a";
 import type { Prisma } from "@rakazo/db";
+import { z } from "zod";
 import type { StageAPiHooks } from "../../runtime/pi/stage-a-bridge/hooks.js";
 import { serializedEvidence } from "../../runtime/pi/stage-a-bridge/hooks.js";
 import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
+import { isMeetingRead } from "../composition/effective-policy.js";
 import { cleanHistory, guardSystem, hasPositionCopy, systemSlot } from "./position.prompt.js";
 
 export type ActionPhase = "read" | "tool" | "dispatch" | "retry" | "commit";
@@ -43,6 +45,7 @@ export type AuthorizedTurn = {
   sent?: (body: string) => Promise<void>;
   onWire?: StageAPiHooks["onWire"];
   initial: Wire;
+  meetingDiskId?: string;
   computerTarget?: () => { id: string; provider: string } | undefined;
   // A3 decodes the provider-specific attempt and validates tools, history and latest.
   decode: (
@@ -188,6 +191,21 @@ export function wireGuard(
   };
 }
 
+// Absence of space means "catalogue of every accessible disk" to the storage
+// backend. Supply the pinned disk even for a list with no arguments.
+export function meetingReadArgs(name: string, args: unknown, diskId: string | undefined) {
+  if (!diskId || !isMeetingRead(name)) throw Error("在线会议仅允许当前微盘只读工具");
+  const text = z.string().trim().min(1).max(200);
+  const id = z.string().regex(/^[\w-]{1,200}$/);
+  const space = z.literal(diskId).optional();
+  const result = (
+    name === "space_list"
+      ? z.strictObject({ space, parent: id.optional(), q: text.optional() })
+      : z.strictObject({ space, id, offset: z.number().int().nonnegative().optional() })
+  ).safeParse(args);
+  if (!result.success) throw Error("在线会议读取范围无效");
+  return { name, args: { ...result.data, space: diskId } };
+}
 export async function toolDecision(
   a: AuthorizedTurn,
   name: string,
@@ -199,11 +217,21 @@ export async function toolDecision(
   if (a.initial.ctx.scope.channel === "group") throw Error("群讨论禁用工具");
   if (a.initial.ctx.scope.channel === "supervision" && !readOnlyStorageNames.has(name))
     throw Error("督导通道禁用工具");
+  const meeting = a.initial.ctx.scope.channel === "live_meeting";
+  if (meeting) {
+    const bounded = meetingReadArgs(name, args, a.meetingDiskId);
+    if (
+      !isDeepStrictEqual(args, bounded.args) ||
+      !a.initial.step.tools.some((t) => t.name === name)
+    )
+      throw Error("在线会议工具未绑定");
+  }
   const { ctx, effect, tx } = await a.classify(phase, name, args, id, claimTx);
   if (claimTx && claimTx !== tx) return undefined;
   if (
     !isDeepStrictEqual(ctx.scope, a.initial.ctx.scope) ||
     ctx.trace.runId !== a.initial.ctx.trace.runId ||
+    (meeting && effect.action !== name) ||
     effect.operationId !== id
   )
     throw Error("工具执行范围不匹配");

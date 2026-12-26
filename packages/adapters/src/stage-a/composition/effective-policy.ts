@@ -12,6 +12,11 @@ import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
 import { digest } from "../intent/digest.js";
 
 export { type EffectivePolicy, effectivePolicy } from "@rakazo/contracts/stage-a";
+// The shared storage registry also contains attachment_read. Meetings never inherit
+// new tools by virtue of a registry entry being marked read-only.
+export function isMeetingRead(name: string): name is "space_list" | "space_read" {
+  return (name === "space_list" || name === "space_read") && readOnlyStorageNames.has(name);
+}
 export type PolicyEvaluation = {
   action: string;
   layers?: PolicyLayers;
@@ -41,7 +46,9 @@ export function evaluatePolicy(input: PolicyEvaluation) {
   const policy = effectivePolicy(input.layers);
   const category = policyCategory(action);
   const matches = (set: readonly string[]) => set.includes(action) || set.includes(category);
+  const meeting = input.sources?.some((x) => x.source === "live_meeting_transcript");
   const tainted =
+    meeting ||
     !!input.tainted ||
     !!calendar?.tainted ||
     !!input.sources?.some(
@@ -92,6 +99,9 @@ export function evaluatePolicy(input: PolicyEvaluation) {
     matches(policy.deny) ||
     (policy.allow !== null && !matches(policy.allow)) ||
     (writes && (policy.readOnly || tainted)) ||
+    (tainted && (action === "personal_memory" || (input.group && action === "list_secrets"))) ||
+    (meeting &&
+      (input.connector || (!isMeetingRead(action) && action !== "read" && action !== "send"))) ||
     (input.group && action === "personal_memory")
   )
     decision = "deny";

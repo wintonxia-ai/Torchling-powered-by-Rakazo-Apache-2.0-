@@ -14,12 +14,14 @@ import {
   TabsTrigger,
 } from "@rakazo/ui-web";
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, Video } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useId, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
+import { useLiveMeetingsEnabled } from "../live-meetings/client";
+import { PreJoinDialog } from "../live-meetings/PreJoinDialog";
 import { useExternalLayer } from "../torchlink/external-layer";
 import type { CalendarEvent } from "./content";
 import { fetchCalendarDetail, fetchCalendarEvents } from "./content";
@@ -324,6 +326,8 @@ export function CalendarSection({
     return plusDays(today, 0);
   });
   const [period, setPeriod] = useState<Period>("month");
+  const liveMeetingsEnabled = useLiveMeetingsEnabled(spaceId);
+  const [liveDialog, setLiveDialog] = useState<"create" | "join" | null>(null);
   useEffect(() => {
     if (!dateParam || !/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) return;
     const [year, month, day] = dateParam.split("-").map(Number);
@@ -660,10 +664,28 @@ export function CalendarSection({
             <SectionHeading as="h2" variant="title" aria-label="日程月份" className="ms-2">
               {monthTitle(y, m)}
             </SectionHeading>
+            {liveMeetingsEnabled && (
+              <>
+                <Button size="sm" onClick={() => setLiveDialog("create")}>
+                  <Video className="size-4" />
+                  立即开会
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setLiveDialog("join")}>
+                  加入会议
+                </Button>
+              </>
+            )}
             {(readable || tutorial) && (
               <span className="ms-auto text-label text-muted-foreground">{writeNote}</span>
             )}
           </div>
+          {liveDialog && (
+            <PreJoinDialog
+              spaceId={spaceId}
+              mode={liveDialog}
+              onClose={() => setLiveDialog(null)}
+            />
+          )}
           {!readable ? null : events.data?.kind === "unavailable" ? (
             <ReadUnavailable
               label={external.connected ? "个人日历" : "日程"}

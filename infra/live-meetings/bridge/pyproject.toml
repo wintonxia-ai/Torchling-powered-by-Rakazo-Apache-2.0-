@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "torchling-live-meeting-bridge"
+version = "1.0.0"
+description = "Room-scoped LiveKit media agent"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = [
+    "livekit==1.4.0",
+    "numpy==2.3.5",
+    "onnxruntime==1.32.0",
+    "tornado==6.6.2",
+    "unicodedataplus==16.0.0.post1",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

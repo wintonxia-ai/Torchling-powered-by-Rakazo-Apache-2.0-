@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Notice } from "../../../components/Notice";
 import { useSave } from "../../../lib/query/query";
+import { useLiveMeetingsEnabled } from "../live-meetings/client";
+import { PreJoinDialog } from "../live-meetings/PreJoinDialog";
 import type { Listing } from "../meetings/client";
 import { center, request } from "../meetings/client";
 import type { Scope } from "./EventGrid";
@@ -27,6 +29,8 @@ export function EventEditor({
   const [range, setRange] = useState("single");
   const [showMeetings, show] = useState(false),
     [confirm, set] = useState(false);
+  const liveMeetingsEnabled = useLiveMeetingsEnabled(scope.spaceId);
+  const [liveOpen, setLiveOpen] = useState(false);
   const meetings = useQuery({
     queryKey: [...key(scope), "meetings"],
     enabled: showMeetings && event.own,
@@ -215,6 +219,25 @@ export function EventEditor({
       )}
       {range === "single" && !event.tainted && (
         <>
+          {liveMeetingsEnabled && (
+            <div className="space-y-2 rounded-lg border p-3">
+              <p className="font-medium">附带在线会议</p>
+              <p className="text-body-sm text-muted-foreground">
+                实时音视频，一键入会。与 AI 评审会分开创建。
+              </p>
+              <Button variant="outline" onClick={() => setLiveOpen(true)}>
+                为此时段准备在线会议
+              </Button>
+              {liveOpen && (
+                <PreJoinDialog
+                  spaceId={scope.spaceId}
+                  calendarEventId={event.id}
+                  mode="create"
+                  onClose={() => setLiveOpen(false)}
+                />
+              )}
+            </div>
+          )}
           {event.meetingId ? (
             <a
               href={
@@ -225,11 +248,11 @@ export function EventEditor({
                 new URLSearchParams({ spaceId: scope.spaceId })
               }
             >
-              查看关联会议
+              查看关联 AI 评审会
             </a>
           ) : (
             <details onToggle={(e) => show(e.currentTarget.open)}>
-              <summary>关联我的会议</summary>
+              <summary>关联 AI 评审会（书面圆桌）</summary>
               {meetings.data?.items
                 .filter((m) => m.host_user_id === scope.uid)
                 .map((m) => (
@@ -247,7 +270,7 @@ export function EventEditor({
                 className="block underline"
                 href={center + "?" + new URLSearchParams({ spaceId: scope.spaceId })}
               >
-                会议与决议
+                决议与评审
               </a>
             </details>
           )}

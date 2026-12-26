@@ -120,6 +120,19 @@
       "harnessSha256": "65dc79e6b74765eb2bef786da324a75dd5147273a3227ddf4acda4d8b4e1748b"
     },
     {
+      "canonicalId": "builtin:office:live-meeting",
+      "scope": "L0",
+      "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",
+      "license": "Apache-2.0",
+      "revision": "1",
+      "sourceSha256": "f9326dab4d1b35a80769997582efb58a50811e0a25e23250541f089844a4546c",
+      "runtime_capability": "prompt-only",
+      "slot_family": "live-meeting",
+      "priority": 3,
+      "cloudSha256": "fae8b14cb232f443fc2f59f96dba040af91977000e70d8ba1c3c9d2d07294e4b",
+      "harnessSha256": "fae8b14cb232f443fc2f59f96dba040af91977000e70d8ba1c3c9d2d07294e4b"
+    },
+    {
       "canonicalId": "builtin:office:meeting-minutes",
       "scope": "L0",
       "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",

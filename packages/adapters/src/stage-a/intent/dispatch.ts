@@ -1,4 +1,5 @@
 import type { AdapterContext, AgentRunRequest, AgentRuntimeEvent } from "@rakazo/adapter-kit";
+import { LIVE_MEETING_SKILL_ID } from "@rakazo/contracts/live-meetings";
 import type {
   A1Ports,
   A2Ports,
@@ -36,6 +37,9 @@ import {
   isReadOnlySpaceTool,
   readOnlyStorageNames,
 } from "../../storage/storage.tool-definition.js";
+import { meetingReadArgs } from "../access/dispatch-guard.js";
+import { systemSlot } from "../access/position.prompt.js";
+import { isMeetingRead } from "../composition/effective-policy.js";
 import type { PaidTools } from "../composition/paid-tools.js";
 import type { EvolutionGate } from "../evolution/evolution-tools.js";
 import { directEvolution } from "../evolution/evolution-tools.js";
@@ -46,6 +50,7 @@ import { creatorSlash, loadStepSkills, skillReadResult } from "./skill-read.js";
 import { skillReadTool } from "./skill-read.tool-definition.js";
 
 type Binding = {
+  meetingDiskId?: string;
   paid?: PaidTools;
   evolution?: EvolutionGate;
   inference?: (
@@ -141,6 +146,39 @@ export async function* dispatch(
       throw Error("执行上下文与持有人不符");
     if (!ctx.permission.allowed || Date.parse(ctx.permission.validUntil) <= Date.now())
       throw Error("执行权限已撤回");
+    const liveMeeting = ctx.scope.channel === "live_meeting";
+    if (liveMeeting) {
+      const skill = ctx.skills[0];
+      if (
+        !skill ||
+        skill.id !== LIVE_MEETING_SKILL_ID ||
+        ctx.skills.length !== 1 ||
+        binding.required.length !== 1 ||
+        !sameRef(skill, binding.required[0]!) ||
+        binding.named ||
+        scope.order ||
+        scope.peerMessage ||
+        scope.skillCase ||
+        scope.discussion ||
+        scope.publicConversation ||
+        hasTurnImageInput(request)
+      )
+        throw Error("在线会议回合或技能无效");
+      // Project from scratch: no checkpoint, model-switch callbacks, personal prompt or prior turns.
+      request = {
+        botId: request.botId,
+        threadId: request.threadId,
+        runId: request.runId,
+        model: request.model,
+        instructions: "",
+        prompt: request.prompt,
+        history: [],
+        tools: request.tools.filter(
+          (t) => binding.meetingDiskId && isMeetingRead(t.name) && isReadOnlySpaceTool(t),
+        ),
+        executeTool: request.executeTool,
+      };
+    }
     const expectedSlashGuide =
       slashSkillId === enterpriseNormDesignerGuide.skill
         ? enterpriseNormDesignerGuide
@@ -208,7 +246,9 @@ export async function* dispatch(
             t.name !== "cross_org_workflow_start",
         );
     const evolution =
-      directEvolution(scope, ctx.scope.channel) && !manual ? binding.evolution : undefined;
+      !liveMeeting && directEvolution(scope, ctx.scope.channel) && !manual
+        ? binding.evolution
+        : undefined;
     const discussion = ctx.scope.channel === "group";
     if (
       scope.discussion &&
@@ -280,16 +320,17 @@ export async function* dispatch(
       }
       return initial?.(name, args, ...rest);
     };
-    const paid = noTools || supervision || isWorkOrder ? undefined : binding.paid;
+    const paid = noTools || liveMeeting || supervision || isWorkOrder ? undefined : binding.paid;
     if (paid?.computer) allowedTools.push(paid.enter);
-    const supervisionTools = supervision ? allowedTools.filter((t) => isReadOnlySpaceTool(t)) : [];
+    const restricted = supervision || liveMeeting;
+    const restrictedTools = restricted ? allowedTools.filter((t) => isReadOnlySpaceTool(t)) : [];
     const secured: AgentRunRequest = {
       ...request,
       model,
       tools: noTools
         ? []
-        : supervision
-          ? supervisionTools
+        : restricted
+          ? restrictedTools
           : selected.skills.length && selected.scope.channel === "native"
             ? [...allowedTools.filter((t) => t.name !== "skill_read"), skillReadTool]
             : allowedTools,
@@ -298,16 +339,22 @@ export async function* dispatch(
           ? `${scope.peerMessage.text}\n\n${bridgedBlock}`
           : scope.peerMessage.text
         : request.prompt,
-      history: discussion || isWorkOrder || scope.peerMessage ? [] : request.history,
+      history: liveMeeting || discussion || isWorkOrder || scope.peerMessage ? [] : request.history,
       fallbackModels: [],
       resolveFallbackModel: undefined,
       searchTools: undefined,
       executeTool: noTools
         ? undefined
-        : supervision
-          ? supervisionTools.length && initial
+        : restricted
+          ? restrictedTools.length && initial
             ? async (name, args, ...rest) => {
                 await live();
+                if (liveMeeting)
+                  return initial(
+                    name,
+                    meetingReadArgs(name, args, binding.meetingDiskId).args,
+                    ...rest,
+                  );
                 if (!readOnlyStorageNames.has(name)) throw Error("督导通道禁用工具");
                 return initial(name, args, ...rest);
               }
@@ -326,13 +373,19 @@ export async function* dispatch(
           binding.named ? [...binding.required, binding.named] : binding.required,
         );
         if (noTools && toolNames.length) throw Error("该场景禁止工具");
+        if (liveMeeting && toolNames.some((name) => !isMeetingRead(name)))
+          throw Error("在线会议工具未授权");
         if (supervision && toolNames.some((name) => !readOnlyStorageNames.has(name)))
           throw Error("督导通道禁用工具");
         if (toolNames.some((name) => !step.tools.some((t) => t.name === name)))
           throw Error("工具未获授权");
         const [platform, identity, position, task, , memory, history, latest] = layers;
         const crossBot =
-          discussion || isWorkOrder || scope.peerMessage || ctx.scope.channel === "consult";
+          liveMeeting ||
+          discussion ||
+          isWorkOrder ||
+          scope.peerMessage ||
+          ctx.scope.channel === "consult";
         if (
           selected.position &&
           JSON.stringify(position?.[4]) !== JSON.stringify(selected.position.six[4])
@@ -371,6 +424,7 @@ export async function* dispatch(
           payload.tools.some((t) => !toolNames.includes(t.name))
         )
           throw Error("工具白名单已变化");
+        const meetingSystem = liveMeeting ? systemSlot(activeCtx, payload) : undefined;
         const gate = await installed.ports.verifyOutbound(activeCtx, payload, signal);
         if ("code" in gate || !PermissionFourLayerCheckSchema.parse(gate).allowed)
           throw Error(gate.reason);
@@ -387,7 +441,15 @@ export async function* dispatch(
           outbound.tools.length !== payload.tools.length ||
           outbound.tools.some((t) => !toolNames.includes(t.name)) ||
           (noTools && outbound.tools.length) ||
-          (supervision && outbound.tools.some((t) => !isReadOnlySpaceTool(t)))
+          (liveMeeting &&
+            (outbound.instructions !== meetingSystem ||
+              outbound.history.length ||
+              outbound.turnCheckpoint ||
+              outbound.resumeFromCheckpoint ||
+              hasTurnImageInput(outbound) ||
+              outbound.executeTool !== secured.executeTool ||
+              outbound.tools.some((t) => !isMeetingRead(t.name)))) ||
+          (restricted && outbound.tools.some((t) => !isReadOnlySpaceTool(t)))
         )
           throw Error("发送模型或工具发生变化");
         const hold = RefSchema.parse(await binding.reserve(selected, signal));
@@ -466,7 +528,7 @@ export async function* dispatch(
           : invoke();
       },
     };
-    if (noTools || supervision || isWorkOrder) {
+    if (noTools || restricted || isWorkOrder) {
       yield* runtime.run(secured, context);
       return;
     }

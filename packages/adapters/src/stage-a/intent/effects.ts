@@ -10,6 +10,7 @@ import {
   UntrustedFragmentSchema,
   UtcSchema,
 } from "@rakazo/contracts/stage-a";
+import { isMeetingRead } from "../composition/effective-policy.js";
 import { digest, reference } from "./digest.js";
 
 type Source = "file" | "parsedFile" | "mail" | "web" | "tool";
@@ -49,6 +50,12 @@ export type Policy = {
 };
 export function classifyEffect(args: Arguments, policy: Policy) {
   ScopeSchema.parse(args.scope);
+  if (
+    args.scope.channel === "live_meeting" &&
+    !isMeetingRead(args.action) &&
+    !["read", "send"].includes(args.action)
+  )
+    throw Error("在线会议禁止此动作");
   UtcSchema.parse(args.expiresAt);
   RefSchema.parse(policy.ref);
   IdSchema.parse(args.actor);
@@ -102,6 +109,7 @@ export function classifyEffect(args: Arguments, policy: Policy) {
         "space_list",
         "space_read",
       ].includes(action)) ||
+      (args.scope.channel === "live_meeting" && isMeetingRead(action)) ||
       (args.scope.channel === "supervision" && ["space_list", "space_read"].includes(action)));
   if (
     (!funded && !reversible) ||

@@ -3,6 +3,10 @@ import { ChevronRight, MessagesSquare } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { ConfirmIdentityDialog } from "../../../components/account/ConfirmIdentityDialog";
+import {
+  HistoryLiveMeetingsTab,
+  MeetingSourceBadge,
+} from "../live-meetings/HistoryLiveMeetingsTab";
 import { listWorkDecisions } from "../tasks/decisions/decisions-api";
 import type { WorkDecisionRecord } from "../tasks/decisions/types";
 import { WorkDecisionDrawer } from "../tasks/decisions/WorkDecisionDrawer";
@@ -147,7 +151,9 @@ export function AiMeetingCenter(scope: Scope) {
     query = `?${params.toString()}`;
   const scroll = useRef<HTMLDivElement>(null),
     offset = useRef(0);
-  const ledger = params.get("tab") === "decisions";
+  const tab = params.get("tab") ?? "review";
+  const ledger = tab === "decisions";
+  const liveHistory = tab === "live";
   const filters = new URLSearchParams(params);
   for (const key of [...filters.keys()])
     if (!["q", "spaceId", "templateKind", "cursor", "view"].includes(key)) filters.delete(key);
@@ -174,7 +180,7 @@ export function AiMeetingCenter(scope: Scope) {
     >
       <div className="mx-auto max-w-5xl space-y-6 p-4 sm:p-6">
         <header className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-heading2 font-semibold">会议与决议</h1>
+          <h1 className="text-heading2 font-semibold">决议与评审</h1>
           <div className="flex items-center gap-2">
             <Button variant="outline" onClick={() => void q.refetch()}>
               刷新
@@ -202,12 +208,18 @@ export function AiMeetingCenter(scope: Scope) {
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2">
-          {["会议列表", "决议台账"].map((label, i) => (
+          {(
+            [
+              ["decisions", "决议台账"],
+              ["review", "AI 评审会"],
+              ["live", "历史在线会议"],
+            ] as const
+          ).map(([id, label]) => (
             <Button
-              key={label}
-              aria-pressed={ledger === !!i}
-              variant={ledger === !!i ? "secondary" : "ghost"}
-              onClick={() => change("tab", i ? "decisions" : "")}
+              key={id}
+              aria-pressed={tab === id}
+              variant={tab === id ? "secondary" : "ghost"}
+              onClick={() => change("tab", id === "review" ? "" : id)}
             >
               {label}
             </Button>
@@ -228,7 +240,9 @@ export function AiMeetingCenter(scope: Scope) {
             onChange={(e) => change("q", e.target.value)}
           />
         </div>
-        {q.isError ? (
+        {liveHistory ? (
+          <HistoryLiveMeetingsTab spaceId={scope.space} />
+        ) : q.isError ? (
           <p role="alert">会议暂不可用，请核对当前空间或刷新。</p>
         ) : q.isPending ? (
           <p>正在读取会议…</p>
@@ -253,9 +267,10 @@ export function AiMeetingCenter(scope: Scope) {
                 >
                   <div className="min-w-0 flex-1">
                     <h2 className="font-semibold">{m.title}</h2>
-                    <p className="mt-1 text-muted-foreground">
-                      {titles[m.template_kind]} · 第 {m.current_round}/{m.max_rounds} 轮
-                      {m.version_stale ? " · 文档已更新" : ""}
+                    <p className="mt-1 flex flex-wrap items-center gap-2 text-muted-foreground">
+                      <MeetingSourceBadge source="review" />
+                      AI 评审会 · 书面圆桌 · {titles[m.template_kind]} · 第 {m.current_round}/
+                      {m.max_rounds} 轮{m.version_stale ? " · 文档已更新" : ""}
                     </p>
                   </div>
                   <span>{status[m.status]}</span>

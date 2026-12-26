@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+# Include in the existing HTTPS server. Keep /twirp, /metrics, /rooms and
+# the signed API proxy private. Do not log query strings containing tokens.
+location ~ ^/rtc(?:/|$) {
+    access_log off;
+    proxy_pass http://127.0.0.1:7880;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+}
+
+# Optional nginx stream context at the top level (ssl_preread module).
+# Move the HTTPS listener to 127.0.0.1:8443. Use two DNS names and valid
+# certificates. TLS passes through unchanged to the built-in TURN server.
+# For firewalls allowing only 443, advertise turn.tls_port 443 and replace
+# the Compose TURN mapping with 127.0.0.1:5349:443/tcp. Verify the ICE URI
+# includes :443 and test a relay-only client. Do not terminate TURN in HTTP.
+#
+# stream {
+#     map $ssl_preread_server_name $meeting_backend {
+#         turn.example.org 127.0.0.1:5349;
+#         default          127.0.0.1:8443;
+#     }
+#     server {
+#         listen 443;
+#         ssl_preread on;
+#         proxy_pass $meeting_backend;
+#         proxy_timeout 3600s;
+#     }
+# }
+#
+# Caddy alternative inside the TLS site (WebSocket upgrade is automatic).
+# @live_rtc path /rtc /rtc/*
+# reverse_proxy @live_rtc 127.0.0.1:7880 {
+#     flush_interval -1
+#     transport http {
+#         versions 1.1
+#         read_timeout 3600s
+#         write_timeout 3600s
+#     }
+# }
+#
+# Operations
+# 1. Provision separate SFU and bridge credentials outside source control.
+#    Use a random key of at least 32 bytes in meeting_hmac, readable only
+#    by UID 10001. Never share an application environment file. Only the
+#    API signs room-scoped bridge JWTs with subscribe and audio publish grants.
+# 2. Prepare wheels and weights per Dockerfile. Verify checksums in a trusted
+#    build environment. Export the images with docker save, import with docker
+#    load and validate docker compose -f docker-compose.live-meetings.yml config.
+#    Run ONE bridge process. Keep its network restricted to the API and SFU.
+# 3. Set rtc.node_ip to a reachable IP with hairpin NAT for local peers when
+#    necessary. Permit 443/tcp, 5349/tcp, 7881/tcp and 50000-50100/udp.
+#    Block non-loopback access to 7880 and 7890. Check nginx -t before reload.
+# 4. Synchronize both clocks. Sign internal requests including GET /metrics
+#    with the raw-body digest, Unix seconds and a new nonce per attempt.
+#    GET /healthz is local. Check stt_worker_count == 1 per active room and
+#    active_speaking_bots <= 1. Exercise interruptions and TURN without UDP.
+#    Drain rooms before key rotation or restart. A fresh process has no
+#    nonce, sequence or fencing history. Never replay previous room commands.
+# 5. To roll back, stop new attaches in the API, close active rooms, remove
+#    this route and stop only the two meeting services. Preserve credentials
+#    and the previous verified images for recovery. No recording service.

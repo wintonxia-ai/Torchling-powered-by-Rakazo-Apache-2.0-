@@ -20,6 +20,8 @@ import {
   Timestamp,
   useConversationPanel,
 } from "../ConversationPanel";
+import { parseLiveMeetingCard, useLiveMeetingsEnabled } from "../live-meetings/client";
+import { GroupLiveMeetingButton, GroupMeetingCard } from "../live-meetings/GroupMeetingCard";
 import type { GroupLink, WorkCardRef } from "../tasks/types";
 import { DynamicWorkCard, taskUrl } from "../tasks/wave5/DynamicWorkCard";
 import {
@@ -80,6 +82,7 @@ export function GroupsPane({
   const [mentions, setMentions] = useState<Mention[]>([]);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const liveMeetingsEnabled = useLiveMeetingsEnabled(spaceId);
 
   useLiveRefresh(() => listQuery.isEnabled && listQuery.refetch({ cancelRefetch: false }));
   const listQuery = useQuery({
@@ -507,6 +510,12 @@ export function GroupsPane({
                   撤回后，群成员将无法查看原文，引用也会失效。
                 </p>
               </TorchlingModal>
+              {liveMeetingsEnabled && detail.group.active && !detailQuery.isError && (
+                <GroupLiveMeetingButton
+                  spaceId={effectiveSpaceId || spaceId}
+                  groupId={activeGroupId}
+                />
+              )}
               {detail.group.active && !detailQuery.isError && (
                 <Button
                   size="sm"
@@ -802,6 +811,7 @@ function MessageRow({
   canConvert: boolean;
   highlighted: boolean;
 }) {
+  const meetingCard = String(msg.author.kind) === "system" ? parseLiveMeetingCard(msg.body) : null;
   return (
     <div
       id={`msg-${msg.messageId}`}
@@ -837,6 +847,8 @@ function MessageRow({
               encodeURIComponent(msg.messageId)
             }
           />
+        ) : meetingCard ? (
+          <GroupMeetingCard card={meetingCard} spaceId={spaceId} />
         ) : (
           <p className={bubble(msg.mine)}>{msg.body}</p>
         )}

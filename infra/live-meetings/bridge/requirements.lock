@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Complete runtime closure. See Dockerfile for the offline wheelhouse and MIT
+# Silero weights (data only). Install only from the vetted offline wheelhouse.
+# Native builds of livekit and numpy require the checks in Dockerfile.
+aiofiles==25.1.0
+flatbuffers==26.12.11
+livekit==1.4.0
+numpy==2.3.5
+onnxruntime==1.32.0
+packaging==26.4
+protobuf==7.37.1
+tornado==6.6.2
+types-protobuf==7.37.0.20261223
+unicodedataplus==16.0.0.post1

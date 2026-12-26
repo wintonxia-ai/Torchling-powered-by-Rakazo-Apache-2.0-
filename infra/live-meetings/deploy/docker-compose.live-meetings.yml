@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: Apache-2.0
+# Optional Linux overlay. Load both images before deploying offline.
+# Attach only the trusted API service to meeting-control. Configure its
+# bridge endpoint as http://live-meeting-bridge:7890 and share the HMAC key.
+# Host-native API deployments can use the two loopback publications instead.
+services:
+  livekit:
+    image: livekit/livekit-server:v1.14.1
+    pull_policy: never
+    restart: unless-stopped
+    command: ["--config", "/etc/livekit/livekit.yaml"]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./livekit.yaml:/etc/livekit/livekit.yaml:ro
+      - ./keys.yaml:/etc/livekit/keys.yaml:ro
+      - ./tls:/etc/livekit/tls:ro
+    ports:
+      - "127.0.0.1:7880:7880/tcp"
+      - "7881:7881/tcp"
+      - "5349:5349/tcp"
+      - "50000-50100:50000-50100/udp"
+    networks: [meeting-media, meeting-control]
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+
+  live-meeting-bridge:
+    image: torchling-live-meeting-bridge:1.0.0
+    pull_policy: never
+    restart: unless-stopped
+    depends_on: [livekit]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    user: "10001:10001"
+    environment:
+      LIVEKIT_URL: ws://livekit:7880
+      TORCHLING_API_BASE_URL: ${TORCHLING_API_BASE_URL:?set the internal API origin}
+      LIVE_MEETING_BRIDGE_SECRET_FILE: /run/secrets/meeting_hmac
+      BRIDGE_LISTEN_HOST: 0.0.0.0
+      MAX_ACTIVE_ROOMS: "2"
+      STT_QUEUE_MAXSIZE: "16"
+    secrets: [meeting_hmac]
+    ports: ["127.0.0.1:7890:7890/tcp"]
+    networks: [meeting-control, meeting-media]
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: 1.5
+    pids_limit: 128
+    oom_score_adj: 500
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,urllib.request as u; assert json.load(u.urlopen('http://127.0.0.1:7890/healthz',timeout=2))['status']=='ok'"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+networks:
+  meeting-control:
+    internal: true
+  meeting-media: {}  # ICE route to the SFU only. Enforce outbound ACLs on the host.
+secrets:
+  meeting_hmac:
+    file: ./meeting_hmac

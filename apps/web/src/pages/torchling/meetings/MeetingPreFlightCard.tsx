@@ -55,7 +55,7 @@ export function MeetingPreFlightCard({
   if (anchor.thread === "meeting-center")
     return (
       <>
-        <Button onClick={() => setOpen(true)}>发起 AI 会议</Button>
+        <Button onClick={() => setOpen(true)}>发起 AI 评审会</Button>
         {open && <Planner scope={scope} anchor={anchor} done={() => setOpen(false)} />}
       </>
     );
@@ -74,7 +74,7 @@ export function MeetingPreFlightCard({
           </>
         )}
         <Button size="sm" variant="ghost" className="ms-auto" onClick={() => setOpen(!open)}>
-          发起 AI 会议
+          发起 AI 评审会
         </Button>
       </div>
       {meeting?.status === "running" && (
@@ -153,7 +153,7 @@ function Planner({ scope, anchor, done }: { scope: Scope; anchor: Anchor; done: 
   };
   return (
     <TorchlingModal
-      title="发起 AI 会议"
+      title="发起 AI 评审会"
       onClose={done}
       busy={busy}
       footer={
@@ -221,6 +221,7 @@ function Planner({ scope, anchor, done }: { scope: Scope; anchor: Anchor; done: 
       }
     >
       <FieldGroup className="shrink-0 gap-4">
+        <p className="text-body-sm text-muted-foreground">多助手书面圆桌，无实时音视频</p>
         <Field>
           <FieldLabel>议题</FieldLabel>
           <Input

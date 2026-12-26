@@ -5,12 +5,13 @@ import { BotAvatar, Button, GroupAvatar } from "@rakazo/ui-web";
 import {
   ChevronRight,
   ClipboardCheck,
+  ExternalLink,
   Menu,
   MessageSquarePlus,
+  MessagesSquare,
   MoreHorizontal,
   Phone,
   Repeat,
-  Video,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import {
@@ -405,15 +406,19 @@ function MeetingsControl({ botId }: { botId: string }) {
   }, [returningToCalendar, searchParams, setSearchParams]);
   return (
     <>
-      <IconTooltip label={t`Meetings`}>
+      <IconTooltip label={t`外派参会助手`}>
         <Button
           variant="floating"
           size="icon-lg"
-          aria-label={t`Meetings`}
+          aria-label={t`外派参会助手`}
+          title={t`外派参会助手 / External Meeting Bot`}
           onClick={() => setView("meetings")}
           className="app-no-drag size-8 shrink-0 sm:size-10"
         >
-          <Video strokeWidth={1.75} className="size-4.5" />
+          <span className="relative inline-flex">
+            <MessagesSquare strokeWidth={1.75} className="size-4.5" />
+            <ExternalLink strokeWidth={1.75} className="absolute -end-1 -top-1 size-2.5" />
+          </span>
         </Button>
       </IconTooltip>
       {view !== "closed" ? (

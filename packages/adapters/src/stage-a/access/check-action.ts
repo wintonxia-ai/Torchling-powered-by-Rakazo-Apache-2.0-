@@ -116,6 +116,12 @@ function confirm(c: AccessSubject, f: PolicyFacts, e: Effect, now: number): Gate
     c.scope.channel === "native"
       ? target.calendar
       : undefined;
+  const meeting = c.scope.channel === "live_meeting";
+  if (
+    meeting &&
+    (f.space !== "public" || !f.member || f.terminal || f.object.spaceId !== c.scope.spaceId)
+  )
+    return deny("在线会议授权范围无效");
   const { decision } = evaluatePolicy({
     calendar,
     action: e.action,
@@ -137,8 +143,9 @@ function confirm(c: AccessSubject, f: PolicyFacts, e: Effect, now: number): Gate
         "request_takeover",
       ].includes(e.action),
     actorId: c.scope.userId,
-    group: c.scope.channel === "group",
-    tainted: f.tainted,
+    group: meeting || c.scope.channel === "group",
+    tainted: meeting || f.tainted,
+    sources: meeting ? [{ source: "live_meeting_transcript", tainted: true }] : undefined,
     now,
   });
   if (decision === "deny") return deny("有效策略拒绝");

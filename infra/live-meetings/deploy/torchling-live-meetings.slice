@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Torchling live meeting media bridge resource limits
+
+[Slice]
+MemoryAccounting=yes
+CPUAccounting=yes
+TasksAccounting=yes
+MemoryMax=1.5G
+MemorySwapMax=0
+CPUQuota=150%
+TasksMax=128
+
+# Alternative to Compose. Install this file in /etc/systemd/system.
+# Each block below belongs to a separate file. Remove the leading "# ".
+# Use dedicated unprivileged users and a root-managed working directory.
+# Provision TLS files and keys.yaml for the SFU user only. Keep the SFU
+# outside this slice so the bridge has an independent budget.
+#
+# torchling-livekit.service.example
+# [Unit]
+# Description=Torchling LiveKit SFU
+# After=network-online.target
+# [Service]
+# User=livekit
+# ExecStart=/usr/local/bin/livekit-server --config /etc/livekit/livekit.yaml --bind 127.0.0.1
+# MemoryMax=512M
+# MemorySwapMax=0
+# CPUQuota=100%
+# TasksMax=128
+# Restart=on-failure
+# NoNewPrivileges=true
+# ProtectSystem=strict
+# [Install]
+# WantedBy=multi-user.target
+#
+# torchling-media-bridge.service.example
+# [Unit]
+# Description=Torchling LiveKit media bridge
+# After=torchling-livekit.service
+# Requires=torchling-livekit.service
+# [Service]
+# User=meeting-bridge
+# Slice=torchling-live-meetings.slice
+# WorkingDirectory=/opt/bridge
+# EnvironmentFile=/etc/meeting/bridge.env
+# LoadCredential=meeting_hmac:/etc/meeting/meeting_hmac
+# Environment=LIVE_MEETING_BRIDGE_SECRET_FILE=%d/meeting_hmac
+# Environment=PYTHONDONTWRITEBYTECODE=1
+# ExecStart=/opt/bridge/venv/bin/python -m bridge.server
+# OOMScoreAdjust=500
+# Restart=on-failure
+# NoNewPrivileges=true
+# ProtectSystem=strict
+# ProtectHome=true
+# PrivateTmp=true
+# [Install]
+# WantedBy=multi-user.target
+#
+# Install the checked wheelhouse and copy src/bridge and the verified model
+# to /opt/bridge. The environment file contains only LIVEKIT_URL,
+# TORCHLING_API_BASE_URL, MAX_ACTIVE_ROOMS=2 and STT_QUEUE_MAXSIZE=16.
+# Verify both units with systemd-analyze verify before daemon-reload.
+# Confirm limits with systemctl show torchling-live-meetings.slice.
