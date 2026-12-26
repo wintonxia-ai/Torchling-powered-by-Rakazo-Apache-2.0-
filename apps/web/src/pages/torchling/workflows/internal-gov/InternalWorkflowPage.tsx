@@ -16,7 +16,11 @@ import { primaryFlow, Score, useSummary } from "./index";
 import { Content, useDetails } from "./WorkflowDetails";
 
 type Scope = { spaceId: string; teamId: string };
-export function InternalWorkflowPage({ teamId, spaceId }: Scope) {
+export function InternalWorkflowPage({
+  teamId,
+  spaceId,
+  embedded = false,
+}: Scope & { embedded?: boolean }) {
   const { state } = useLocation();
   const back =
     typeof state?.workbench === "string" &&
@@ -30,17 +34,19 @@ export function InternalWorkflowPage({ teamId, spaceId }: Scope) {
       className="mx-auto w-full max-w-6xl space-y-6 px-5 py-6 text-foreground sm:px-8"
       data-testid="internal-workflow-page"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <SectionHeading variant="heading">内部工作流</SectionHeading>
-        <Link
-          className="flex items-center gap-1.5 text-body-sm text-muted-foreground hover:text-foreground"
-          to={back}
-          replace
-        >
-          <ArrowLeft className="size-4" aria-hidden />
-          返回工作台
-        </Link>
-      </div>
+      {!embedded && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <SectionHeading variant="heading">内部工作流</SectionHeading>
+          <Link
+            className="flex items-center gap-1.5 text-body-sm text-muted-foreground hover:text-foreground"
+            to={back}
+            replace
+          >
+            <ArrowLeft className="size-4" aria-hidden />
+            返回工作台
+          </Link>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         {["流程概览", "治理提案与审计记录"].map((label, i) => (
           <Button

@@ -13,6 +13,7 @@ import {
   useStoreApi,
 } from "@xyflow/react";
 import { useMemo, useRef, useState } from "react";
+import { Link, useInRouterContext } from "react-router-dom";
 import { useEventListener } from "../../../../../lib/use-event-listener";
 import type { Point } from "../layout";
 import { diagnoseConnection, fitMinZoom, xyCardHeight, xyCardWidth } from "../layout";
@@ -38,6 +39,7 @@ const messages: Record<ConnectionBlockReason, string> = {
 };
 
 function Editor(props: FlowCanvasXYProps) {
+  const routed = useInRouterContext();
   const { graph, inspect, closeInspector, openInternalWorkflow } = props;
   const editable = isSubgraph(graph) ? undefined : props.editable;
   const view = useRef<HTMLElement>(null);
@@ -320,9 +322,19 @@ function Editor(props: FlowCanvasXYProps) {
               >
                 组织内部工作流
               </Button>
-              <a href="/w/org/ai-orgs" className="underline" data-testid="cross-org-goto-ai-orgs">
-                查看 AI 组织
-              </a>
+              {routed ? (
+                <Link
+                  to="/w/org/ai-orgs"
+                  className="underline"
+                  data-testid="cross-org-goto-ai-orgs"
+                >
+                  查看 AI 组织
+                </Link>
+              ) : (
+                <a href="/w/org/ai-orgs" className="underline" data-testid="cross-org-goto-ai-orgs">
+                  查看 AI 组织
+                </a>
+              )}
             </>
           )}
           <Button variant="ghost" size="sm" onClick={cancelLink}>

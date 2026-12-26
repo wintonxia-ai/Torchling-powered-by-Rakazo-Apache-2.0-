@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { deferred, flush } from "@rakazo/core/test-async";
 import { act } from "react";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryUserProvider } from "../../../../lib/query/query";
 import { createQueryRoot } from "../../../../lib/query/query-root.test-support";
 import { CrossOrgWorkflowStudio } from "./CrossOrgWorkflowStudio";
 import {
+  arrangeXY,
   autoLayout,
   canConnect,
   fitZoom,
@@ -16,6 +18,7 @@ import {
 } from "./layout";
 import type { Graph } from "./schemas";
 import { centerSchema, commandSchema, decodeCenter, exampleSchema } from "./schemas";
+import { key, setupGeometry } from "./xyflow/xyflow.test-support";
 
 // V1.4 §5.3. One complete JSON value per example. No dependency on a local checkout of the specification.
 const samples: unknown[] = [
@@ -70,13 +73,18 @@ const find = (name: string) =>
   buttons()
     .reverse()
     .find((b) => b.getAttribute("aria-label") === name || b.textContent?.trim() === name);
-async function click(name: string) {
-  const el = find(name);
-  expect(el, name).toBeDefined();
+async function click(name: string | HTMLElement) {
+  const el = typeof name === "string" ? find(name) : name;
+  expect(el, typeof name === "string" ? name : "control").toBeTruthy();
   await act(async () => {
     el?.click();
     await flush();
   });
+}
+async function choose(name: string, option: string) {
+  await click(document.querySelector<HTMLElement>(`[aria-label="${name}"]`)!);
+  const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+  await click(options.find((el) => el.textContent?.includes(option))!);
 }
 async function input(name: string, value: string) {
   const field = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
@@ -89,18 +97,20 @@ async function input(name: string, value: string) {
     await flush();
   });
 }
-async function render(next: { orgId: string; userId: string | null; spaceId: string } = identity) {
+async function render(
+  next: { orgId: string; userId: string | null; spaceId: string } = identity,
+  routed = false,
+) {
+  const page = <CrossOrgWorkflowStudio {...next} />;
   await act(async () => {
     root.render(
       <QueryUserProvider value={next.userId}>
-        <CrossOrgWorkflowStudio {...next} />
+        {routed ? <MemoryRouter>{page}</MemoryRouter> : page}
       </QueryUserProvider>,
     );
     await flush();
   });
-  await act(async () => {
-    await flush();
-  });
+  await act(flush);
 }
 async function mount(value: unknown) {
   api.mockImplementation(async () => Response.json(value));
@@ -108,9 +118,7 @@ async function mount(value: unknown) {
 }
 async function ready(value: string) {
   await vi.waitFor(async () => {
-    await act(async () => {
-      await flush();
-    });
+    await act(flush);
     expect(text()).toContain(value);
   });
 }
@@ -124,21 +132,13 @@ function clean() {
   );
 }
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  setupGeometry();
   vi.stubGlobal("fetch", api.mockReset());
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }));
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  );
   host = document.createElement("div");
   document.body.append(host);
   root = createQueryRoot(host);
@@ -150,6 +150,7 @@ afterEach(async () => {
   });
   root.queryClient.clear();
   host.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 it.each(samples.map((fixture, i) => ({ fixture, number: i + 1 })))(
@@ -169,7 +170,7 @@ it("only sends positions and the two revisions when organizing the canvas", asyn
     flowId: first.id,
     authVersion: 1,
     layoutRevision: 1,
-    layout: g.nodes.map(({ nodeId, x, y }) => ({ nodeId, x, y })),
+    layout: g.nodes.map(({ nodeId }) => ({ nodeId, ...arrangeXY(g).get(nodeId) })),
   });
 });
 it("does not use edit permission as a substitute for permission to enable", async () => {
@@ -280,7 +281,7 @@ it("exposes 24 nodes and 48 edges in the list when an overview is too small", as
   expect(host.querySelectorAll("[data-link]")).toHaveLength(48);
   await click("结构清单");
   expect(buttons().filter((b) => b.textContent?.includes("直接交接"))).toHaveLength(48);
-  expect(find("流程节点 24 · 交付验收中心")).toBeDefined();
+  expect(find("流程节点 24 交付验收中心")).toBeDefined();
 });
 async function reread(value: unknown) {
   api.mockResolvedValueOnce(Response.json(value));
@@ -509,6 +510,7 @@ it("has an empty state and creates only with explicit permission", async () => {
   await render({ ...identity, spaceId: "another" });
   await ready("新建工作流");
   await click("新建工作流");
+  await ready("添加第一个节点");
   expect(find("添加第一个节点")).toBeDefined();
 });
 it("renders all four node properties, two branches and the merge", async () => {
@@ -629,7 +631,11 @@ it("draws only the authorized subgraph and allows its sole handoff", async () =>
   expect(text()).not.toContain("完成桌面与移动端");
   expect(text()).not.toContain("批准交接");
   clean();
-  await click("法务合规审查 · 交接至下游验收节点");
+  const handoff = buttons().find(
+    (b) =>
+      b.textContent?.startsWith("法务合规审查") && b.textContent.endsWith("交接至下游验收节点"),
+  );
+  await click(handoff!);
   expect(lastPost()).toMatchObject({ action: "advance", edgeId: "e_legal_accept", runRevision: 2 });
 });
 it("keeps a draft on cancelled switching and discards it on an explicit switch", async () => {
@@ -638,10 +644,12 @@ it("keeps a draft on cancelled switching and discards it on an explicit switch",
   await click("需求立项与拆分");
   await input("节点名称", "保留的修改");
   await click("应用修改");
+  await click("流程管理");
   await click("新建工作流");
   expect(text()).toContain("放弃未保存");
   await click("取消");
   expect(text()).toContain("保留的修改");
+  await click("流程管理");
   await click("新建工作流");
   await click("放弃并切换");
   expect(text()).not.toContain("保留的修改");
@@ -670,7 +678,8 @@ it("explains the two-space requirement when only a shared space is available", a
   await ready("新建工作流");
   await click("新建工作流");
   await ready("添加第一个节点");
-  await click("添加第一个节点");
+  await click("结构清单");
+  await click("添加节点");
   await ready("跨组织工作流需连接 2 个不同的 AI 组织或共享空间");
   expect(document.querySelector('[aria-label="所属空间"]')?.textContent).toContain("「共享空间」");
 });
@@ -680,25 +689,15 @@ it("keeps creation editable after a policy 409 and displays the server reason", 
   await click("新建工作流");
   await ready("添加第一个节点");
   await input("工作流名称", "联合交付");
+  await click("结构清单");
   for (const [index, name] of ["起点", "终点"].entries()) {
-    await click(index ? "添加节点" : "添加第一个节点");
+    await click("添加节点");
     await input("节点名称", name);
     await input("职责", "核对资料");
-    if (index) {
-      await act(async () => {
-        document.querySelector<HTMLElement>('[aria-label="所属空间"]')!.click();
-        await flush();
-      });
-      const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) =>
-        el.textContent?.includes("「AI 组织」研发交付中心"),
-      );
-      await act(async () => {
-        option!.click();
-        await flush();
-      });
-    }
+    if (index) await choose("所属空间", "「AI 组织」研发交付中心");
     await click("添加到画布");
   }
+  await click("流程图");
   await click("从起点连线");
   await click("终点");
   await input("交接要求", "提交已核实资料");
@@ -870,19 +869,7 @@ it("R1-A-03: renders explicit same-space boundary guidance and /w/org/ai-orgs li
     "同一空间",
   );
   await click("添加连线");
-  const sourceSelect = document.querySelector<HTMLElement>('[aria-label="来源节点"]')!;
-  await act(async () => {
-    sourceSelect.click();
-    await flush();
-  });
-  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) =>
-    el.textContent?.includes("统筹席位"),
-  );
-  expect(option).toBeDefined();
-  await act(async () => {
-    option!.click();
-    await flush();
-  });
+  await choose("来源节点", "统筹席位");
   const guidance = document.querySelector('[data-testid="cross-org-same-space-guidance"]');
   expect(guidance?.textContent).toContain("同空间多席位不可在跨组织画布直接连线");
   const aiOrgLink = document.querySelector<HTMLAnchorElement>(
@@ -893,4 +880,115 @@ it("R1-A-03: renders explicit same-space boundary guidance and /w/org/ai-orgs li
     "同一空间",
   );
   expect(find("建立连线")?.disabled).toBe(true);
+});
+
+vi.mock("../../org/studio", () => ({
+  useRoster: () => ({
+    data: {
+      teams: [
+        { id: "denied", space: "home", name: "隐藏" },
+        { id: "allowed", space: "visible", name: "设计中心" },
+      ],
+    },
+  }),
+}));
+vi.mock("../../../../shell-v3/workspace-context", () => ({
+  useWorkspace: () => ({
+    data: {
+      spaces: [
+        { kind: "private", id: "home" },
+        { kind: "ai-organization", id: "visible" },
+      ],
+    },
+  }),
+}));
+vi.mock("../internal-gov/InternalWorkflowPage", () => ({
+  InternalWorkflowPage: ({ embedded, spaceId }: { embedded: boolean; spaceId: string }) => (
+    <p>
+      {embedded && spaceId} {useLocation().search}
+    </p>
+  ),
+}));
+it("switches in place using only a roster team mapped to a visible AI space", async () => {
+  api.mockImplementation(async () => Response.json(active));
+  await render(identity, true);
+  await ready("联合交付验收");
+  await click("自动布局");
+  await click("组织内部工作流");
+  await click("取消");
+  expect(find("保存布局")).toBeDefined();
+  await click("组织内部工作流");
+  await click("放弃并切换");
+  await ready("visible ?view=internal&teamId=allowed");
+  expect(find("选择 AI 组织")?.textContent).toContain("设计中心");
+  expect(text()).not.toMatch(/隐藏|spaceId=|space=/);
+  await click("跨组织工作流");
+  await ready("联合交付验收");
+});
+it("also switches in standalone hosts without a surrounding router", async () => {
+  await mount(active);
+  await ready("联合交付验收");
+  await click("组织内部工作流");
+  await ready("visible ?view=internal&teamId=allowed");
+});
+it("filters by status and name and indicates pending approval", async () => {
+  await mount({ ...active, flows: [first, ...peer.flows] });
+  await ready("联合交付验收");
+  await click("流程管理");
+  await click("待确认");
+  const manager = host.querySelector('[data-testid="flow-manager"]')!;
+  expect(manager.querySelector('[aria-label="待我确认"]')).toBeTruthy();
+  expect(manager.textContent).not.toContain(first.name);
+  await input("搜索工作流", "交付");
+  expect(manager.textContent).toContain("没有匹配");
+});
+it("keeps the desktop canvas interactive and closes the inspector on Escape or blank space", async () => {
+  await mount(active);
+  await ready("联合交付验收");
+  await click("需求立项与拆分");
+  expect(host.querySelector('[data-testid="floating-inspector"]')).toBeTruthy();
+  expect(document.querySelector('[data-slot="sheet-overlay"]')).toBeNull();
+  await click("联合交付验收");
+  expect(document.querySelector<HTMLInputElement>('[aria-label="节点名称"]')?.value).toBe(
+    "联合交付验收",
+  );
+  await key("Escape");
+  expect(find("关闭")).toBeUndefined();
+  await click("需求立项与拆分");
+  await act(async () => host.querySelector<HTMLElement>(".react-flow__pane")!.click());
+  expect(find("关闭")).toBeUndefined();
+});
+it("uses a full screen inspector at 390px", async () => {
+  vi.stubGlobal("innerWidth", 390);
+  await mount(active);
+  await ready("联合交付验收");
+  await click("需求立项与拆分");
+  expect(document.querySelector<HTMLElement>('[data-testid="mobile-inspector"]')?.style.width).toBe(
+    "100vw",
+  );
+});
+it("undoes an applied edit and redoes it without taking native input shortcuts", async () => {
+  await mount(active);
+  await ready("联合交付验收");
+  await click("需求立项与拆分");
+  await input("节点名称", "变更标题");
+  await click("应用修改");
+  await key("z", { ctrlKey: true });
+  expect(find("存草稿")).toBeUndefined();
+  await key("y", { ctrlKey: true });
+  expect(find("变更标题")).toBeDefined();
+  await click("编辑工作流名称");
+  expect(await key("z", { ctrlKey: true }, document.activeElement!)).toBe(false);
+});
+it("only offers the last edge pause after leaving the contract field", async () => {
+  await mount(peer);
+  await ready("技术方案评审");
+  await click("连线 售前需求提报 → 技术方案评审");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("交接要求");
+  await key("Delete", {}, document.activeElement!);
+  expect(find("确认断开")).toBeUndefined();
+  (document.activeElement as HTMLElement).blur();
+  await key("Backspace");
+  expect(text()).toContain("最后一条连线");
+  expect(lastPost()).toBeUndefined();
 });

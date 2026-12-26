@@ -6,6 +6,7 @@ import {
   FieldLabel,
   Input,
   OptionSelect,
+  SectionHeading,
   Sheet,
   SheetContent,
   SheetHeader,
@@ -15,8 +16,10 @@ import {
 } from "@rakazo/ui-web";
 import { ArrowRight, Check, Link2Off, ShieldCheck, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { Link, useInRouterContext } from "react-router-dom";
 import { TorchlingModal } from "../../../../components/TorchlingModal";
+import { useEventListener } from "../../../../lib/use-event-listener";
 import { labels } from "../Builder";
 import type { Inspect } from "./FlowCanvas";
 import { ink, paper } from "./FlowCanvas";
@@ -26,11 +29,13 @@ import { label, nodeLabel, spaceLabel } from "./schemas";
 
 export function Drawer({
   title,
+  inspector = false,
   close,
   children,
   feedback,
 }: {
   title: string;
+  inspector?: boolean;
   close: () => void;
   children: ReactNode;
   feedback?: ReactNode;
@@ -38,6 +43,39 @@ export function Drawer({
   const [origin] = useState(() =>
     document.activeElement instanceof HTMLElement ? document.activeElement : null,
   );
+  const [mobile, resize] = useState(() => window.innerWidth < 768);
+  useEventListener(inspector ? window : null, "resize", () => resize(window.innerWidth < 768));
+  useEventListener(inspector && !mobile ? window : null, "keydown", (event) => {
+    if (
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      document.querySelector('[role="dialog"],[role="listbox"],[role="alertdialog"]')
+    )
+      return;
+    event.preventDefault();
+    close();
+  });
+  if (inspector && !mobile)
+    return (
+      <aside
+        aria-label={title}
+        data-testid="floating-inspector"
+        className="absolute right-3 top-3 z-20 flex min-w-0 flex-col rounded-2xl border border-border bg-card shadow-lg"
+        style={{ width: "clamp(348px,25vw,380px)", bottom: 72 }}
+      >
+        <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2">
+          <SectionHeading variant="title">{title}</SectionHeading>
+          <Button size="icon" aria-label="关闭" variant="ghost" onClick={close}>
+            <X />
+          </Button>
+        </div>
+        {feedback && <div className="px-4 pt-3">{feedback}</div>}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere]">
+          {children}
+        </div>
+      </aside>
+    );
   return (
     <Sheet
       open
@@ -48,7 +86,29 @@ export function Drawer({
       <SheetContent
         side="right"
         showCloseButton={false}
-        style={{ width: "min(100vw, 430px)", maxWidth: "100vw", background: paper, color: ink }}
+        data-testid={inspector ? "mobile-inspector" : undefined}
+        aria-modal="true"
+        initialFocus={
+          inspector
+            ? () =>
+                document.querySelector<HTMLTextAreaElement>(
+                  '[data-testid="mobile-inspector"] textarea[aria-label="交接要求"]',
+                ) ?? true
+            : undefined
+        }
+        style={{
+          width: inspector ? "100vw" : "min(100vw, 430px)",
+          maxWidth: "100vw",
+          background: paper,
+          color: ink,
+          ...(inspector
+            ? {
+                height: "100dvh",
+                paddingTop: "env(safe-area-inset-top)",
+                paddingBottom: "env(safe-area-inset-bottom)",
+              }
+            : {}),
+        }}
         className="gap-0"
         finalFocus={() =>
           origin?.isConnected
@@ -58,7 +118,12 @@ export function Drawer({
       >
         <SheetHeader className="flex-row items-center justify-between px-6 py-5">
           <SheetTitle className="text-heading2 font-semibold">{title}</SheetTitle>
-          <Button size="icon-lg" aria-label="关闭" variant="ghost" onClick={close}>
+          <Button
+            size={inspector ? "xl" : "icon-lg"}
+            aria-label="关闭"
+            variant="ghost"
+            onClick={close}
+          >
             <X />
           </Button>
         </SheetHeader>
@@ -81,6 +146,9 @@ export function Labeled({ title, children }: { title: string; children: ReactNod
 export type Design = { name: string; description: string; graph: Graph };
 type Props = {
   choice: Inspect;
+  modified: () => void;
+  confirmDisconnect?: boolean;
+  openInternalWorkflow: (spaceId: string) => void;
   graph: DisplayGraph;
   design?: Design;
   spaces: Space[];
@@ -106,6 +174,7 @@ export function InspectorDrawer(props: Props) {
   const writable = !!design;
   return (
     <Drawer
+      inspector
       title={!writable && e ? "连线详情" : titles[choice.kind]}
       close={close}
       feedback={feedback}
@@ -132,7 +201,7 @@ export function InspectorDrawer(props: Props) {
         <>
           <strong>{label(n.title)}</strong>
           <p>
-            {spaceLabel(n)} · {label(n.assigneeLabel)}
+            {spaceLabel(n)}　{label(n.assigneeLabel)}
           </p>
           <p>{label(n.duty)}</p>
         </>
@@ -149,7 +218,14 @@ export function InspectorDrawer(props: Props) {
     </Drawer>
   );
 }
-function Details({ design, apply, archive, disabled, feedback }: Props & { design: Design }) {
+function Details({
+  design,
+  apply,
+  archive,
+  disabled,
+  feedback,
+  modified,
+}: Props & { design: Design }) {
   const [name, rename] = useState(design.name);
   const [description, setDescription] = useState(design.description);
   const [ask, confirm] = useState(false);
@@ -160,18 +236,26 @@ function Details({ design, apply, archive, disabled, feedback }: Props & { desig
           size="lg"
           aria-label="工作流名称"
           value={name}
-          onChange={(e) => rename(e.target.value)}
+          onChange={(e) => {
+            modified();
+            rename(e.target.value);
+          }}
         />
       </Labeled>
       <Labeled title="说明">
         <Textarea
           aria-label="说明"
           value={description}
-          onChange={(e) => setDescription(e.target.value)}
+          onChange={(e) => {
+            modified();
+            setDescription(e.target.value);
+          }}
         />
       </Labeled>
       <Button
         size="lg"
+        variant="secondary"
+        className="sticky bottom-0 z-10"
         disabled={!name.trim()}
         onClick={() => apply({ ...design, name: name.trim(), description })}
       >
@@ -198,7 +282,7 @@ function Details({ design, apply, archive, disabled, feedback }: Props & { desig
     </FieldGroup>
   );
 }
-function assigned(s: Space) {
+export function assigned(s: Space) {
   const who = s.assignees.find((x) => x.isLeader) ?? s.assignees[0];
   return {
     spaceId: s.spaceId,
@@ -214,6 +298,7 @@ function toggle<T>(items: T[], id: T) {
   return items.includes(id) ? items.filter((item) => item !== id) : [...items, id];
 }
 function NodeEditor({
+  modified,
   current,
   design,
   spaces,
@@ -244,7 +329,10 @@ function NodeEditor({
     people.push({ id: space.ownerId, name: space.ownerName, kind: "user" });
   const incoming = topology(graph).before.get(n.nodeId)?.length ?? 0;
   const policy = n.initiatorPolicy;
-  const patch = (value: Partial<Node>) => change({ ...n, ...value });
+  const patch = (value: Partial<Node>) => {
+    modified();
+    change({ ...n, ...value });
+  };
   const forbidden = (id: string) =>
     graph.edges.some(
       (e) =>
@@ -353,7 +441,7 @@ function NodeEditor({
           {policy?.mode === "designated_principals" && (
             <div className="flex flex-col gap-2">
               {people.map((p) => (
-                <FieldLabel key={p.id} className="min-h-9">
+                <FieldLabel key={p.id} className="py-2">
                   <Checkbox
                     checked={policy.principalIds.includes(p.id)}
                     onCheckedChange={() =>
@@ -377,6 +465,8 @@ function NodeEditor({
       )}
       <Button
         size="lg"
+        variant="secondary"
+        className="sticky bottom-0 z-10"
         disabled={
           !n.title.trim() ||
           !n.duty.trim() ||
@@ -414,6 +504,9 @@ function NodeEditor({
   );
 }
 function EdgeEditor({
+  openInternalWorkflow,
+  modified,
+  confirmDisconnect,
   current,
   choice,
   design,
@@ -424,6 +517,11 @@ function EdgeEditor({
   flow,
 }: Props & { current?: Edge; design: Design }) {
   const { graph } = design;
+  const routed = useInRouterContext();
+  const contract = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (!confirmDisconnect) contract.current?.focus({ preventScroll: true });
+  }, [confirmDisconnect]);
   const [edge, update] = useState<Edge>(
     () =>
       current ?? {
@@ -468,10 +566,13 @@ function EdgeEditor({
     missingReasons.push("需保留「任务标题」字段");
   }
   const canSubmit = missingReasons.length === 0;
-  const patch = (value: Partial<Edge>) => update({ ...edge, ...value });
-  const [confirm, ask] = useState(false);
+  const patch = (value: Partial<Edge>) => {
+    modified();
+    update({ ...edge, ...value });
+  };
+  const [confirm, ask] = useState(!!confirmDisconnect);
   const last = !!disconnect && graph.edges.length === 1;
-  const option = (n: Node) => ({ value: n.nodeId, label: `${label(n.title)} · ${spaceLabel(n)}` });
+  const option = (n: Node) => ({ value: n.nodeId, label: `${label(n.title)}（${spaceLabel(n)}）` });
   const names = Object.keys(labels) as AllowedField[];
   return (
     <FieldGroup className="gap-5">
@@ -519,14 +620,25 @@ function EdgeEditor({
                 跨组织工作流仅连接不同空间或组织；若需配置同一 AI 组织内多席位流转，请前往对应 AI
                 组织的内部工作流进行编排。
               </p>
-              <a
-                href="/w/org/ai-orgs"
-                data-testid="cross-org-goto-ai-orgs"
-                className="mt-2 inline-flex items-center gap-1 font-medium text-primary underline underline-offset-4"
-              >
-                前往 AI 组织内部工作流
-                <ArrowRight size={14} aria-hidden />
-              </a>
+              {from && (
+                <Button variant="link" onClick={() => openInternalWorkflow(from.spaceId)}>
+                  组织内部工作流
+                  <ArrowRight size={14} aria-hidden />
+                </Button>
+              )}
+              {routed ? (
+                <Link
+                  to="/w/org/ai-orgs"
+                  data-testid="cross-org-goto-ai-orgs"
+                  className="underline"
+                >
+                  查看 AI 组织
+                </Link>
+              ) : (
+                <a href="/w/org/ai-orgs" data-testid="cross-org-goto-ai-orgs" className="underline">
+                  查看 AI 组织
+                </a>
+              )}
             </div>
           )}
         </>
@@ -540,7 +652,7 @@ function EdgeEditor({
       <Labeled title="允许传递的内容">
         <div className="grid grid-cols-2 gap-2">
           {names.map((k) => (
-            <FieldLabel style={{ background: "transparent" }} className="min-h-9" key={k}>
+            <FieldLabel style={{ background: "transparent" }} className="py-2" key={k}>
               <Checkbox
                 aria-label={labels[k]}
                 disabled={k === "title"}
@@ -556,6 +668,7 @@ function EdgeEditor({
       </Labeled>
       <Labeled title="交接要求 *">
         <Textarea
+          ref={contract}
           aria-label="交接要求"
           required
           placeholder="请填写交接交付物与验收标准，例如：提交脱敏需求单并由目标空间确认"
@@ -571,7 +684,7 @@ function EdgeEditor({
           onChange={(e) => patch({ conditionLabel: e.target.value })}
         />
       </Labeled>
-      <FieldLabel style={{ background: "transparent" }} className="min-h-9 w-full justify-between">
+      <FieldLabel style={{ background: "transparent" }} className="w-full justify-between py-2">
         交接前需接收方审批
         <Switch
           aria-label="交接前需接收方审批"
@@ -590,6 +703,8 @@ function EdgeEditor({
       )}
       <Button
         size="lg"
+        variant="secondary"
+        className="sticky bottom-0 z-10"
         disabled={!canSubmit}
         onClick={() => {
           const edges = current
