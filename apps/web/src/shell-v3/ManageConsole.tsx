@@ -140,7 +140,8 @@ export function ManageConsole({ tab }: { tab?: string }) {
               <ExternalServiceConsole
                 key={JSON.stringify([data.uid, activeSpaceId])}
                 spaceId={activeSpaceId}
-                bots={data.publicBots}
+                fallbackBots={data.publicBots}
+                people={data.people}
               />
             )}
             {active === "members" && home && (

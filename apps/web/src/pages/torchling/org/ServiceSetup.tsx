@@ -15,8 +15,10 @@ import { Plus, X } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { useId, useState } from "react";
 import { TorchlingModal } from "../../../components/TorchlingModal";
-import type { AdminAction, Snapshot } from "./external-services-api";
-import { prepareAction, ServiceError } from "./external-services-api";
+import type { AdminAction, BotChoice, Snapshot } from "./external-services-api";
+import { botChoiceLabel, prepareAction, ServiceError } from "./external-services-api";
+
+export type { BotChoice };
 
 const labels = {
   policy: "公共 Bot 策略",
@@ -44,7 +46,6 @@ export type ServiceDialog =
   | { action: "create" }
   | { action: "offline"; snapshot: Snapshot }
   | { action: "replace"; snapshot: Snapshot; node: Snapshot["nodes"][number] };
-export type BotChoice = { id: string; name: string };
 
 export function ServiceInput({
   label,
@@ -92,10 +93,12 @@ function BotFields({
   bots,
   prefix,
   policy = false,
+  onPick,
 }: {
   bots: BotChoice[];
   prefix: string;
   policy?: boolean;
+  onPick?: (bot: BotChoice | undefined) => void;
 }) {
   const [selected, set] = useState("");
   const bot = bots.find((b) => b.id === selected);
@@ -103,15 +106,18 @@ function BotFields({
     <>
       {!!bots.length && (
         <Field className="gap-1.5">
-          <FieldLabel htmlFor={`${prefix}-pick`}>在岗公共 Bot</FieldLabel>
+          <FieldLabel htmlFor={`${prefix}-pick`}>已授权对外服务 Bot</FieldLabel>
           <OptionSelect
             id={`${prefix}-pick`}
             value={selected}
             options={[
               { value: "", label: "手动填写" },
-              ...bots.map((b) => ({ value: b.id, label: b.name })),
+              ...bots.map((b) => ({ value: b.id, label: botChoiceLabel(b) })),
             ]}
-            onValueChange={set}
+            onValueChange={(value) => {
+              set(value);
+              onPick?.(bots.find((item) => item.id === value));
+            }}
           />
         </Field>
       )}
@@ -119,10 +125,11 @@ function BotFields({
         <>
           <input type="hidden" name={`${prefix}botId`} value={bot.id} />
           <input type="hidden" name={`${prefix}botName`} value={bot.name} />
+          {bot.botScope && <input type="hidden" name={`${prefix}botScope`} value={bot.botScope} />}
         </>
       ) : (
         <>
-          <ServiceInput name={`${prefix}botId`} label="公共 Bot ID" />
+          <ServiceInput name={`${prefix}botId`} label="对外服务 Bot ID" />
           {!policy && <ServiceInput name={`${prefix}botName`} label="Bot 名称" maxLength={120} />}
         </>
       )}
@@ -131,15 +138,29 @@ function BotFields({
 }
 
 function Policy({ bots }: { bots: BotChoice[] }) {
+  const [picked, setPicked] = useState<BotChoice>();
+  const skills = picked?.boundSkills ?? [];
   return (
     <>
       <p className="text-body-sm text-muted-foreground">
-        严格任务模式常开。请选择已有台账的在岗公共 Bot，绑定 1 至 2 个已核验的专属技能。
+        严格任务模式常开。请选择已授权对外服务的 Bot（企业公共或项目专属公共），绑定 1 至 2
+        个已核验的专属技能。
       </p>
-      <BotFields bots={bots} prefix="" policy />
-      <div className="grid gap-3 sm:grid-cols-2">
-        <ServiceInput label="专属技能 ID" name="skill" />
-        <ServiceInput label="第二个技能 ID（可选）" name="second" required={false} />
+      <BotFields bots={bots} prefix="" policy onPick={setPicked} />
+      {picked?.botScope === "project_public" && (
+        <p className="text-body-sm text-muted-foreground">
+          项目空间 {picked.projectSpaceName || "未命名"}
+          {picked.externalPublishAuthorized ? "，已授权对外发布" : "，尚未授权对外发布"}
+        </p>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2" key={picked?.id ?? "manual"}>
+        <ServiceInput label="专属技能 ID" name="skill" defaultValue={skills[0]} />
+        <ServiceInput
+          label="第二个技能 ID（可选）"
+          name="second"
+          required={false}
+          defaultValue={skills[1]}
+        />
       </div>
       <Field>
         <FieldLabel>允许的只读工具</FieldLabel>
@@ -374,10 +395,12 @@ function command(dialog: ServiceDialog, data: FormData) {
       .split(/[，,\s]+/u)
       .filter(Boolean);
   const { action } = dialog;
-  if (action === "policy")
+  if (action === "policy") {
+    const scope = text("botScope");
     return {
       action,
       botId: text("botId"),
+      ...(scope === "enterprise_public" || scope === "project_public" ? { botScope: scope } : {}),
       policy: {
         strictTaskMode: true,
         boundSkillIds: [text("skill"), text("second")].filter(Boolean),
@@ -388,6 +411,7 @@ function command(dialog: ServiceDialog, data: FormData) {
         verificationFloor: number("verificationFloor"),
       },
     };
+  }
   if (action === "create")
     return {
       action,
@@ -480,7 +504,7 @@ export function ServiceSetup({
             {action === "replace" && (
               <>
                 <p>
-                  先补位再卸任。由已配置严格任务策略的公共 Bot 接替「{dialog.node.botName}
+                  先补位再卸任。由已配置严格任务策略的对外服务 Bot 接替「{dialog.node.botName}
                   」的全部节点。
                 </p>
                 <BotFields
