@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { externalBotClass, PRIVATE_BOT_EXTERNAL_DISABLED } from "@rakazo/contracts";
+import { ClientError } from "@rakazo/core";
 import type { Scope } from "@rakazo/core/node/torchlink-assertion";
 import { configuration } from "@rakazo/core/node/torchlink-assertion";
 import type { PoolClient } from "pg";
@@ -106,6 +108,24 @@ async function enqueue(tx: Executor, input: Lifecycle, orgId: string) {
   >`SELECT current_setting('app.org_id',true) AS org`;
   if (previous?.org && previous.org !== orgId) throw new Error("TorchLink organization mismatch");
   await tx.$executeRaw`SELECT set_config('app.org_id',${orgId},true)`;
+  if (action !== "archive") {
+    const [identity] = await tx.$queryRaw<
+      { kind: string }[]
+    >`SELECT torchling_governance.external_bot_class(
+      ${orgId},${spaceId},${userId},${botId}) AS kind`;
+    if (!externalBotClass.safeParse(identity?.kind).success) {
+      await tx.$executeRaw`SELECT set_config('app.org_id',${previous?.org ?? ""},true)`;
+      // Creation is an automatic hook inside native bot provisioning. Keep the
+      // private bot, but never create a binding or queue outbound work for it.
+      if (action === "create") return { idempotent: true, syncState: undefined, queuedActions: [] };
+      // The existing provision endpoint translates MANAGER_REQUIRED to HTTP 403.
+      throw new ClientError(
+        "FORBIDDEN",
+        action === "ensure_or_retry" ? "MANAGER_REQUIRED" : "此 Bot 未开通对外身份",
+        PRIVATE_BOT_EXTERNAL_DISABLED,
+      );
+    }
+  }
   const queuedActions: Action[] = [];
   let syncState: string | undefined;
   async function append(kind: Action, body: object) {

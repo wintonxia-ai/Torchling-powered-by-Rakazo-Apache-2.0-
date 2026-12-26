@@ -1,10 +1,14 @@
 import { ORPCError } from "@orpc/server";
 import { EMAIL_NOT_RECEIVED, emailTriggerError } from "@rakazo/adapters";
 import type { BotEmailAddress, BotEmailAddresses } from "@rakazo/contracts";
-import { BOT_EMAIL_NAME_TAKEN } from "@rakazo/contracts";
+import {
+  BOT_EMAIL_NAME_TAKEN,
+  externalBotClass,
+  PRIVATE_BOT_EXTERNAL_DISABLED,
+} from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { claimBotEmailName } from "@rakazo/db";
+import { claimBotEmailName, companyWorkspaceOrg, currentDbContext } from "@rakazo/db";
 
 /** The bot's address, once claimed; null when this server receives no email. */
 export async function botEmailAddress(
@@ -49,7 +53,23 @@ export async function claimBotEmailAddress(
   domain: string | undefined,
   botId: string,
   name: string,
+  actor?: { spaceId: string; userId: string },
 ): Promise<{ address: string }> {
+  const org = companyWorkspaceOrg();
+  if (org) {
+    const ctx = currentDbContext();
+    const owner = actor ?? (ctx?.kind === "tenant" ? ctx : undefined);
+    const [identity] = owner
+      ? await prisma.$queryRaw<{ kind: string }[]>`SELECT torchling_governance.external_bot_class(
+      ${org},${owner.spaceId},${owner.userId},${botId}) AS kind`
+      : [];
+    if (!externalBotClass.safeParse(identity?.kind).success)
+      throw new ClientError(
+        "FORBIDDEN",
+        "仅对外身份 Bot 可申请邮箱",
+        PRIVATE_BOT_EXTERNAL_DISABLED,
+      );
+  }
   if (!domain) throw new ORPCError("BAD_REQUEST", { message: EMAIL_NOT_RECEIVED });
   const result = await claimBotEmailName(prisma, botId, name);
   if (result === "has-another") {

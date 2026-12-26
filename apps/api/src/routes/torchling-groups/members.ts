@@ -111,28 +111,26 @@ export async function share(ctx: Context, g: Group, id: string) {
   await member(ctx, g);
   requireManagementOpen(g);
   const bot = (await bots(ctx, g)).find((b) => b.id === id);
-  if (
-    !bot?.own_private ||
-    bot.bot_kind !== "private" ||
-    !(
-      await ctx.tx.query(
-        "SELECT 1 FROM torchling_governance.personal_workspaces WHERE org=$1 AND uid=$2 AND main_bot=$3",
-        [ctx.org, ctx.userId, id],
-      )
-    ).rowCount
-  ) {
+  const denied = () => {
     const error = new GroupError(403);
     error.message = "仅个人对外身份 Bot 可加入多人协作群，普通私人 Bot 仅限工作台内部使用";
-    throw error;
-  }
+    return error;
+  };
+  if (!bot?.own_private || bot.bot_kind !== "private") throw denied();
   check(!bot.share_id);
   const {
     rows: [row],
-  } = await ctx.tx.query<{ share_id: string }>(
-    `INSERT INTO torchling_governance.group_bot_shares
+  } = await ctx.tx
+    .query<{ share_id: string }>(
+      `INSERT INTO torchling_governance.group_bot_shares
        (org,space_id,group_id,owner_id,owner_key,bot_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING share_id`,
-    [ctx.org, ctx.spaceId, g.group_id, ctx.userId, ctx.key, id],
-  );
+      [ctx.org, ctx.spaceId, g.group_id, ctx.userId, ctx.key, id],
+    )
+    .catch((error: unknown) => {
+      // The share trigger rechecks the identity under lock after the candidate read.
+      if ((error as { code?: string } | null)?.code === "42501") throw denied();
+      throw error;
+    });
   check(row);
   await bump(ctx, g);
   return { groupId: g.group_id, botId: id, shareId: row.share_id };

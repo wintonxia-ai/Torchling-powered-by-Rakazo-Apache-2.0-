@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SecretStore } from "@rakazo/adapter-kit";
 import { routerVisionConnection } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
+import { bindExternalBot, unbindExternalBot } from "@rakazo/contracts";
 import { policyFields } from "@rakazo/contracts/public-ledger";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import { approveProject, companyWorkspaceOrg, runAsSystem, runAsTenant } from "@rakazo/db";
@@ -32,6 +33,8 @@ const key = z.string().trim().min(1).max(160);
 const members = z.array(key).max(100);
 const reason = z.string().trim().min(1).max(500);
 const command = z.discriminatedUnion("action", [
+  bindExternalBot,
+  unbindExternalBot,
   z.strictObject({ action: z.literal("setMainBot"), bot: key }),
   z.strictObject({
     action: z.literal("pushMainBot"),
@@ -132,6 +135,13 @@ async function apply(
   c: Exclude<z.infer<typeof command>, { action: "chatModel" | "pushMainBot" }>,
   receipt?: string,
 ) {
+  if (c.action === "bindExternalBot" || c.action === "unbindExternalBot") {
+    const { rows } = await tx.query<{ version: number }>(
+      "SELECT torchling_governance.bind_personal_external_bot($1,$2,$3,$4) AS version",
+      [org, sid, c.bot, c.action === "bindExternalBot" ? "bind" : "unbind"],
+    );
+    return { ok: true, version: rows[0]?.version };
+  }
   if (c.action === "setMainBot") {
     const changed = await tx.query(
       `UPDATE torchling_governance.personal_workspaces h SET main_bot=b.id FROM public.bots b
@@ -611,8 +621,13 @@ export function mountCompanyWorkspaces(
       ).rows;
       const people = (
         await tx.query(
-          `SELECT u.id,u.name,${admin ? "u.email," : ""}u.image FROM public.member m JOIN public."user" u ON u.id=m."userId" WHERE m."organizationId"=$1 AND m.role IN ('member','owner','admin') AND u."deactivatedAt" IS NULL ORDER BY u.name,u.id`,
-          [org],
+          `SELECT u.id,u.name,${admin ? "u.email," : ""}u.image,
+          CASE WHEN d.bot_id IS NOT NULL THEN jsonb_build_object('id',d.bot_id,'name',d.display_name,
+            'identityClass','personal_external') END AS "externalBot"
+          FROM public.member m JOIN public."user" u ON u.id=m."userId"
+          LEFT JOIN torchling_governance.external_bot_directory($1,$2) d ON d.owner_id=u.id
+          WHERE m."organizationId"=$1 AND m.role IN ('member','owner','admin') AND u."deactivatedAt" IS NULL ORDER BY u.name,u.id`,
+          [org, session.sessionId],
         )
       ).rows;
       const requests = (
@@ -652,6 +667,19 @@ export function mountCompanyWorkspaces(
       await tx.query("ROLLBACK");
       if (e instanceof Denied) return c.json({ error: e.message, code: e.code }, e.status);
       const sqlCode = (e as { code?: string }).code;
+      if (
+        sqlCode === "P0409" &&
+        (mutation?.action === "bindExternalBot" || mutation?.action === "unbindExternalBot")
+      )
+        return c.json(
+          {
+            error:
+              mutation.action === "bindExternalBot"
+                ? "请先解绑当前对外身份 Bot"
+                : "对外身份已变更，请刷新后重试",
+          },
+          409,
+        );
       if (sqlCode === "42501") return c.json({ error: "没有当前项目的操作权限" }, 403);
       if (sqlCode && ["40001", "40P01", "P0409", "55P03"].includes(sqlCode))
         return c.json(

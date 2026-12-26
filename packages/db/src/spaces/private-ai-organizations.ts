@@ -5,16 +5,12 @@ export { appointOnCreate, projectBot } from "../stage-a/access/creation.js";
 
 import { randomUUID } from "node:crypto";
 import { botTemplateOrigin, ClientError, findBotTemplate } from "@rakazo/core";
-import {
-  computerScopeKey,
-  ensureComputerRecord,
-  newComputerKind,
-  resolveDefaultComputerMode,
-} from "../computers/computers.js";
+import { computerScopeKey, ensureComputerRecord, newComputerKind } from "../computers/computers.js";
 import type { PoolClient, PrismaClient } from "../database/client.js";
 import { Prisma } from "../database/client.js";
-import { currentDbContext } from "../database/row-security.js";
+import { currentDbContext, runAsTenant } from "../database/row-security.js";
 import { storedMessageBlocks } from "../threads/message-blocks.js";
+import { companyWorkspaceOrg } from "./company-workspace.js";
 import {
   countActiveSpacesForMember,
   createOwnSpace,
@@ -44,6 +40,40 @@ export type AiTeamInput = {
 export const evolutionMembers = [{ template: "BOT-E01" }, { template: "BOT-E02" }];
 export const evolutionCharter = dayZeroCharters.evolution;
 type Tx = Prisma.TransactionClient;
+// An interactive transaction keeps its connection, so runAsTenant alone cannot
+// change SQL visibility. Only use the home verified in this transaction, then
+// restore the exact original space before creating/updating the native bot.
+async function personalComputer(
+  tx: Tx,
+  source: string,
+  spaceId: string,
+  userId: string,
+  kind: string,
+) {
+  const input = { mode: "team" as const, spaceId, userId, kind };
+  const ensure = async () => {
+    const computer = await ensureComputerRecord(tx, input);
+    if (
+      computer.spaceId !== spaceId ||
+      computer.userId !== userId ||
+      computer.scope !== "team" ||
+      computer.scopeKey !== computerScopeKey(input)
+    )
+      throw new ClientError("CONFLICT", "私人 Bot 的电脑归属不匹配");
+    return computer;
+  };
+  if (source === spaceId || currentDbContext()?.kind === "system") return ensure();
+  const switched = await tx.$queryRaw<
+    { space: string }[]
+  >`SELECT set_config('app.space_id',${spaceId},true) AS space
+  WHERE current_setting('app.space_id',true)=${source} AND current_setting('app.user_id',true)=${userId}
+    AND current_setting('app.rls_bypass',true)='off'`;
+  if (!switched.length) throw new ClientError("FORBIDDEN", "无法核验私人空间");
+  const computer = await runAsTenant({ spaceId, userId }, ensure);
+  await tx.$queryRaw`SELECT set_config('app.space_id',${source},true)`;
+  return computer;
+}
+
 /** Repair pre-existing organization members on first use, and provision new members atomically. */
 export async function ensureTeamComputers(
   tx: Tx,
@@ -53,7 +83,7 @@ export async function ensureTeamComputers(
   workspace: "private" | "ai-organization" = "ai-organization",
   newlyCreated?: string,
 ) {
-  const missing =
+  const missing: { id: string; computerId?: string | null; homeSpaceId?: string }[] =
     workspace === "private"
       ? await tx.$queryRaw<
           { id: string; computerId?: string | null }[]
@@ -71,11 +101,15 @@ export async function ensureTeamComputers(
       ORDER BY b.id FOR UPDATE OF b FOR SHARE OF h,m,u,s`
       : await tx.$queryRaw<
           { id: string; computerId?: string | null }[]
-        >`SELECT b.id FROM public.bots b
+        >`SELECT b.id, h.space AS "homeSpaceId" FROM public.bots b
+    JOIN torchling_governance.personal_workspaces h ON h.org=${org} AND h.uid=b."userId"
     JOIN torchling_governance.ai_org_members m ON m.bot=b.id
     JOIN torchling_governance.ai_organizations a ON a.id=m.ai_org AND a.owner_id=b."userId" AND a.space_id=b."spaceId"
     WHERE a.org=${org} AND a.owner_id=${uid} AND a.space_id=${space} AND b."archivedAt" IS NULL
-      AND b."computerId" IS NULL ORDER BY b.id FOR UPDATE OF b`;
+      AND b."computerId" IS NULL AND NOT b."computerSwitching" AND m.link_space_id IS NULL
+      AND a.service_scope='internal' AND a.archived_at IS NULL AND a.paused_at IS NULL
+      AND h.space=torchling_governance.personal_bot_home(a.org,a.space_id,a.owner_id,b.id,NULL,NULL)
+      ORDER BY b.id FOR UPDATE OF b`;
   if (newlyCreated && !missing.some((row) => row.id === newlyCreated))
     throw new ClientError("CONFLICT", "无法确认新建 Bot 的电脑归属");
   if (!missing.length) return;
@@ -84,18 +118,8 @@ export async function ensureTeamComputers(
     select: { computerHost: true },
   });
   const kind = newComputerKind(process.env.SANDBOX_PROVIDER ?? "docker", settings?.computerHost);
-  const mode = workspace === "private" ? "team" : resolveDefaultComputerMode();
-  for (const { id, computerId } of missing) {
-    const input = { mode, kind, spaceId: space, userId: uid, botId: id };
-    const computer = await ensureComputerRecord(tx, input);
-    if (
-      workspace === "private" &&
-      (computer.spaceId !== space ||
-        computer.userId !== uid ||
-        computer.scope !== mode ||
-        computer.scopeKey !== computerScopeKey(input))
-    )
-      throw new ClientError("CONFLICT", "私人 Bot 的电脑归属不匹配");
+  for (const { id, computerId, homeSpaceId } of missing) {
+    const computer = await personalComputer(tx, space, homeSpaceId ?? space, uid, kind);
     if (computerId !== computer.id) {
       await tx.bot.update({ where: { id }, data: { computerId: computer.id } });
     }
@@ -108,6 +132,7 @@ export async function createAiMemberBot(
   uid: string,
   member: AiTeamInput["members"][number],
   leader = false,
+  foundingHome?: string,
 ) {
   const template = findBotTemplate(member.template);
   if (!template?.profile || template.id === "BOT-001")
@@ -118,13 +143,32 @@ export async function createAiMemberBot(
     select: { computerHost: true },
   });
   const kind = newComputerKind(process.env.SANDBOX_PROVIDER ?? "docker", settings?.computerHost);
+  // The founding roster precedes registration. Use its already verified home
+  // from the enclosing creation transaction. Later additions must match a live team.
+  const org = companyWorkspaceOrg();
+  const [home] =
+    org && tx.$queryRaw
+      ? await tx.$queryRaw<{ space: string }[]>`
+    SELECT h.space FROM torchling_governance.personal_workspaces h
+    JOIN public.spaces s ON s."organizationId"=h.org AND s.id=${space}
+    JOIN public.member emp ON emp."organizationId"=h.org AND emp."userId"=h.uid
+    JOIN public."user" u ON u.id=h.uid AND u."deactivatedAt" IS NULL
+    JOIN public.spaces hs ON hs.id=h.space AND hs."organizationId"=h.org
+    WHERE h.org=${org} AND h.uid=${uid} AND emp.role IN ('owner','admin','member')
+      AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL AND hs."pausedAt" IS NULL AND hs."deletingAt" IS NULL
+      AND NOT EXISTS (SELECT FROM public.space_members peer WHERE peer."spaceId" IN (h.space,s.id) AND peer."userId"<>h.uid)
+      AND EXISTS (SELECT FROM public.space_members sm WHERE sm."spaceId"=h.space AND sm."userId"=h.uid AND sm.role='owner')
+      AND EXISTS (SELECT FROM public.space_members sm WHERE sm."spaceId"=s.id AND sm."userId"=h.uid AND sm.role='owner')
+      AND (h.space=s.id OR h.space=${foundingHome ?? null}::text OR EXISTS (SELECT FROM torchling_governance.ai_organizations a
+        WHERE a.org=h.org AND a.owner_id=h.uid AND a.space_id=s.id AND a.service_scope='internal'
+          AND a.archived_at IS NULL AND a.paused_at IS NULL))
+    FOR SHARE OF h,emp,u,s,hs`
+      : [{ space }];
+  if (!home?.space) throw new ClientError("FORBIDDEN", "无法核验私人空间");
   const computer = tx.computer
-    ? await ensureComputerRecord(tx, {
-        mode: "team",
-        spaceId: space,
-        userId: uid,
-        kind,
-      })
+    ? org
+      ? await personalComputer(tx, space, home.space, uid, kind)
+      : await ensureComputerRecord(tx, { mode: "team", spaceId: space, userId: uid, kind })
     : undefined;
   const bot = await tx.bot.create({
     data: {
@@ -231,7 +275,7 @@ export async function createPrivateAiTeam(
   const team = randomUUID();
   const roster: Awaited<ReturnType<typeof createAiMemberBot>>[] = [];
   for (const [index, member] of input.members.entries()) {
-    const info = await createAiMemberBot(tx, space, uid, member, index === 0);
+    const info = await createAiMemberBot(tx, space, uid, member, index === 0, home.space);
     if (!isDefault) {
       roster.push(info);
       continue;

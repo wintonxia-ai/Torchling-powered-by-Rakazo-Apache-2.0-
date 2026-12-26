@@ -37,6 +37,9 @@ import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   companyWorkspaceOrg,
   computerLeaseTopic,
+  computerScopeKey,
+  currentDbContext,
+  desktopSetting,
   expireComputerExecutionLeases,
   homeThreadOf,
   homeThreadSelect,
@@ -45,6 +48,7 @@ import {
   planComputerSize,
   recordComputerRunEnd,
   recordComputerRunStart,
+  runAsTenant,
   spaceTakesWork,
   withTransactionRetry,
 } from "@rakazo/db";
@@ -269,6 +273,95 @@ export async function provisionComputer(
   controlHolder: "bot" | "none" = "none",
   onProgress?: ComputerUpdateProgress,
 ): Promise<ComputerRef> {
+  // A verified seat now reaches provisioning in its original run context. Recheck
+  // its live screen fence before allowing any provider or home-computer operation.
+  const source = currentDbContext();
+  if (
+    companyWorkspaceOrg() &&
+    source?.kind === "tenant" &&
+    source.spaceId === context.spaceId &&
+    context.runId &&
+    context.botId &&
+    context.screenLeaseId
+  ) {
+    const screen = parseScreenLeaseId(context.screenLeaseId);
+    const [claim] = await deps.prisma.$queryRaw<{ workerId: string; runFence: number }[]>`
+    SELECT r."leaseOwner" AS "workerId",r."leaseFence" AS "runFence" FROM public.runs r
+    JOIN public.computer_execution_leases l ON l."runId"=r.id AND l."botId"=r."botId"
+    WHERE r.id=${context.runId} AND r."botId"=${context.botId} AND r."userId"=${source.userId}
+      AND r."spaceId"=${source.spaceId} AND l."computerId"=${computerId} AND l.fence=${screen.fence}
+      AND l."expiresAt">clock_timestamp() AND NOT EXISTS (SELECT FROM public.computers WHERE id=${computerId})`;
+    if (claim) {
+      if (screen.ownerId !== context.runId || source.userId !== context.userId)
+        throw new SeatAccessLost();
+      const target = { ...claim, computerId, botId: context.botId, runId: context.runId };
+      const seat = await seatClaim(deps.prisma, target);
+      if (!seat) throw new SeatAccessLost();
+      const held = await withSeatLock(deps.prisma, seat, target, false, (tx) =>
+        tx.computerExecutionLease.findFirst({
+          where: {
+            computerId,
+            runId: target.runId,
+            botId: target.botId,
+            fence: screen.fence,
+            expiresAt: { gt: new Date() },
+          },
+          select: { id: true },
+        }),
+      );
+      if (!held) throw new SeatAccessLost();
+      return runAsTenant({ spaceId: seat.homeSpaceId, userId: seat.userId }, () =>
+        provisionInTenant(deps, computerId, context, controlHolder, onProgress, {
+          seat,
+          target,
+          fence: screen.fence,
+        }),
+      );
+    }
+  }
+  return provisionInTenant(deps, computerId, context, controlHolder, onProgress);
+}
+
+// Only the entry point above can construct this claim. It must never be accepted
+// as an argument to the exported function or as a field on AdapterContext.
+async function provisionInTenant(
+  deps: Parameters<typeof provisionComputer>[0],
+  computerId: string,
+  context: AdapterContext,
+  controlHolder: "bot" | "none",
+  onProgress: ComputerUpdateProgress | undefined,
+  verified?: { seat: SeatClaim; target: WorkerTarget; fence: number },
+): Promise<ComputerRef> {
+  // Keep the existing bot relation for local machines. A native seat is invisible
+  // in the home tenant and may still point at a legacy computer. AND preserves
+  // the separate no-foreign-lease predicate on abandoned boot claims.
+  const ownership = (): Prisma.ComputerWhereInput => {
+    if (!verified)
+      return context.botId ? { bots: { some: { id: context.botId, archivedAt: null } } } : {};
+    const { target, fence } = verified;
+    return {
+      AND: {
+        executionLeases: {
+          some: {
+            computerId: target.computerId,
+            botId: target.botId,
+            runId: target.runId,
+            fence,
+            expiresAt: { gt: new Date() },
+          },
+        },
+      },
+    };
+  };
+  // Provider calls may outlive a worker or a desktop grant. Recheck the original
+  // run and lock its home computer again for each short state transition.
+  function writeClaim<T>(write: (tx: Prisma.TransactionClient) => Promise<T>, atomic = false) {
+    if (!verified) return atomic ? deps.prisma.$transaction(write) : write(deps.prisma);
+    const { seat, target } = verified;
+    return runAsTenant({ spaceId: seat.spaceId, userId: seat.userId }, () =>
+      withSeatLock(deps.prisma, seat, target, false, write),
+    );
+  }
   const started = performance.now();
   let providerReadyMs = 0;
   let preparationMs = 0;
@@ -337,19 +430,21 @@ export async function provisionComputer(
     if (running) {
       context.signal.throwIfAborted();
       const runningSince = existing.runningSince ?? new Date();
-      const retained = await deps.prisma.computer.updateMany({
-        where: {
-          id: computerId,
-          state: "running",
-          providerRef: existing.providerRef,
-          kind: existing.kind,
-          screenGeneration: existing.screenGeneration,
-          maintenanceId: existing.maintenanceId ?? null,
-          ...(context.botId ? { bots: { some: { id: context.botId, archivedAt: null } } } : {}),
-        },
-        // A row activated by an older release has no clock yet; start it now.
-        data: { updatedAt: new Date(), runningSince },
-      });
+      const retained = await writeClaim((tx) =>
+        tx.computer.updateMany({
+          where: {
+            id: computerId,
+            state: "running",
+            providerRef: existing.providerRef,
+            kind: existing.kind,
+            screenGeneration: existing.screenGeneration,
+            maintenanceId: existing.maintenanceId ?? null,
+            ...ownership(),
+          },
+          // A row activated by an older release has no clock yet; start it now.
+          data: { updatedAt: new Date(), runningSince },
+        }),
+      );
       if (retained.count !== 1) throw busy("running_claim_lost");
       await recordComputerRunStart(deps.prisma, existing, runningSince);
       const damaged = await (async () => {
@@ -485,17 +580,19 @@ export async function provisionComputer(
   // worker that observed the same stamp could also claim and provision.
   const observedStamp = reclaimStamp ?? suspendStamp ?? existing.updatedAt;
   const claimStamp = new Date(Math.max(Date.now(), observedStamp.getTime() + 1));
-  const claimed = await deps.prisma.computer.updateMany({
-    where: {
-      id: computerId,
-      ...claimWhere,
-      // A start this one reclaims from may have marked its new machine since it was read.
-      restorePending: existing.restorePending,
-      maintenanceId: existing.maintenanceId ?? null,
-      ...(context.botId ? { bots: { some: { id: context.botId, archivedAt: null } } } : {}),
-    },
-    data: { state: "booting", updatedAt: claimStamp },
-  });
+  const claimed = await writeClaim((tx) =>
+    tx.computer.updateMany({
+      where: {
+        id: computerId,
+        ...claimWhere,
+        // A start this one reclaims from may have marked its new machine since it was read.
+        restorePending: existing.restorePending,
+        maintenanceId: existing.maintenanceId ?? null,
+        ...ownership(),
+      },
+      data: { state: "booting", updatedAt: claimStamp },
+    }),
+  );
   if (claimed.count !== 1) throw busy("claim_lost");
   let provisioned: ComputerRef | undefined;
   let recoverySpent = false;
@@ -681,7 +778,7 @@ export async function provisionComputer(
       !continued && usageSize ? { runningSize: usageSize, runningSizeSince: runningSince } : {};
     // One write stores the machine and leaves "booting", and the same transaction drops the
     // record that would delete the machine later: from here the computer answers for it.
-    const activated = await deps.prisma.$transaction(async (tx) => {
+    const activated = await writeClaim(async (tx) => {
       const stored = await tx.computer.updateMany({
         where: {
           id: computerId,
@@ -689,7 +786,7 @@ export async function provisionComputer(
           updatedAt: claimStamp,
           ...previousRef,
           maintenanceId: existing.maintenanceId ?? null,
-          ...(context.botId ? { bots: { some: { id: context.botId, archivedAt: null } } } : {}),
+          ...ownership(),
         },
         data: {
           state: "running",
@@ -717,7 +814,7 @@ export async function provisionComputer(
       if (stored.count === 1)
         await deps.jobs.cancelIn(tx, machineCleanupJobKey(ref.kind, ref.providerRef));
       return stored;
-    });
+    }, true);
     if (activated.count !== 1) {
       throw busy("activation_lost");
     }
@@ -953,7 +1050,157 @@ async function rollbackProvisionedComputer(
   }
 }
 
+type WorkerTarget = {
+  computerId: string;
+  botId: string;
+  runId: string;
+  workerId: string;
+  runFence: number;
+};
+type SeatClaim = {
+  org: string;
+  spaceId: string;
+  userId: string;
+  homeSpaceId: string;
+  workerId: string;
+  runFence: number;
+};
+
+class SeatAccessLost extends Error {
+  constructor() {
+    super("The bot's computer changed; start the task again.");
+  }
+}
+
+async function executionHome(
+  tx: Pick<Prisma.TransactionClient, "$queryRaw">,
+  scope: { org: string; spaceId: string; userId: string },
+  target: WorkerTarget,
+) {
+  const [seat] = await tx.$queryRaw<{ homeSpaceId: string | null }[]>`
+ SELECT torchling_governance.private_execution_home(${scope.org},${scope.spaceId},${scope.userId},
+   ${target.botId},${target.runId},${target.workerId},${target.runFence}::int) AS "homeSpaceId"`;
+  if (!seat?.homeSpaceId || seat.homeSpaceId === scope.spaceId) throw new SeatAccessLost();
+  return seat.homeSpaceId;
+}
+
+// Never infer authorization from computerId. It may name the legacy machine,
+// the personal team machine, or a machine whose permission has since expired.
+async function seatClaim(
+  prisma: PrismaClient,
+  target: WorkerTarget,
+): Promise<SeatClaim | undefined> {
+  const org = companyWorkspaceOrg();
+  const ctx = currentDbContext();
+  if (!org || ctx?.kind !== "tenant") return;
+  const [local] = await prisma.$queryRaw<{ id: string }[]>`
+  SELECT id FROM public.computers WHERE id=${target.computerId} AND "spaceId"=${ctx.spaceId}`;
+  if (local) return;
+  if (process.env.SANDBOX_PROVIDER !== "docker") throw new SeatAccessLost();
+  const scope = { org, spaceId: ctx.spaceId, userId: ctx.userId };
+  const homeSpaceId = await executionHome(prisma, scope, target);
+  return { ...scope, homeSpaceId, workerId: target.workerId, runFence: target.runFence };
+}
+
+// runAsTenant selects the tenant on connection checkout. An interactive transaction
+// already owns its connection, so mirror the verified switch transaction-locally.
+async function inSeatHome<T>(
+  tx: Prisma.TransactionClient,
+  seat: SeatClaim,
+  work: () => Promise<T>,
+) {
+  const home = { spaceId: seat.homeSpaceId, userId: seat.userId };
+  const changed = await tx.$queryRaw<
+    { space: string }[]
+  >`SELECT set_config('app.space_id',${home.spaceId},true) AS space
+  WHERE current_setting('app.space_id',true)=${seat.spaceId} AND current_setting('app.user_id',true)=${seat.userId}
+  AND current_setting('app.rls_bypass',true)='off'`;
+  if (!changed.length) throw new SeatAccessLost();
+  const result = await runAsTenant(home, work);
+  await tx.$queryRaw`SELECT set_config('app.space_id',${seat.spaceId},true)`;
+  return result;
+}
+
+async function withSeatLock<T>(
+  prisma: PrismaClient,
+  seat: SeatClaim,
+  input: WorkerTarget,
+  acquire: boolean,
+  work: (tx: Prisma.TransactionClient) => Promise<T>,
+) {
+  const ctx = currentDbContext();
+  if (
+    ctx?.kind !== "tenant" ||
+    ctx.userId !== seat.userId ||
+    ctx.spaceId !== seat.spaceId ||
+    companyWorkspaceOrg() !== seat.org ||
+    process.env.SANDBOX_PROVIDER !== "docker"
+  )
+    throw new SeatAccessLost();
+  return withTransactionRetry(() =>
+    prisma.$transaction(async (tx) => {
+      if ((await executionHome(tx, seat, input)) !== seat.homeSpaceId) throw new SeatAccessLost();
+      const home = { userId: seat.userId, spaceId: seat.homeSpaceId };
+      const key = computerScopeKey({ ...home, mode: "team" });
+      const marker = desktopSetting(home, input.computerId).setting;
+      await inSeatHome(tx, seat, async () => {
+        const [pc] = await tx.$queryRaw<{ id: string; maintenanceId: string | null }[]>`
+    SELECT pc.id,pc."maintenanceId" FROM public.computers pc
+    JOIN public.space_setting_overrides m ON m."spaceId"=pc."spaceId" AND m."userId"=pc."userId" AND m.setting=${marker}
+    WHERE pc.id=${input.computerId} AND pc."spaceId"=${home.spaceId} AND pc."userId"=${home.userId}
+     AND pc.kind='docker' AND pc.scope='team' AND pc."scopeKey"=${key}
+    FOR UPDATE OF pc FOR SHARE OF m`;
+        if (!pc) throw new SeatAccessLost();
+        if (pc.maintenanceId && pc.maintenanceId !== input.runId) {
+          if (acquire) throw new ComputerBusyError();
+          throw new SeatAccessLost();
+        }
+      });
+      // The computer lock may have waited behind a different worker. Recheck the
+      // original run and thread in the source tenant before making any lease change.
+      if (acquire) await lockOwnedRun(tx, input);
+      else await tx.$queryRaw`SELECT id FROM runs WHERE id=${input.runId} FOR SHARE`;
+      if ((await executionHome(tx, seat, input)) !== seat.homeSpaceId) throw new SeatAccessLost();
+      if (acquire)
+        await tx.run.update({
+          where: { id: input.runId },
+          data: { computerUseStartedAt: new Date() },
+        });
+      return inSeatHome(tx, seat, () => work(tx));
+    }),
+  );
+}
+
+async function extendSeatLease(
+  prisma: PrismaClient,
+  lease: ComputerExecutionLease,
+  seat: SeatClaim,
+  ttl: number,
+) {
+  const target = { ...lease, workerId: seat.workerId, runFence: seat.runFence };
+  try {
+    return await withSeatLock(prisma, seat, target, false, async (tx) => {
+      const now = new Date();
+      const result = await tx.computerExecutionLease.updateMany({
+        where: {
+          computerId: lease.computerId,
+          botId: lease.botId,
+          runId: lease.runId,
+          fence: lease.fence,
+          expiresAt: { gt: now },
+        },
+        data: { expiresAt: new Date(now.getTime() + ttl) },
+      });
+      return result.count === 1;
+    });
+  } catch (error) {
+    if (error instanceof SeatAccessLost) return false;
+    throw error;
+  }
+}
+
 export interface ComputerExecutionLease {
+  seat?: SeatClaim;
   computerId: string;
   botId: string;
   runId: string;
@@ -1113,6 +1360,14 @@ export async function acquireComputerExecutionLease(
     botId: string;
   } & ({ workerId: string; runFence: number } | { workerId?: never; runFence?: never }),
 ): Promise<ComputerExecutionLease | null> {
+  if (input.workerId !== undefined) {
+    const seat = await seatClaim(prisma, input);
+    if (seat)
+      return withSeatLock(prisma, seat, input, true, async (tx) => ({
+        ...(await writeComputerLease(tx, input, true)),
+        seat,
+      }));
+  }
   const computer = await prisma.computer.findUniqueOrThrow({ where: { id: input.computerId } });
   if (computer.maintenanceId && computer.maintenanceId !== input.runId)
     throw new ComputerBusyError();
@@ -1164,71 +1419,87 @@ export async function acquireComputerExecutionLease(
           data: { computerUseStartedAt: new Date() },
         });
       }
-      const now = new Date();
-      if (companyWorkspaceOrg()) {
-        const foreign = await tx.computerExecutionLease.findFirst({
-          where: {
-            computerId: input.computerId,
-            botId: { not: input.botId },
-            expiresAt: { gt: now },
-          },
-          select: { id: true },
-        });
-        if (foreign) throw new ComputerBusyError();
-      }
-      const expiresAt = new Date(now.getTime() + EXECUTION_LEASE_MS);
-      const [reclaimed] = await tx.computerExecutionLease.updateManyAndReturn({
-        where: {
-          computerId: input.computerId,
-          botId: input.botId,
-          OR: [{ expiresAt: { lt: now } }, ...(ownsRun ? [{ runId: input.runId }] : [])],
-        },
-        data: {
-          runId: input.runId,
-          expiresAt,
-          fence: { increment: 1 },
-        },
-        select: { fence: true },
-      });
-      if (reclaimed) {
-        return validateAcquiredComputerLease(
-          tx,
-          {
-            computerId: input.computerId,
-            botId: input.botId,
-            runId: input.runId,
-            fence: reclaimed.fence,
-          },
-          ownsRun,
-        );
-      }
-      try {
-        const created = await tx.computerExecutionLease.create({
-          data: {
-            computerId: input.computerId,
-            botId: input.botId,
-            runId: input.runId,
-            fence: 1,
-            expiresAt,
-          },
-          select: { fence: true },
-        });
-        return validateAcquiredComputerLease(
-          tx,
-          {
-            computerId: input.computerId,
-            botId: input.botId,
-            runId: input.runId,
-            fence: created.fence,
-          },
-          ownsRun,
-        );
-      } catch (error) {
-        if (isUniqueViolation(error)) throw new ComputerBusyError();
-        throw error;
-      }
+      return writeComputerLease(tx, input, ownsRun);
     }),
   );
+}
+
+async function writeComputerLease(
+  tx: Prisma.TransactionClient,
+  input: { botId: string; computerId: string; runId: string },
+  ownsRun: boolean,
+) {
+  const now = new Date();
+  let nextFence: number | undefined;
+  if (companyWorkspaceOrg()) {
+    const foreign = await tx.computerExecutionLease.findFirst({
+      where: {
+        computerId: input.computerId,
+        botId: { not: input.botId },
+        expiresAt: { gt: now },
+      },
+      select: { id: true },
+    });
+    if (foreign) throw new ComputerBusyError();
+    // The provider compares fences across bots sharing one screen.
+    const last = await tx.computerExecutionLease.findFirst({
+      where: { computerId: input.computerId },
+      orderBy: { fence: "desc" },
+      select: { fence: true },
+    });
+    nextFence = (last?.fence ?? 0) + 1;
+  }
+  const expiresAt = new Date(now.getTime() + EXECUTION_LEASE_MS);
+  const [reclaimed] = await tx.computerExecutionLease.updateManyAndReturn({
+    where: {
+      computerId: input.computerId,
+      botId: input.botId,
+      OR: [{ expiresAt: { lt: now } }, ...(ownsRun ? [{ runId: input.runId }] : [])],
+    },
+    data: {
+      runId: input.runId,
+      expiresAt,
+      fence: nextFence ?? { increment: 1 },
+    },
+    select: { fence: true },
+  });
+  if (reclaimed) {
+    return validateAcquiredComputerLease(
+      tx,
+      {
+        computerId: input.computerId,
+        botId: input.botId,
+        runId: input.runId,
+        fence: reclaimed.fence,
+      },
+      ownsRun,
+    );
+  }
+  try {
+    const created = await tx.computerExecutionLease.create({
+      data: {
+        computerId: input.computerId,
+        botId: input.botId,
+        runId: input.runId,
+        fence: nextFence ?? 1,
+        expiresAt,
+      },
+      select: { fence: true },
+    });
+    return validateAcquiredComputerLease(
+      tx,
+      {
+        computerId: input.computerId,
+        botId: input.botId,
+        runId: input.runId,
+        fence: created.fence,
+      },
+      ownsRun,
+    );
+  } catch (error) {
+    if (isUniqueViolation(error)) throw new ComputerBusyError();
+    throw error;
+  }
 }
 
 async function validateAcquiredComputerLease(
@@ -1308,12 +1579,17 @@ async function waitForComputerLease(
           where: { id: input.botId },
           select: { computerId: true, computerSwitching: true, archivedAt: true },
         });
-        if (!bot || bot.archivedAt || bot.computerId !== input.computerId)
+        if (
+          !bot ||
+          bot.archivedAt ||
+          (bot.computerId !== input.computerId && !(await seatClaim(prisma, input)))
+        )
           return { changed: true as const };
         if (bot.computerSwitching) return undefined;
         const lease = await acquireComputerExecutionLease(prisma, input);
         return lease ?? (await acquireDedicatedScreenLeaseFence(prisma, input));
       } catch (error) {
+        if (error instanceof SeatAccessLost) throw error;
         if (!(error instanceof ComputerBusyError) && !isRetryableError(error)) throw error;
         return undefined;
       }
@@ -1337,6 +1613,7 @@ export async function renewComputerExecutionLease(
 ): Promise<boolean> {
   if (!lease) return true;
   const now = new Date();
+  if (lease.seat) return extendSeatLease(prisma, lease, lease.seat, EXECUTION_LEASE_MS);
   const renewed = await prisma.computerExecutionLease.updateMany({
     where: {
       computerId: lease.computerId,
@@ -1356,6 +1633,7 @@ export async function holdComputerExecutionLeaseForTakeover(
 ): Promise<boolean> {
   if (!lease) return true;
   const now = new Date();
+  if (lease.seat) return extendSeatLease(prisma, lease, lease.seat, 24 * 60 * 60_000);
   const held = await prisma.computerExecutionLease.updateMany({
     where: {
       computerId: lease.computerId,
@@ -1378,12 +1656,17 @@ export async function releaseComputerExecutionLease(
   // Keep the row as an expired tombstone so the next run for this bot increments
   // its fence. Deleting it resets the fence to 1, which lets a still-open screen
   // session from the previous run reject the new run as stale.
-  await expireComputerExecutionLeases(prisma, {
-    computerId: lease.computerId,
-    botId: lease.botId,
-    runId: lease.runId,
-    fence: lease.fence,
-  });
+  const expire = () =>
+    expireComputerExecutionLeases(prisma, {
+      computerId: lease.computerId,
+      botId: lease.botId,
+      runId: lease.runId,
+      fence: lease.fence,
+    });
+  // Cleanup is allowed after withdrawal, but only for the exact original fence.
+  if (lease.seat)
+    await runAsTenant({ userId: lease.seat.userId, spaceId: lease.seat.homeSpaceId }, expire);
+  else await expire();
   // Postgres signals at commit via lease_change_signals. Local fanout has no DB listener.
   if (realtime && !realtime.describe().capabilities.distributed) {
     await bestEffort(

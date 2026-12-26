@@ -1,3 +1,4 @@
+import { PRIVATE_BOT_NOT_ELIGIBLE } from "@rakazo/contracts";
 import type {
   BotExternalIdentity,
   LiveMeetingBotEligibility,
@@ -11,7 +12,7 @@ import { mountableBuiltinSkills } from "../stage-a/composition/office-skills.pro
 
 export type MeetingActor = { orgId: string; spaceId: string; userId: string; sessionId: string };
 export type Query = Pick<PoolClient, "query">;
-type Bot = { botId: string; name: string; archived: boolean };
+type Bot = { botId: string; name: string; archived: boolean; privateInternal: boolean };
 type Source = BotExternalIdentity["source"];
 
 function denied(
@@ -41,7 +42,9 @@ function denied(
 export async function ownedBots(tx: Query, a: MeetingActor, botId?: string) {
   return (
     await tx.query<Bot>(
-      `SELECT b.id AS "botId", b.name, b."archivedAt" IS NOT NULL AS archived
+      `SELECT b.id AS "botId", b.name, b."archivedAt" IS NOT NULL AS archived,
+    (torchling_governance.external_bot_class($1,$2,$3,b.id)
+      IN ('personal_external','enterprise_public','project_public')) IS NOT TRUE AS "privateInternal"
     FROM public.bots b JOIN public.spaces s ON s.id=b."spaceId"
     JOIN public.space_members sm ON sm."spaceId"=s.id AND sm."organizationId"=s."organizationId" AND sm."userId"=b."userId"
     JOIN public.member m ON m."organizationId"=s."organizationId" AND m."userId"=sm."userId"
@@ -68,6 +71,8 @@ export async function resolveBotExternalIdentity(
   const [bot] = await ownedBots(tx, a, botId);
   if (!bot) return denied(source, "SPACE_ACCESS_REVOKED");
   if (bot.archived) return denied(source, "BOT_ARCHIVED");
+  if (bot.privateInternal)
+    throw new ClientError("FORBIDDEN", "普通私人 Bot 不能参加外部会议", PRIVATE_BOT_NOT_ELIGIBLE);
   const domain = env.INBOUND_EMAIL_DOMAIN?.trim();
   if (source === "torchlink" ? !enterprise : !domain) return denied(source);
   const { rows } = await tx.query<{ mailboxAddress: string; fencingEpoch: number | null }>(
@@ -139,7 +144,9 @@ export async function listEligibility(tx: Query, a: MeetingActor) {
       result.push({ botId, name, eligible: true, reasonCode: null, humanReasonZh: null });
     } catch (error) {
       if (!(error instanceof ClientError)) throw error;
-      const reasonCode = error.code;
+      // The list contract has a closed reason enum. Admission retains the precise denial code.
+      const reasonCode =
+        error.code === PRIVATE_BOT_NOT_ELIGIBLE ? "SPACE_ACCESS_REVOKED" : error.code;
       if (
         reasonCode !== "NO_EXTERNAL_MAILBOX" &&
         reasonCode !== "BOT_ARCHIVED" &&

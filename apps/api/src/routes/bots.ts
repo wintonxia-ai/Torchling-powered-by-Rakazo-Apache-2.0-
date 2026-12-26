@@ -694,7 +694,13 @@ export function botsRoutes(ctx: RouterContext) {
       claimEmailAddress: authed.bots.claimEmailAddress.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
         if (bot.userId !== context.actor.userId) throw new ORPCError("FORBIDDEN");
-        return claimBotEmailAddress(deps.prisma, deps.env.inboundEmailDomain, bot.id, input.name);
+        return claimBotEmailAddress(
+          deps.prisma,
+          deps.env.inboundEmailDomain,
+          bot.id,
+          input.name,
+          context.actor,
+        );
       }),
       rotateWebhookSecret: authed.bots.rotateWebhookSecret.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
