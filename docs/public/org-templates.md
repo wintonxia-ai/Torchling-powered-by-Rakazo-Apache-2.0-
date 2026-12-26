@@ -1,4 +1,4 @@
-# 默认内置 AI 组织模板库（9 套开箱团队）
+# AI 组织模板库与九项组织技能（9 套开箱团队 × 9 项多 Bot 组织技能）
 
 Torchling 炬灵 —— 开源、私有化、可持续进化的 AI 组织基础设施。  
 Torchling — Open-Source Infrastructure for AI Organizations.
@@ -6,7 +6,7 @@ Torchling — Open-Source Infrastructure for AI Organizations.
 让每个人、每家企业，都能拥有自己的 AI 组织。  
 Own Your AI Organization.
 
-AI 组织模板把若干岗位编成一组，并预置内部工作流。选用模板只完成初始化，成员确认、权限核对与首次任务仍须按界面完成。岗位中文名见[标准岗位模板库](./position-templates.md)，技能说明见[官方内置技能库](./skills-library.md)。
+AI 组织模板把若干岗位编成一组，并预置内部工作流与成套组织技能。选用模板只完成初始化，成员确认、权限核对与首次任务仍须按界面完成。岗位中文名见[标准岗位模板库](./position-templates.md)，完整四栏来源与四层挂载治理见[技能中心目录](./skills-library.md)。
 
 工作台启用路径：登录工作台，打开能力中心，进入 AI 组织模板，预览纲领、席位与节点后创建。无权限时由组织负责人或企业管理员办理。创建后可按授权调整成员，但独立审查岗不得改由本轮执行岗兼任。
 
@@ -220,3 +220,21 @@ AI 组织模板把若干岗位编成一组，并预置内部工作流。选用�
 | O04 | 经营财务与合规组 | 企业 | J01 / J09 / J07 / J10 | 现网已上线 |
 
 默认前台常见可直接选用的企业模板包括企业日常办公与运营组、客户交付与项目服务组；其余模板按场景包或权限展示。以当期能力中心目录为准。
+
+## 四、九项多 Bot 组织技能（成套加载、不占成员 5 槽）
+
+与 9 套组织模板配套，平台提供 9 项多 Bot 组织技能（官方 1 项 + 企业 8 项），由 AI 组织按模板默认成套加载，组织所有者可在组织空间按需启停；**9 项全部不占成员 5 槽，禁止单独挂给单个 Bot**，运行须满足至少 **2 席**本空间在岗助手（推荐 **3 席**），**执行者不得自验**。
+
+| 序号 | 唯一 ID | 分组 | 中文名称 | 核心分工与交付 |
+| --- | --- | --- | --- | --- |
+| 1 | `builtin:org:evolution-regression-loop` | 基础治理 | 进化观察与独立评测 | 进化官观察提案 × 进化评测官只读盲审否决（仅进化组织，采纳由本人拍板） |
+| 2 | `builtin:torchling:dual-bot-red-blue-review` | 基础治理 | 双助手正向执行 × 反向审查（红蓝对抗） | 执行席产出 × 红队席独立盲审挑刺 × 组长收敛 |
+| 3 | `builtin:org:multi-seat-handoff-acceptance` | 基础治理 | 多席任务交接与成果验收 | 发起拆解席 × 执行席 × 独立验收席（按交付件逐项签收 / 退回 / 复验） |
+| 4 | `builtin:org:ppt-outline-deck` | 多 Bot 业务 | 演示文稿大纲与汇报页生成 | 策划主笔席 × 视觉排版席 × 听众 / 投资人红队席 |
+| 5 | `builtin:org:bid-dissection-audit` | 多 Bot 业务 | 招投标文件拆解与防废标核查 | 招标拆解席 × 方案应答席 × 废标红队席 |
+| 6 | `builtin:org:contract-diff-redline` | 多 Bot 业务 | 新旧合同逐条找茬对比 | 逐条比对席 × 法务商业风控席 × 谈判策略席 |
+| 7 | `builtin:org:sales-visit-review` | 多 Bot 业务 | 客户拜访与销售跟进复盘 | 信息提炼席 × 商机诊断席 × 跟进策划席 |
+| 8 | `builtin:org:finance-expense-audit` | 多 Bot 业务 | 财务报销、发票与预算异常初审 | 票据核验席 × 预算对照席 × 合规复核席（不自动审批或付款） |
+| 9 | `builtin:org:resume-screen-interview` | 多 Bot 业务 | 招聘简历快筛与实操面试题生成 | 岗位匹配席 × 实操出题席 × 反偏见复核席（由人工决定录用） |
+
+在线网页版见 [https://www.torchling.com/docs/org-templates.html](https://www.torchling.com/docs/org-templates.html)。
