@@ -6,7 +6,7 @@ Torchling — Open-Source Infrastructure for AI Organizations.
 让每个人、每家企业，都能拥有自己的 AI 组织。  
 Own Your AI Organization.
 
-本文说明炬灵当前公开版本的能力边界：哪些已经上线、哪些仍属后续规划。操作步骤见[快速上手](./quickstart.md)与线上操作手册 [https://www.torchling.com/explore/](https://www.torchling.com/explore/)。
+本文说明炬灵当前公开版本的能力边界：哪些已经上线、哪些仍属后续规划。操作步骤见[快速上手](./quickstart.md)与[产品文档中心](https://www.torchling.com/docs/)。14 章图解操作手册直链为 [https://www.torchling.com/docs/manual.html](https://www.torchling.com/docs/manual.html)。
 
 ## 一、产品定位
 

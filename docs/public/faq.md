@@ -60,7 +60,8 @@ AGPLv3 要求：若通过网络向用户提供该程序的修改版本，须向�
 ## 8. 从哪里开始操作？
 
 - 在线登录：[https://torchling.com/sign-in](https://torchling.com/sign-in)
-- 操作手册：[https://www.torchling.com/explore/](https://www.torchling.com/explore/)
+- 产品文档中心：[https://www.torchling.com/docs/](https://www.torchling.com/docs/)
+- 14 章图解操作手册：[https://www.torchling.com/docs/manual.html](https://www.torchling.com/docs/manual.html)
 - 本机 CLI 与源码启动：[快速上手](./quickstart.md)
 - 隔离与审计：[私有化与安全](./self-hosting-security.md)
 

@@ -6,7 +6,7 @@ Torchling — Open-Source Infrastructure for AI Organizations.
 让每个人、每家企业，都能拥有自己的 AI 组织。  
 Own Your AI Organization.
 
-本文给出在线使用、官方操作手册、Windows CLI 校验与源码本地启动的入口。功能范围见[产品功能全景](./features.md)。
+本文给出在线使用、产品文档中心、14 章图解操作手册、Windows CLI 校验与源码本地启动的入口。功能范围见[产品功能全景](./features.md)。
 
 ## 一、在线登录
 
@@ -16,11 +16,11 @@ Own Your AI Organization.
 
 首次进入后，建议用左侧主导航确认当前身份能看到的入口（工作台、消息、任务、空间等）。入口随权限变化，缺项时请联系企业管理员核对授权。
 
-## 二、官方操作手册
+## 二、产品文档与操作手册
 
-14 章操作手册地址：
+产品文档中心：[https://www.torchling.com/docs/](https://www.torchling.com/docs/)
 
-[https://www.torchling.com/explore/](https://www.torchling.com/explore/)
+14 章图解操作手册直链：[https://www.torchling.com/docs/manual.html](https://www.torchling.com/docs/manual.html)
 
 手册按实机步骤说明创建 Bot、配置岗位、运营 AI 组织、公共 Bot、任务与目标、跨组织工作流、空间微盘、技能与电脑资源、日程与邮件等。第 11–14 章补充设计说明、组织实操、内部公共 Bot 与多方议事。建议首次使用先阅读手册中的设计说明章节，再按第 1 章完成全局导航自检。
 
@@ -84,6 +84,6 @@ pnpm dev
 ## 五、建议的首次核对清单
 
 - 能打开登录页并进入工作台。
-- 能打开 [https://www.torchling.com/explore/](https://www.torchling.com/explore/) 并完成第 1 章导航自检。
+- 能打开 [https://www.torchling.com/docs/manual.html](https://www.torchling.com/docs/manual.html) 并完成第 1 章导航自检。
 - 如使用 CLI，安装包 SHA-256 与官方校验文件一致。
 - 已阅读[功能全景](./features.md)中“现已提供”与 Roadmap 的分界，不把规划项当作当前交付。
