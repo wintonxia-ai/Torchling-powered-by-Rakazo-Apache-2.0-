@@ -154,7 +154,7 @@ export function BotRoutineCard({
     <section
       aria-label="例行任务"
       data-testid="workbench-routine-card"
-      className="space-y-2.5 rounded-xl border bg-card/85 p-3.5 text-body-sm"
+      className="min-w-0 max-w-full space-y-2.5 overflow-x-hidden rounded-xl border bg-card/85 p-3.5 text-body-sm"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">

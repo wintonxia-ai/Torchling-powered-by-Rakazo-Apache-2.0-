@@ -29,7 +29,8 @@ import { useKeepAliveActive } from "../KeepAliveHost";
 import { useWorkspace } from "../workspace-context";
 import type { BotMemoryRpc } from "./BotMemoryListCard";
 import { BotMemoryListCard } from "./BotMemoryListCard";
-import { ArchivePrivateBot } from "./private-profile";
+import { ArchivePrivateBot, BotPersonaCard } from "./private-profile";
+import { extractPublicBotSkills, usePublicBotComposerSkills } from "./public-bot-details";
 import type { Focus } from "./use-insight";
 import { useInsight } from "./use-insight";
 
@@ -305,8 +306,11 @@ export function BotSettingsDialog({
   onSaveVoice,
   memoryRpc,
   initialMemoryDocuments,
+  memoryAllowRemoteRead = true,
+  memoryLoadOnMount = true,
   canArchive = false,
   threadId,
+  teamId,
 }: {
   bot: Bot;
   open: boolean;
@@ -323,8 +327,11 @@ export function BotSettingsDialog({
   onSaveVoice?: (patch: BotVoicePatch) => void;
   memoryRpc?: Partial<BotMemoryRpc>;
   initialMemoryDocuments?: MemoryDocument[];
+  memoryAllowRemoteRead?: boolean;
+  memoryLoadOnMount?: boolean;
   canArchive?: boolean;
   threadId?: string;
+  teamId?: string | null;
 }) {
   const ids = useId();
   const queries = useSpaceQueries();
@@ -335,6 +342,8 @@ export function BotSettingsDialog({
   const identity = `${bot.id}:${bot.spaceId}`;
   const seen = useRef(identity);
   const allowed = usePersonalEvolutionAccess(data.uid, bot.spaceId);
+  const composerSkills = usePublicBotComposerSkills(bot.id, !editable && open);
+  const readOnlySkills = extractPublicBotSkills({ composerSkills });
   const card = useSave({
     save: (description: string, rpc) => rpc.bots.update({ botId: bot.id, description }),
     stale: [queries.bots.list.key(), queries.bots.get.queryKey({ input: { botId: bot.id } })],
@@ -353,16 +362,20 @@ export function BotSettingsDialog({
       onOpenChange(false);
     }
   }, [identity, onOpenChange]);
-  if (!editable) return null;
   const description = draft ?? bot.description;
   const dirty = description.trim() !== bot.description;
   const shown = open && slotActive;
+  const orgTeamId = teamId ?? null;
   return (
     <TorchlingModal
       open={shown}
       size="lg"
       title={`管理「${bot.name}」`}
-      subtitle="原地管理人设、对话声音、长期记忆、技能权限、批准记录与运行规范。"
+      subtitle={
+        editable
+          ? "原地管理人设、对话声音、长期记忆、技能权限、批准记录与运行规范。"
+          : "原地查看人设、对话声音、长期记忆、技能权限、批准记录与运行规范。"
+      }
       testId="bot-settings-dialog"
       onClose={() => onOpenChange(false)}
       footer={
@@ -379,7 +392,7 @@ export function BotSettingsDialog({
           <TabsTrigger value="approvals">批准与变更记录</TabsTrigger>
           <TabsTrigger value="runtime">运行与规范</TabsTrigger>
         </TabsList>
-        <TabsContent value="persona" className="mt-4 space-y-4">
+        <TabsContent value="persona" className="mt-4 min-w-0 space-y-4">
           {shown && (
             <BotPositionSection
               bot={bot}
@@ -389,96 +402,134 @@ export function BotSettingsDialog({
               onCloseDialog={() => onOpenChange(false)}
             />
           )}
-          <section
-            data-testid="bot-settings-preference-section"
-            className="space-y-2 rounded-xl border bg-card/70 p-4"
-          >
-            <p className="text-caption text-muted-foreground">
-              仅作为你对这位同事的个人补充偏好生效，不会覆盖企业规范或岗位安全边界。
-            </p>
-            <InstructionSettings bot={bot} profile onSaved={onSaved} />
-          </section>
-          <section className="space-y-2 rounded-xl border bg-card/70 p-4">
-            <SectionHeading variant="label">对外邮箱与简介</SectionHeading>
-            <fieldset disabled={card.pending} className="min-w-0">
-              <DescriptionGroup
-                profile
-                ids={ids}
-                description={description}
-                onDescriptionChange={setDraft}
-                onCommit={() => {
-                  if (dirty) card.run(description.trim());
-                }}
-                feedback={
-                  card.pending
-                    ? "正在保存…"
-                    : dirty
-                      ? "有未保存的修改"
-                      : card.input !== undefined && !card.error
-                        ? "对外简介已保存"
-                        : undefined
-                }
-              />
-            </fieldset>
-          </section>
+          {editable ? (
+            <>
+              <section
+                data-testid="bot-settings-preference-section"
+                className="space-y-2 rounded-xl border bg-card/70 p-4"
+              >
+                <p className="text-caption text-muted-foreground">
+                  仅作为你对这位同事的个人补充偏好生效，不会覆盖企业规范或岗位安全边界。
+                </p>
+                <InstructionSettings bot={bot} profile onSaved={onSaved} />
+              </section>
+              <section className="space-y-2 rounded-xl border bg-card/70 p-4">
+                <SectionHeading variant="label">对外邮箱与简介</SectionHeading>
+                <fieldset disabled={card.pending} className="min-w-0">
+                  <DescriptionGroup
+                    profile
+                    ids={ids}
+                    description={description}
+                    onDescriptionChange={setDraft}
+                    onCommit={() => {
+                      if (dirty) card.run(description.trim());
+                    }}
+                    feedback={
+                      card.pending
+                        ? "正在保存…"
+                        : dirty
+                          ? "有未保存的修改"
+                          : card.input !== undefined && !card.error
+                            ? "对外简介已保存"
+                            : undefined
+                    }
+                  />
+                </fieldset>
+              </section>
+            </>
+          ) : (
+            <div className="min-w-0 space-y-3">
+              <BotPersonaCard bot={bot} editable={false} />
+              {bot.description ? (
+                <p className="break-words text-body-sm text-muted-foreground">{bot.description}</p>
+              ) : null}
+            </div>
+          )}
           <BotVoiceCard
             botId={bot.id}
             spaceId={bot.spaceId}
             voiceId={bot.voiceId}
             autoSpeak={bot.autoSpeak}
-            editable={voiceEditable}
+            editable={editable && voiceEditable}
             compact={false}
             voiceStatus={voiceStatus}
             loadStatus={Boolean(voiceStatus !== undefined || voiceRpc)}
             voiceRpc={voiceRpc}
             saving={voiceSaving}
-            onSave={voiceEditable ? onSaveVoice : undefined}
+            onSave={editable && voiceEditable ? onSaveVoice : undefined}
           />
         </TabsContent>
-        <TabsContent value="memory" className="mt-4">
+        <TabsContent value="memory" className="mt-4 min-w-0">
           {tab === "memory" && shown ? (
             <BotMemoryListCard
               botId={bot.id}
               botName={bot.name}
               editable={editable}
               defaultExpanded
-              allowRemoteRead
-              loadOnMount
+              allowRemoteRead={memoryAllowRemoteRead}
+              loadOnMount={memoryLoadOnMount}
               initialDocuments={initialMemoryDocuments}
               memoryRpc={memoryRpc}
             />
           ) : null}
         </TabsContent>
-        <TabsContent value="skills" className="mt-4 space-y-4">
+        <TabsContent value="skills" className="mt-4 min-w-0 space-y-4">
           {tab === "skills" && shown ? (
-            <>
-              <BotSkillControlPanel space={bot.spaceId} botId={bot.id} hideOrgLink />
-              <BotApps bot={bot} />
-              <HarnessControls botId={bot.id} />
-              <details className="rounded-xl border bg-card/70 p-4">
-                <summary className="cursor-pointer text-body-sm font-medium">
-                  工具级审批规则
-                </summary>
-                <div className="mt-3">
-                  <ApprovalRulesSettings scope="space" />
-                </div>
-              </details>
-            </>
+            editable ? (
+              <>
+                <BotSkillControlPanel space={bot.spaceId} botId={bot.id} hideOrgLink />
+                <BotApps bot={bot} />
+                <HarnessControls botId={bot.id} />
+                <details className="rounded-xl border bg-card/70 p-4">
+                  <summary className="cursor-pointer text-body-sm font-medium">
+                    工具级审批规则
+                  </summary>
+                  <div className="mt-3">
+                    <ApprovalRulesSettings scope="space" />
+                  </div>
+                </details>
+              </>
+            ) : (
+              <section
+                data-testid="bot-settings-skills-readonly"
+                className="space-y-2 rounded-xl border bg-card/70 p-4"
+              >
+                <SectionHeading variant="label">已开通能力 / 技能</SectionHeading>
+                {readOnlySkills.length > 0 ? (
+                  <ul className="flex flex-wrap gap-1.5">
+                    {readOnlySkills.map((skill) => (
+                      <li
+                        key={skill}
+                        className="rounded-full border bg-muted/60 px-2.5 py-0.5 text-caption text-foreground"
+                      >
+                        {skill}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-label text-muted-foreground">
+                    技能与权限沿用所属组织或管理员配置，当前仅支持查看。
+                  </p>
+                )}
+              </section>
+            )
           ) : null}
         </TabsContent>
-        <TabsContent value="approvals" className="mt-4 space-y-3">
+        <TabsContent value="approvals" className="mt-4 min-w-0 space-y-3">
           <p className="text-body-sm text-muted-foreground">
             助手提议建组织、改规则或申请高敏操作后的审批记录会留在这里，支持随时回滚
           </p>
-          {tab === "approvals" && shown && allowed && threadId ? (
+          {tab === "approvals" && shown && (orgTeamId || (allowed && threadId)) ? (
             <EvolutionProposalInbox
-              scopeKind="personal_home"
+              scopeKind={orgTeamId ? "ai_org" : "personal_home"}
               view="history"
               user={data.uid}
               space={bot.spaceId}
+              teamId={orgTeamId}
               leader={bot.id}
               threadId={threadId}
               emptyHint="暂无批准或变更记录"
+              legacy={<p className="text-body-sm text-muted-foreground">暂无批准或变更记录</p>}
             />
           ) : (
             <p className="text-body-sm text-muted-foreground">当前还不能读取批准与变更记录。</p>
@@ -490,7 +541,7 @@ export function BotSettingsDialog({
           ) : null}
         </TabsContent>
       </Tabs>
-      {canArchive ? <ArchivePrivateBot bot={bot} /> : null}
+      {editable && canArchive ? <ArchivePrivateBot bot={bot} /> : null}
     </TorchlingModal>
   );
 }

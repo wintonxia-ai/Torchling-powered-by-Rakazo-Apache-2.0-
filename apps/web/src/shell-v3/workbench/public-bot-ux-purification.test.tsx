@@ -3,7 +3,7 @@ import { i18n } from "@lingui/core";
 import { flush } from "@rakazo/core/test-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ComponentProps, ReactNode } from "react";
-import { act } from "react";
+import { act, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +18,12 @@ import type { Directory } from "../directory";
 import { EnterpriseAccess } from "../enterprise-access";
 import { Messages } from "../Messages";
 import { ServiceContext } from "./insight-panels";
-import { extractPublicBotSkills, sanitizePublicBotText } from "./public-bot-details";
+import {
+  extractPublicBotSkills,
+  PublicBotManageDialog,
+  PublicBotWorkbenchRail,
+  sanitizePublicBotText,
+} from "./public-bot-details";
 
 vi.hoisted(() => {
   vi.stubEnv("VITE_TORCHLING_V3", "1");
@@ -718,6 +723,215 @@ describe("W4B-A-UX-02: Public Bot empty-state subtitle and guide read-only sanit
       const textareas = [...host.querySelectorAll("textarea")];
       expect(textareas[0]?.value).toBe(rawGuide.responsibilities);
       expect(textareas[1]?.value).toBe(rawGuide.collaboration);
+    } finally {
+      await act(async () => root.unmount());
+      root.queryClient.clear();
+      host.remove();
+    }
+  });
+});
+
+describe("Item 1173: public and project Bot workbench rail parity", () => {
+  it("keeps the public Bot workbench rail free of static duty cards and opens them in one manage dialog", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createQueryRoot(host);
+    const writes = vi.fn();
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      writes(String(input));
+      return Response.json({ models: [], selected: null });
+    });
+    try {
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={root.queryClient}>
+            <QueryUserProvider value="emp-1">
+              <MemoryRouter>
+                <aside aria-label="工作台详情">
+                  <PublicBotWorkbenchRail
+                    uid="emp-1"
+                    bot="pub-parking"
+                    name="行政物业服务专员"
+                    guide={{
+                      description: "处理车位与园区行政咨询",
+                      color: "#0f766e",
+                      avatarSet: "rakazo",
+                      responsibilities: "协助员工办理车位租赁与门禁登记",
+                      collaboration: "",
+                      example: "",
+                      revision: 1,
+                      canEdit: false,
+                    }}
+                    onManage={() => undefined}
+                  />
+                </aside>
+              </MemoryRouter>
+            </QueryUserProvider>
+          </QueryClientProvider>,
+        ),
+      );
+      await act(flush);
+      expect(host.querySelector('[data-testid="bot-settings-button"]')?.textContent).toContain(
+        "管理",
+      );
+      expect(host.textContent).not.toContain("岗位能帮你做什么");
+      expect(host.textContent).not.toContain("对话声音");
+      expect(host.textContent).not.toContain("工作人设");
+      expect(host.textContent).not.toContain("长期记忆");
+      expect(
+        host.querySelector('[data-testid="workbench-ledger-card"]') ??
+          host.querySelector('[data-testid="public-bot-history"]'),
+      ).toBeTruthy();
+      const meta = [...host.querySelectorAll("dt")].map((node) => node.textContent);
+      expect(meta).toEqual(["模型", "企业规范", "岗位"]);
+    } finally {
+      await act(async () => root.unmount());
+      root.queryClient.clear();
+      host.remove();
+    }
+  });
+
+  it("opens public Bot static cards inside a single manage dialog without write calls", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createQueryRoot(host);
+    const writes = vi.fn();
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method && init.method !== "GET") writes(String(input), init.method);
+      return Response.json({ models: [], selected: null });
+    });
+    try {
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={root.queryClient}>
+            <QueryUserProvider value="emp-1">
+              <MemoryRouter>
+                <PublicBotManageDialog
+                  uid="emp-1"
+                  bot="pub-parking"
+                  name="行政物业服务专员"
+                  guide={{
+                    description: "处理车位与园区行政咨询",
+                    color: "#0f766e",
+                    avatarSet: "rakazo",
+                    responsibilities: "协助员工办理车位租赁与门禁登记",
+                    collaboration: "",
+                    example: "",
+                    revision: 1,
+                    canEdit: false,
+                  }}
+                  open
+                  onOpenChange={() => undefined}
+                />
+              </MemoryRouter>
+            </QueryUserProvider>
+          </QueryClientProvider>,
+        ),
+      );
+      await act(flush);
+      expect(document.querySelectorAll('[data-testid="bot-settings-dialog"]')).toHaveLength(1);
+      expect(document.body.textContent).toContain("岗位能帮你做什么");
+      const approvals = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+        (tab) => tab.textContent === "批准与变更记录",
+      )!;
+      await act(async () => {
+        approvals.click();
+        await flush();
+      });
+      expect(document.body.textContent).toContain(
+        "助手提议建组织、改规则或申请高敏操作后的审批记录会留在这里，支持随时回滚",
+      );
+      expect(document.body.textContent).toContain("暂无批准或变更记录");
+      expect(writes).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      root.queryClient.clear();
+      host.remove();
+    }
+  });
+
+  it("keeps a non-admin public Bot rail and manage dialog open without insights context requests", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createQueryRoot(host);
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url =
+        typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      requests.push(url);
+      if (url.includes("/insights/context")) {
+        return new Response("forbidden", { status: 403 });
+      }
+      return Response.json({ models: [], selected: null });
+    });
+    function NonAdminPublicBotWorkbench() {
+      const [open, setOpen] = useState(false);
+      const guide = {
+        description: "处理车位与园区行政咨询",
+        color: "#0f766e",
+        avatarSet: "rakazo" as const,
+        responsibilities: "协助员工办理车位租赁与门禁登记",
+        collaboration: "",
+        example: "",
+        revision: 1,
+        canEdit: false,
+      };
+      return (
+        <>
+          <aside aria-label="工作台详情">
+            <PublicBotWorkbenchRail
+              uid="emp-1"
+              bot="pub-parking"
+              name="行政物业服务专员"
+              guide={guide}
+              summary="园区门禁与车位咨询"
+              admin={false}
+              onManage={() => setOpen(true)}
+            />
+          </aside>
+          <PublicBotManageDialog
+            uid="emp-1"
+            bot="pub-parking"
+            name="行政物业服务专员"
+            admin={false}
+            guide={guide}
+            open={open}
+            onOpenChange={setOpen}
+          />
+        </>
+      );
+    }
+    try {
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={root.queryClient}>
+            <QueryUserProvider value="emp-1">
+              <MemoryRouter>
+                <NonAdminPublicBotWorkbench />
+              </MemoryRouter>
+            </QueryUserProvider>
+          </QueryClientProvider>,
+        ),
+      );
+      await act(flush);
+      expect(requests.some((url) => url.includes("/insights/context"))).toBe(false);
+      expect(host.querySelector('[data-testid="public-bot-detail-name"]')?.textContent).toBe(
+        "行政物业服务专员",
+      );
+      expect(host.querySelector('[data-testid="bot-settings-button"]')?.textContent).toContain(
+        "管理",
+      );
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('[data-testid="bot-settings-button"]')!.click();
+        await flush();
+      });
+      expect(requests.some((url) => url.includes("/insights/context"))).toBe(false);
+      expect(document.querySelectorAll('[data-testid="bot-settings-dialog"]')).toHaveLength(1);
+      expect(document.body.textContent).toContain("岗位能帮你做什么");
+      expect(document.body.textContent).toContain("协助员工办理车位租赁与门禁登记");
+      expect(document.body.textContent).toContain("技能与权限");
+      expect(document.body.textContent).toContain("批准与变更记录");
+      expect(document.body.textContent).toContain("运行与规范");
     } finally {
       await act(async () => root.unmount());
       root.queryClient.clear();

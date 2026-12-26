@@ -27,7 +27,6 @@ import { Link, useNavigate } from "react-router-dom";
 import { DocumentHostModal } from "../../components/doc-host/DocumentReferencesDrawer";
 import type { FileReference } from "../../components/doc-host/types";
 import type { BotVoicePatch, BotVoiceRpc } from "../../components/voice/BotVoiceCard";
-import { BotVoiceCard } from "../../components/voice/BotVoiceCard";
 import { useReplyProfile } from "../../lib/models/reply-model";
 import { useSave, useSpaceQueries } from "../../lib/query/query";
 import { useTeamDirectory } from "../../pages/role-workbench/ai-organizations";
@@ -38,7 +37,6 @@ import { useKeepAliveActive } from "../KeepAliveHost";
 import { Slot } from "../Slot";
 import { useWorkspace } from "../workspace-context";
 import type { BotMemoryRpc } from "./BotMemoryListCard";
-import { BotMemoryListCard } from "./BotMemoryListCard";
 import type { BotRoutineListState, BotRoutinesRpc } from "./BotRoutineCard";
 import { BotRoutineCard } from "./BotRoutineCard";
 import { BotSettingsDialog } from "./bot-manage-dialog";
@@ -49,7 +47,7 @@ import { useWorkbenchDocPane } from "./doc-pane-context";
 import { ContextPanel, PeerPanel } from "./insight-panels";
 import type { ReadStatus } from "./loaded-messages";
 import { readNotice, sessionFiles } from "./loaded-messages";
-import { BotPersonaCard, ProfileIdentity } from "./private-profile";
+import { ProfileIdentity } from "./private-profile";
 import { DeskContext } from "./target";
 import type { Focus } from "./use-insight";
 import { useInsight } from "./use-insight";
@@ -103,7 +101,7 @@ function WorkbenchLedgerCard({
     <section
       aria-label="资料库"
       data-testid="workbench-ledger-card"
-      className="space-y-3 rounded-xl border bg-card/85 p-3.5 text-body-sm"
+      className="min-w-0 max-w-full space-y-3 overflow-x-hidden rounded-xl border bg-card/85 p-3.5 text-body-sm"
     >
       <p className="font-semibold text-foreground">资料与进展</p>
       {supervision ? (
@@ -433,6 +431,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
       : undefined);
   const isReadOnlySupervision = Boolean(supervision || supervised);
   const canEditPersonal = Boolean(personal && edit && !isReadOnlySupervision);
+  const canOpenManage = Boolean(status === "ready" && authorized && !bot.archivedAt);
   const canManagePosition = Boolean(
     !isReadOnlySupervision &&
       status === "ready" &&
@@ -474,7 +473,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
       </span>
     </div>
   );
-  const settingsButton = canEditPersonal ? (
+  const settingsButton = canOpenManage ? (
     <Button
       type="button"
       variant="outline"
@@ -488,8 +487,8 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
     </Button>
   ) : null;
   const tabs = (
-    <Tabs value={activeTab} onValueChange={setActiveTab}>
-      <TabsList variant="line" className="w-full">
+    <Tabs value={activeTab} onValueChange={setActiveTab} className="min-w-0 max-w-full">
+      <TabsList variant="line" className="w-full min-w-0">
         <TabsTrigger value="profile">档案</TabsTrigger>
         <TabsTrigger value="context">上下文</TabsTrigger>
         <TabsTrigger value="peers">跨 Bot 对话</TabsTrigger>
@@ -510,7 +509,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
             <section
               aria-label="同事名片"
               data-testid="living-colleague-card"
-              className="torch-card-elevated flex flex-col gap-3 rounded-2xl p-4"
+              className="torch-card-elevated flex min-w-0 max-w-full flex-col gap-3 overflow-x-hidden rounded-2xl p-4"
             >
               {edit ? (
                 <ProfileIdentity
@@ -522,7 +521,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
                   onSaved={edit}
                 />
               ) : (
-                <div className="flex w-full items-start gap-3">
+                <div className="flex w-full min-w-0 items-start gap-3">
                   <div className="shrink-0">
                     <BotAvatar
                       size={56}
@@ -532,14 +531,23 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
                     />
                   </div>
                   <div className="min-w-0 flex-1 space-y-1.5 text-left">
-                    <p
-                      data-testid="living-card-bot-name"
-                      className="max-w-full line-clamp-2 break-words text-heading3 font-semibold leading-snug"
-                      title={bot.name}
-                    >
-                      {bot.name}
-                    </p>
-                    {roleMeta}
+                    <div className="min-w-0">
+                      <p
+                        data-testid="living-card-bot-name"
+                        className="max-w-full line-clamp-2 break-words text-heading3 font-semibold leading-snug"
+                        title={bot.name}
+                      >
+                        {bot.name}
+                      </p>
+                    </div>
+                    {(roleMeta || settingsButton) && (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {roleMeta ? <div className="min-w-0">{roleMeta}</div> : null}
+                        {settingsButton ? (
+                          <div className="ms-auto shrink-0 whitespace-nowrap">{settingsButton}</div>
+                        ) : null}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -574,38 +582,6 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
                 onOpenComputer={onOpenComputer}
               />
             )}
-            {!canEditPersonal && (
-              <BotVoiceCard
-                key={`voice-${bot.id}`}
-                botId={bot.id}
-                spaceId={bot.spaceId}
-                voiceId={bot.voiceId}
-                autoSpeak={bot.autoSpeak}
-                editable={false}
-                compact
-                voiceStatus={voiceStatus}
-                loadStatus={Boolean(voiceStatus !== undefined || resolvedVoiceRpc)}
-                voiceRpc={resolvedVoiceRpc}
-              />
-            )}
-            {!canEditPersonal && (
-              <div className="space-y-3">
-                <BotPersonaCard bot={bot} editable={false} />
-                <BotMemoryListCard
-                  key={`memory-${bot.id}`}
-                  botId={bot.id}
-                  botName={bot.name}
-                  editable={false}
-                  allowRemoteRead={!isReadOnlySupervision || Boolean(memoryRpc)}
-                  loadOnMount={
-                    !isReadOnlySupervision &&
-                    Boolean(resolvedMemoryRpc || initialMemoryDocuments !== undefined)
-                  }
-                  initialDocuments={initialMemoryDocuments}
-                  memoryRpc={resolvedMemoryRpc}
-                />
-              </div>
-            )}
             <WorkbenchLedgerCard
               botId={bot.id}
               spaceId={bot.spaceId}
@@ -617,7 +593,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
               onOpenFile={openFile}
             />
             {(status !== "ready" || !current) && <p className="text-muted-foreground">{notice}</p>}
-            <dl className="divide-y rounded-xl border bg-card/80 px-4 text-body-sm">
+            <dl className="min-w-0 max-w-full divide-y overflow-x-hidden rounded-xl border bg-card/80 px-4 text-body-sm">
               {[
                 ["模型", model.label],
                 ["创建日期", new Date(bot.createdAt).toLocaleDateString("zh-CN")],
@@ -702,12 +678,12 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
         >
           <PanelRight />
         </SheetTrigger>
-        <SheetContent className="overflow-y-auto p-4">
+        <SheetContent className="min-w-0 overflow-x-hidden overflow-y-auto p-4">
           <SheetTitle>工作台详情</SheetTitle>
           {drawer ? tabs : null}
         </SheetContent>
       </Sheet>
-      {canEditPersonal && edit && (
+      {canOpenManage && (
         <BotSettingsDialog
           key={`settings-${bot.id}`}
           bot={bot}
@@ -717,18 +693,24 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
           isMain={Boolean(mine?.isMain)}
           canManagePosition={canManagePosition}
           onOpenChange={setSettingsOpen}
-          onSaved={edit}
+          onSaved={edit ?? (() => undefined)}
           voiceStatus={voiceStatus}
           voiceRpc={resolvedVoiceRpc}
-          voiceEditable={canEditVoiceAndRoutines}
+          voiceEditable={canEditPersonal}
           voiceSaving={saveVoice.pending}
-          onSaveVoice={canEditVoiceAndRoutines ? (patch) => saveVoice.run(patch) : undefined}
+          onSaveVoice={canEditPersonal ? (patch) => saveVoice.run(patch) : undefined}
           memoryRpc={resolvedMemoryRpc}
           initialMemoryDocuments={initialMemoryDocuments}
+          memoryAllowRemoteRead={!isReadOnlySupervision || Boolean(memoryRpc)}
+          memoryLoadOnMount={
+            !isReadOnlySupervision &&
+            Boolean(resolvedMemoryRpc || initialMemoryDocuments !== undefined)
+          }
           canArchive={Boolean(
             personal && mine?.isMain === false && card?.leader === false && !bot.parentBotId,
           )}
           threadId={snapshot?.threadId ?? bot.threadId}
+          teamId={card?.mode === "organization" ? card.teamId : undefined}
         />
       )}
       {previewFile ? (

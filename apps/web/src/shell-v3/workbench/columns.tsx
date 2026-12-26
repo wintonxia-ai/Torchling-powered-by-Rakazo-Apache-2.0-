@@ -293,7 +293,7 @@ export const directoryStyle = "w-full shrink-0 flex-col border-e md:w-(--desk-le
 export const drawerDirectoryStyle =
   "w-[min(calc(100%-48px),20rem)] shrink-0 flex-col border-e md:w-(--desk-left)";
 export const detailStyle =
-  "hidden min-h-0 w-(--desk-right) shrink-0 overflow-y-auto overscroll-contain border-s bg-dialog p-4 xl:block";
+  "hidden min-h-0 min-w-0 w-(--desk-right) max-w-full shrink-0 box-border overflow-x-hidden overflow-y-auto overscroll-contain border-s bg-dialog p-4 xl:block";
 export const docPaneStyle =
   "hidden h-full min-h-0 w-(--desk-right) shrink-0 flex-col overflow-hidden border-s bg-dialog xl:flex";
 export const companionPaneStyle =

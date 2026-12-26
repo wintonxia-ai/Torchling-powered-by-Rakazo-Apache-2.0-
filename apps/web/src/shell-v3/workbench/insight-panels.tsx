@@ -373,7 +373,15 @@ function revisionLabel(data: Runtime, role: Runtime["roles"][number]) {
     (data.roles.length === 1 ? data.positionRevision : undefined);
   return typeof revision === "number" ? <span className="ms-2">修订 {revision}</span> : null;
 }
-function CognitiveSummary({ data, space, focus }: { data: Runtime; space: string; focus: Focus }) {
+export function CognitiveSummary({
+  data,
+  space,
+  focus,
+}: {
+  data: Runtime;
+  space: string;
+  focus: Focus;
+}) {
   const { audit } = data;
   const counts = audit.planned ?? audit;
   const usage = audit.usage;

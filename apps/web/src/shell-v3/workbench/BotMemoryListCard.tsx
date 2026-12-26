@@ -334,7 +334,7 @@ export function BotMemoryListCard({
     <section
       aria-label="长期记忆"
       data-testid="bot-memory-card"
-      className="rounded-2xl border bg-card/85 text-body-sm shadow-xs transition-colors"
+      className="min-w-0 max-w-full overflow-x-hidden rounded-2xl border bg-card/85 text-body-sm shadow-xs transition-colors"
     >
       <button
         type="button"

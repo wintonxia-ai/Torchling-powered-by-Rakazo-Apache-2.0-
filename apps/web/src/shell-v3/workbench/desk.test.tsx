@@ -63,19 +63,13 @@ vi.mock("../../pages/shell/chat/CompanyPrivateChat", () => ({
 }));
 
 vi.mock("./public-bot-details", () => ({
-  PublicBotServiceSummary: ({ bot }: { bot: string }) => (
-    <div data-testid="mock-public-bot-summary" data-bot-id={bot}>
-      公共服务说明（只读）
+  PublicBotWorkbenchRail: ({ bot, name }: { bot: string; name: string }) => (
+    <div data-testid="mock-public-bot-rail" data-bot-id={bot}>
+      <span data-testid="public-bot-detail-name">{name}</span>
+      公共 Bot 活台账
     </div>
   ),
-}));
-
-vi.mock("./insight-panels", () => ({
-  ServiceContext: ({ bot, admin }: { bot: string; admin?: boolean }) => (
-    <div data-testid="mock-service-context" data-bot-id={bot} data-admin={String(Boolean(admin))}>
-      管理员服务说明
-    </div>
-  ),
+  PublicBotManageDialog: () => null,
 }));
 
 vi.mock("./space-tasks", () => ({
@@ -192,8 +186,8 @@ describe("Workbench collapsible enterprise public bots", () => {
   });
 
   it.each([
-    { role: "admin", admin: true, detailTestId: "mock-service-context" },
-    { role: "member", admin: false, detailTestId: "mock-public-bot-summary" },
+    { role: "admin", admin: true, detailTestId: "mock-public-bot-rail" },
+    { role: "member", admin: false, detailTestId: "mock-public-bot-rail" },
   ])(
     "shows active public bots for $role when supervision is empty, filters out retired/suspended bots, toggles collapse in place, and opens CompanyPrivateChat in place",
     async ({ admin, detailTestId }) => {

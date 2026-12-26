@@ -610,7 +610,9 @@ describe("Fix-W3B2-TypingFlicker regressions", () => {
 
     // Only 1 card instance mounted in desktop aside (closed Sheet drawer must not double-mount).
     expect(host.querySelectorAll('[data-testid="workbench-computer-card"]')).toHaveLength(1);
-    expect(host.querySelectorAll('[data-testid="bot-memory-card"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[data-testid="bot-memory-card"]')).toHaveLength(0);
+    expect(host.querySelectorAll('[data-testid="bot-voice-card"]')).toHaveLength(0);
+    expect(host.querySelectorAll('[data-testid="bot-persona-card"]')).toHaveLength(0);
     expect(transcriptMounts).toBe(1);
     expect(transcriptUnmounts).toBe(0);
 

@@ -505,7 +505,12 @@ it("TLP2-0004 moves low-frequency settings into the Settings dialog and de-geeki
 it("keeps the organization and denied profiles read-only without edit badges or write controls", async () => {
   const orgText = await render({ ...target, status: "ready" });
   expect(orgText).not.toMatch(/补充指令与沟通偏好（选填）|搜索知识库|新建文档|导入 Markdown/);
-  expect(host.querySelector('aside [data-testid="bot-settings-button"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="bot-settings-button"]')?.textContent).toContain(
+    "管理",
+  );
+  expect(host.querySelector('aside [data-testid="bot-voice-card"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="bot-persona-card"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="bot-memory-card"]')).toBeNull();
   expect(host.querySelector('aside [data-testid="avatar-edit-badge"]')).toBeNull();
   expect(host.querySelector('aside [data-testid="bot-persona-open"]')).toBeNull();
   expect(host.querySelector('aside [data-testid="workbench-routine-create"]')).toBeNull();
@@ -746,14 +751,25 @@ it("keeps BotVoiceCard strictly read-only in supervision mode without writes", a
   );
   await act(flush);
 
-  const card = host.querySelector('aside [data-testid="bot-voice-card"]')!;
+  expect(host.querySelector('aside [data-testid="bot-voice-card"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="bot-persona-card"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="bot-memory-card"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="avatar-edit-badge"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="bot-settings-button"]')?.textContent).toContain(
+    "管理",
+  );
+  await clickButton(
+    host.querySelector<HTMLButtonElement>('aside [data-testid="bot-settings-button"]')!,
+  );
+  const card = document.querySelector('[data-testid="bot-voice-card"]')!;
   expect(card.textContent).toContain("只读");
-  expect(card.textContent).toContain("晓晓");
+  await vi.waitFor(() => {
+    expect(document.querySelector('[data-testid="bot-voice-card"]')?.textContent).toContain("晓晓");
+  });
   expect(card.querySelector('[role="combobox"]')).toBeNull();
   expect(card.querySelector('[role="switch"]')).toBeNull();
   expect(card.querySelector('[data-testid="bot-voice-preview"]')).toBeNull();
-  expect(host.querySelector('aside [data-testid="avatar-edit-badge"]')).toBeNull();
-  expect(host.querySelector('aside [data-testid="bot-settings-button"]')).toBeNull();
+  expect(document.querySelectorAll('[data-testid="bot-settings-dialog"]')).toHaveLength(1);
   expect(host.querySelector('aside [data-testid="workbench-computer-card"]')).toBeNull();
   expect(writes).not.toHaveBeenCalled();
 });
@@ -1405,4 +1421,107 @@ it("hides archived conversation attachments in the workbench ledger", async () =
   expect(
     host.querySelector('aside [data-testid="workbench-ledger-card"]')?.textContent,
   ).not.toContain("已清空附件.pdf");
+});
+
+it("keeps the AI organization Bot rail minimal and shows voice, persona and memory only in one manage dialog", async () => {
+  workspace.activeSpaceId = "team";
+  const writes = vi.fn();
+  vi.stubGlobal("fetch", async (url: Request | string) => {
+    if (typeof url === "string") return Response.json({ models: [], selected: null });
+    const path = new URL(url.url).pathname;
+    writes(path);
+    if (path.endsWith("/memory/list")) return Response.json({ json: [] });
+    return Response.json({ json: {} });
+  });
+  const orgCard = {
+    mode: "organization",
+    spaceId: "team",
+    botId: "b",
+    name: "进化官",
+    leader: true,
+    assignmentId: null,
+    teamId: "evo",
+  } as Card;
+  await render({ ...target, status: "ready" }, snapshot, undefined, "u", orgCard);
+  expect(host.querySelector('aside [data-testid="bot-settings-button"]')?.textContent).toContain(
+    "管理",
+  );
+  expect(host.querySelector('aside [data-testid="bot-voice-card"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="bot-persona-card"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="bot-memory-card"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="workbench-ledger-card"]')).toBeTruthy();
+  expect(host.querySelector('aside [data-testid="workbench-routine-card"]')).toBeTruthy();
+  const meta = [...host.querySelectorAll("aside dt")].map((node) => node.textContent);
+  expect(meta).toEqual(["模型", "创建日期", "更新时间"]);
+  await clickButton(
+    host.querySelector<HTMLButtonElement>('aside [data-testid="bot-settings-button"]')!,
+  );
+  expect(document.querySelectorAll('[data-testid="bot-settings-dialog"]')).toHaveLength(1);
+  const dialog = document.querySelector<HTMLElement>('[data-testid="bot-settings-dialog"]')!;
+  expect(dialog.textContent).toContain("工作人设与对话声音");
+  expect(dialog.querySelector('[data-testid="bot-voice-card"]')).toBeTruthy();
+  expect(dialog.querySelector('[data-testid="bot-persona-card"]')).toBeTruthy();
+  const memoryTab = [...dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+    (tab) => tab.textContent === "长期记忆",
+  )!;
+  await clickButton(memoryTab);
+  expect(dialog.querySelector('[data-testid="bot-memory-card"]')).toBeTruthy();
+  const trigger = host.querySelector<HTMLButtonElement>('[aria-label="打开工作台详情"]')!;
+  await clickButton(trigger);
+  expect(document.querySelectorAll('[data-testid="bot-settings-dialog"]')).toHaveLength(1);
+  expect(writes.mock.calls.some(([path]) => String(path).includes("/update"))).toBe(false);
+});
+
+it("keeps an admin AI organization Bot manage dialog read-only", async () => {
+  workspace.activeSpaceId = "team";
+  workspace.data.admin = true;
+  const writes = vi.fn();
+  vi.stubGlobal("fetch", async (url: Request | string, init?: RequestInit) => {
+    if (typeof url === "string") return Response.json({ models: [], selected: null });
+    const path = new URL(url.url).pathname;
+    if (init?.method && init.method !== "GET") writes(path, init.method);
+    writes(path);
+    if (path.endsWith("/memory/list")) return Response.json({ json: [] });
+    return Response.json({ json: {} });
+  });
+  const orgCard = {
+    mode: "organization",
+    spaceId: "team",
+    botId: "b",
+    name: "进化官",
+    leader: true,
+    assignmentId: null,
+    teamId: "evo",
+  } as Card;
+  await render({ ...target, status: "ready" }, snapshot, undefined, "u", orgCard);
+  await clickButton(
+    host.querySelector<HTMLButtonElement>('aside [data-testid="bot-settings-button"]')!,
+  );
+  expect(document.querySelectorAll('[data-testid="bot-settings-dialog"]')).toHaveLength(1);
+  const dialog = document.querySelector<HTMLElement>('[data-testid="bot-settings-dialog"]')!;
+  expect(dialog.textContent).toContain(
+    "原地查看人设、对话声音、长期记忆、技能权限、批准记录与运行规范。",
+  );
+  expect(dialog.textContent).not.toContain(
+    "原地管理人设、对话声音、长期记忆、技能权限、批准记录与运行规范。",
+  );
+  expect(dialog.textContent).not.toContain("仅作为你对这位同事的个人补充偏好生效");
+  expect(dialog.querySelector("#bot-b-instructions, [id$='-instructions']")).toBeNull();
+  const skillsTab = [...dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+    (tab) => tab.textContent === "技能与权限",
+  )!;
+  await clickButton(skillsTab);
+  expect(dialog.textContent).not.toContain("多 Bot 组织技能");
+  expect(dialog.textContent).not.toContain("的应用权限");
+  expect(dialog.textContent).not.toContain("工具级审批规则");
+  expect(dialog.textContent).toContain("技能与权限沿用所属组织或管理员配置，当前仅支持查看。");
+  expect(
+    [...document.body.querySelectorAll("button")].some(
+      (item) => item.textContent === "归档私人 Bot",
+    ),
+  ).toBe(false);
+  expect(writes.mock.calls.some(([path]) => String(path).includes("/update"))).toBe(false);
+  expect(
+    writes.mock.calls.some(([, method]) => typeof method === "string" && method !== "GET"),
+  ).toBe(false);
 });

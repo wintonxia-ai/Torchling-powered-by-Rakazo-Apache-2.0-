@@ -1,14 +1,4 @@
-import {
-  Badge,
-  BotAvatar,
-  Button,
-  Input,
-  SectionHeading,
-  Sheet,
-  SheetContent,
-  SheetTitle,
-  SheetTrigger,
-} from "@rakazo/ui-web";
+import { Button, Input, Sheet, SheetContent, SheetTitle, SheetTrigger } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Menu, PanelRight, Search, X } from "lucide-react";
 import type { ReactNode } from "react";
@@ -33,9 +23,8 @@ import { useWorkspace } from "../workspace-context";
 import { AvatarGrid } from "./avatar-grid";
 import { Divider, detailStyle, drawerDirectoryStyle, PaneLayout } from "./columns";
 import { CompanionDirectory } from "./companion-session";
-import { ServiceContext } from "./insight-panels";
 import { usePrivateBotCreation } from "./private-bot";
-import { PublicBotServiceSummary } from "./public-bot-details";
+import { PublicBotManageDialog, PublicBotWorkbenchRail } from "./public-bot-details";
 import { SpaceTasks } from "./space-tasks";
 import { Supervision } from "./supervision";
 import type { Card, Roster } from "./target";
@@ -57,7 +46,9 @@ function PublicBotWorkbenchView({
   badge?: string;
 }) {
   const [drawer, setDrawer] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [blocked, setBlocked] = useState(false);
+  const slotActive = useKeepAliveActive();
   const [botMeta, setBotMeta] = useState<{
     bot: string;
     guide: PublicGuide | null;
@@ -74,59 +65,31 @@ function PublicBotWorkbenchView({
   }, []);
   const activeGuide = botMeta?.bot === bot.id ? botMeta.guide : null;
   const activeTurns = botMeta?.bot === bot.id ? botMeta.turns : undefined;
+  useEffect(() => {
+    if (!slotActive) {
+      setDrawer(false);
+      setSettingsOpen(false);
+    }
+  }, [slotActive]);
+  useEffect(() => {
+    setSettingsOpen(false);
+  }, [bot.id, bot.projectId]);
   const detailContent = (
-    <div className="space-y-3">
-      <SectionHeading variant="title">服务详情</SectionHeading>
-      <section aria-label="岗位名片" className="torch-card-elevated space-y-3 rounded-2xl p-4">
-        <div className="flex items-start gap-3">
-          <div className="shrink-0">
-            <BotAvatar
-              size={44}
-              identity={bot.id}
-              color={activeGuide?.color ?? "teal"}
-              avatarSet={activeGuide?.avatarSet ?? "rakazo"}
-            />
-          </div>
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <p
-              data-testid="public-bot-detail-name"
-              className="break-words text-body-md font-semibold leading-snug"
-            >
-              {bot.name}
-            </p>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Badge variant="violet">{badge ?? (bot.projectId ? "项目助手" : "公共 Bot")}</Badge>
-              <span className="inline-flex items-center gap-1 text-caption text-muted-foreground">
-                <span aria-hidden className="size-2 rounded-full bg-tone-jade" />
-                在线
-              </span>
-            </div>
-          </div>
-        </div>
-      </section>
-      {admin ? (
-        <ServiceContext
-          key={bot.id}
-          uid={uid}
-          bot={bot.id}
-          projectId={bot.projectId}
-          admin
-          guide={activeGuide}
-          turns={activeTurns}
-          summary={bot.summary}
-          onJump={() => setDrawer(false)}
-        />
-      ) : (
-        <PublicBotServiceSummary
-          key={bot.id}
-          bot={bot.id}
-          projectId={bot.projectId}
-          guide={activeGuide}
-          turns={activeTurns}
-          summary={bot.summary}
-        />
-      )}
-    </div>
+    <PublicBotWorkbenchRail
+      key={bot.id}
+      uid={uid}
+      bot={bot.id}
+      name={bot.name}
+      projectId={bot.projectId}
+      badge={badge}
+      guide={activeGuide}
+      turns={activeTurns}
+      summary={bot.summary}
+      color={bot.color}
+      avatarSet={bot.avatarSet}
+      admin={admin}
+      onManage={() => setSettingsOpen(true)}
+    />
   );
   const detailSheet = !blocked ? (
     <Sheet open={drawer} onOpenChange={setDrawer}>
@@ -143,11 +106,23 @@ function PublicBotWorkbenchView({
       >
         <PanelRight />
       </SheetTrigger>
-      <SheetContent className="overflow-y-auto p-4">
+      <SheetContent className="min-w-0 overflow-x-hidden overflow-y-auto p-4">
         <SheetTitle>工作台详情</SheetTitle>
         {drawer ? detailContent : null}
       </SheetContent>
     </Sheet>
+  ) : null;
+  const manageDialog = !blocked ? (
+    <PublicBotManageDialog
+      uid={uid}
+      bot={bot.id}
+      name={bot.name}
+      projectId={bot.projectId}
+      admin={admin}
+      guide={activeGuide}
+      open={settingsOpen}
+      onOpenChange={setSettingsOpen}
+    />
   ) : null;
   return (
     <div data-testid="workbench-public-bot-chat" className="flex min-h-0 min-w-0 flex-1">
@@ -176,6 +151,7 @@ function PublicBotWorkbenchView({
           >
             {detailContent}
           </aside>
+          {manageDialog}
         </>
       )}
     </div>
