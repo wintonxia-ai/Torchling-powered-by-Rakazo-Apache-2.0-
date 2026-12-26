@@ -344,6 +344,16 @@ function personalApprovalTitle(
       return ask("更新偏好设置");
     case "torchling_task_create":
       return ask("创建任务", args.title);
+    case "torchling_task_update":
+      return ask("更新任务进展");
+    case "torchling_task_complete":
+      return ask("完成任务");
+    case "torchling_goal_list":
+      return ask("查看目标列表");
+    case "torchling_goal_create":
+      return ask("创建目标", args.title);
+    case "torchling_goal_update":
+      return ask("更新目标");
     case "torchling_task_list":
       return ask("查看任务列表");
     case "torchling_schedule_create":

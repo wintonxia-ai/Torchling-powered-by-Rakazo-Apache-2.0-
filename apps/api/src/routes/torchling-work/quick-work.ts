@@ -4,6 +4,8 @@ import type {
   QuickFields,
   QuickInput,
   QuickOptions,
+  QuickUpdate,
+  quickAction,
 } from "../../../../../packages/contracts/src/stage-a/quick-work.js";
 import { specification } from "../../../../../packages/contracts/src/stage-a/quick-work.js";
 import type { Wave5WorkItem } from "../../../../../packages/contracts/src/torchling-wave5-work.js";
@@ -15,7 +17,7 @@ import { candidates } from "./access.js";
 import type { orderCreate } from "./creation.js";
 import { createOrder } from "./creation.js";
 import type { Context, Ref, State } from "./model.js";
-import { check, hash, parse } from "./model.js";
+import { check, hash, parse, WorkError } from "./model.js";
 import { content } from "./storage.js";
 
 export async function people(c: Context) {
@@ -73,14 +75,23 @@ export async function quickCreate(
   }
   if (x.liveMeetingDecisionId) {
     check(!x.decisionId, 400);
-    const decision = await tx.query(
-      `SELECT d.decision_id FROM torchling_governance.a_live_meeting_decisions d
+    const decision = await tx.query<{ quick_work_id: string | null }>(
+      `SELECT d.decision_id,d.quick_work_id FROM torchling_governance.a_live_meeting_decisions d
        JOIN torchling_governance.a_live_meetings m USING(org_id,space_id,meeting_id)
        WHERE d.org_id=$1 AND d.space_id=$2 AND d.decision_id=$3 AND m.host_user_id=$4
        AND m.state='ended' AND torchling_governance.live_attended(m.meeting_id) FOR UPDATE OF d`,
       [org, spaceId, x.liveMeetingDecisionId, userId],
     );
     check(decision.rowCount === 1, 403);
+    const prior = decision.rows[0]?.quick_work_id;
+    if (prior) {
+      const found = await tx.query(
+        "SELECT FROM torchling_planner.quick_work WHERE org=$1 AND space_id=$2 AND id=$3 AND creator_id=$4",
+        [org, spaceId, prior, userId],
+      );
+      check(found.rowCount, 409);
+      return { ok: true, workId: prior, replayed: true, dispatched: false };
+    }
   }
   if (x.decisionId) {
     const allowed = await tx.query(
@@ -92,15 +103,16 @@ export async function quickCreate(
     );
     check(allowed.rowCount, 403);
   }
-  const due = instant(x.dueAt, x.timeZone);
+  assertZone(x.timeZone);
+  const due = x.dueAt ? instant(x.dueAt, x.timeZone) : null;
   const id = randomUUID(),
     digest = hash(x),
     { seal } = content(c, "quick_work", id);
   const args = [org, spaceId, userId, x.requestId, digest];
   const inserted = await tx.query(
     `INSERT INTO torchling_planner.quick_work
-  (org,space_id,creator_id,request_id,request_hash,id,title,assignee_id,reviewer_id,due_at,time_zone,bot_id,decision_id,specification)
-  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING RETURNING id`,
+  (org,space_id,creator_id,request_id,request_hash,id,title,assignee_id,reviewer_id,due_at,time_zone,bot_id,decision_id,specification,status_note,followup_routine_id,parked_at)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,CASE WHEN $17 THEN clock_timestamp() END) ON CONFLICT DO NOTHING RETURNING id`,
     [
       ...args,
       id,
@@ -112,9 +124,12 @@ export async function quickCreate(
       x.botId,
       x.decisionId ?? null,
       await seal("specification", JSON.stringify(x.specification ?? {})),
+      x.statusNote ? await seal("status_note", x.statusNote) : "",
+      x.followupRoutineId ?? null,
+      x.parked ?? false,
     ],
   );
-  const workId = inserted.rowCount
+  let workId = inserted.rowCount
     ? id
     : (
         await tx.query<{ id: string }>(
@@ -122,6 +137,17 @@ export async function quickCreate(
           args,
         )
       ).rows[0]?.id;
+  // Two clicks can carry different request IDs. Only return a decision match
+  // visible to its original creator, never an arbitrary request-id collision.
+  if (!workId && x.decisionId) {
+    workId = (
+      await tx.query<{ id: string }>(
+        `SELECT id FROM torchling_planner.quick_work WHERE org=$1 AND space_id=$2 AND creator_id=$3 AND decision_id=$4
+      AND request_id<>$5 AND NOT EXISTS (SELECT FROM torchling_planner.quick_work WHERE org=$1 AND space_id=$2 AND creator_id=$3 AND request_id=$5)`,
+        [org, spaceId, userId, x.decisionId, x.requestId],
+      )
+    ).rows[0]?.id;
+  }
   check(workId, 409);
   if (x.liveMeetingDecisionId) {
     const linked = await tx.query(
@@ -143,7 +169,10 @@ type Row = {
   assignee: string;
   reviewer: string;
   creator: string;
-  due_at: Date;
+  due_at: Date | null;
+  status_note: string;
+  followup_routine_id: string | null;
+  parked_at: Date | null;
   time_zone: string;
   bot_id: string | null;
   bot_name: string | null;
@@ -169,6 +198,7 @@ export async function quickRows(c: Context, id?: string, bot?: string): Promise<
   return Promise.all(
     rows.map(async (r): Promise<QuickItem> => {
       const { open } = content(c, "quick_work", r.id);
+      const personal = r.assignee_id === r.reviewer_id && !r.ai_work_id;
       const review = r.state === "pending_review",
         needsMe = r.state !== "approved" && (review ? r.reviewer_id : r.assignee_id) === c.userId;
       return {
@@ -187,8 +217,12 @@ export async function quickRows(c: Context, id?: string, bot?: string): Promise<
         leadBot: r.bot_id && r.bot_name ? { id: r.bot_id, name: r.bot_name } : null,
         needsMe,
         mine: true,
-        dueLocalDate: assertZone(r.time_zone).format(r.due_at).slice(0, 10),
-        dueAt: r.due_at.toISOString(),
+        dueLocalDate: r.due_at ? assertZone(r.time_zone).format(r.due_at).slice(0, 10) : null,
+        dueAt: r.due_at?.toISOString() ?? null,
+        statusNote: r.status_note ? await open("status_note", r.status_note) : "",
+        parked: !!r.parked_at,
+        followupRoutineId: r.followup_routine_id ?? null,
+        isPersonalLightweight: personal,
         dueSpaceTz: r.time_zone,
         openDecisionCount: 0,
         pendingDecision: null,
@@ -198,7 +232,8 @@ export async function quickRows(c: Context, id?: string, bot?: string): Promise<
         nextAction: needsMe ? (review ? "待我验收" : "待我完成") : null,
         allowedActions: [
           "view",
-          ...(needsMe ? (review ? ["approve", "return"] : ["submit"]) : []),
+          ...(needsMe ? (review ? ["approve", "return"] : [personal ? "complete" : "submit"]) : []),
+          ...(personal && r.assignee_id === c.userId && r.state === "approved" ? ["reopen"] : []),
           ...(r.creator_id === c.userId ? ["delete"] : []),
         ],
         dynamicCard: null,
@@ -217,13 +252,85 @@ export async function quickRows(c: Context, id?: string, bot?: string): Promise<
     }),
   );
 }
-export async function changeQuick(c: Context, id: string, action: "submit" | "approve" | "return") {
-  const next = { submit: "pending_review", approve: "approved", return: "returned" }[action];
+export async function updateQuick(c: Context, id: string, x: QuickUpdate) {
+  check(!x.spaceId || x.spaceId === c.spaceId, 403);
+  const args = [c.org, c.spaceId, id, c.userId];
+  const {
+    rows: [row],
+  } = await c.tx.query<{ time_zone: string }>(
+    `SELECT time_zone FROM torchling_planner.quick_work WHERE org=$1 AND space_id=$2 AND id=$3
+       AND $4 IN (creator_id,assignee_id) AND state IN ('open','returned') FOR UPDATE`,
+    args,
+  );
+  check(row, 403);
+  const zone = x.timeZone ?? row.time_zone;
+  assertZone(zone);
+  const note =
+    x.statusNote === undefined
+      ? null
+      : await content(c, "quick_work", id).seal("status_note", x.statusNote);
+  // The database validates the routine under lock and cancels any replaced reminder.
+  const result = await c.tx.query(
+    `UPDATE torchling_planner.quick_work SET status_note=coalesce($5,status_note),
+    parked_at=CASE WHEN $6::boolean IS NULL THEN parked_at WHEN $6 THEN coalesce(parked_at,clock_timestamp()) END,
+    followup_routine_id=CASE WHEN $7 THEN $8 ELSE followup_routine_id END,
+    due_at=CASE WHEN $9 THEN $10::timestamptz ELSE due_at END,time_zone=$11,updated_at=clock_timestamp()
+    WHERE org=$1 AND space_id=$2 AND id=$3 AND $4 IN (creator_id,assignee_id) AND state IN ('open','returned')`,
+    [
+      ...args,
+      note,
+      x.parked,
+      x.followupRoutineId !== undefined,
+      x.followupRoutineId,
+      x.dueAt !== undefined,
+      x.dueAt ? instant(x.dueAt, zone) : null,
+      zone,
+    ],
+  );
+  check(result.rowCount === 1, 403);
+  return { ok: true, workId: id };
+}
+
+export class ReviewRequired extends WorkError {
+  constructor() {
+    super(403);
+  }
+}
+
+export async function changeQuick(
+  c: Context,
+  id: string,
+  action: z.infer<typeof quickAction>["action"],
+  summaryNote?: string,
+) {
+  const args = [c.org, c.spaceId, id, c.userId];
+  if (action === "complete") {
+    const {
+      rows: [row],
+    } = await c.tx.query<{ personal: boolean }>(
+      `SELECT assignee_id=reviewer_id AND ai_work_id IS NULL AS personal FROM torchling_planner.quick_work
+      WHERE org=$1 AND space_id=$2 AND id=$3 AND $4 IN (creator_id,assignee_id,reviewer_id) FOR UPDATE`,
+      args,
+    );
+    check(row, 403);
+    if (!row.personal) throw new ReviewRequired();
+    if (summaryNote !== undefined) await updateQuick(c, id, { statusNote: summaryNote });
+  }
+  const next = {
+    submit: "pending_review",
+    approve: "approved",
+    return: "returned",
+    complete: "approved",
+    reopen: "open",
+  }[action];
   const result = await c.tx.query(
     `UPDATE torchling_planner.quick_work SET state=$5,updated_at=clock_timestamp()
- WHERE org=$1 AND space_id=$2 AND id=$3 AND (($5='pending_review' AND assignee_id=$4 AND state IN ('open','returned'))
- OR ($5 IN ('approved','returned') AND reviewer_id=$4 AND state='pending_review'))`,
-    [c.org, c.spaceId, id, c.userId, next],
+ WHERE org=$1 AND space_id=$2 AND id=$3 AND (
+   ($6='submit' AND assignee_id=$4 AND state IN ('open','returned'))
+   OR ($6 IN ('approve','return') AND reviewer_id=$4 AND state='pending_review')
+   OR (assignee_id=reviewer_id AND ai_work_id IS NULL AND assignee_id=$4 AND
+       (($6='complete' AND state IN ('open','returned')) OR ($6='reopen' AND state='approved'))))`,
+    [...args, next, action],
   );
   check(result.rowCount, 403);
   return { ok: true };

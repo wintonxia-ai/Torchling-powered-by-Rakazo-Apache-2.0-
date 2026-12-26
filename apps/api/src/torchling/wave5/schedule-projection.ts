@@ -172,7 +172,7 @@ export async function workItems(
   );
   const active = await activeWork(ctx, ids);
   const quick = await tx.query<{ id: string; title: string; due: Date; zone: string }>(
-    `SELECT id,title,due_at due,time_zone zone FROM torchling_planner.quick_work WHERE org=$1 AND space_id=$2 AND $3 IN (creator_id,assignee_id,reviewer_id) AND state<>'approved' ORDER BY due_at,id`,
+    `SELECT id,title,due_at due,time_zone zone FROM torchling_planner.quick_work WHERE org=$1 AND space_id=$2 AND $3 IN (creator_id,assignee_id,reviewer_id) AND state<>'approved' AND due_at IS NOT NULL ORDER BY due_at,id`,
     [org, spaceId, userId],
   );
   const taskDue = [],

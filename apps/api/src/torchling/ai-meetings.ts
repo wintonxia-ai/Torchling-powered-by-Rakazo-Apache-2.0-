@@ -32,7 +32,7 @@ import {
 } from "../../../../packages/db/src/ai-meetings/store.js";
 import { requireIdentityConfirmation } from "../auth/identity-confirmation.js";
 import { requestBodyLimit } from "../http/request-body-limit.js";
-import { authorizeReadOnly } from "../routes/torchling-work/access.js";
+import { authorizeReadOnly, bindSpace } from "../routes/torchling-work/access.js";
 import { WorkError } from "../routes/torchling-work/model.js";
 import type { mountWorkDecisions } from "./wave5/work-decisions-routes.js";
 
@@ -104,6 +104,91 @@ const keySchema = z
   .max(128)
   .regex(/^[a-z0-9._:-]+$/i);
 const base = "/api/v1/torchling/ai-meetings";
+const meetingQuery = input.list.extend({
+  spaceId: z.array(input.list.shape.spaceId.unwrap()).min(1).max(40).optional(),
+});
+
+export async function meetingsOverview(c: Context, q: z.infer<typeof meetingQuery>) {
+  const { tx, org, userId } = c;
+  const { rows: spaces } = await tx.query<{ id: string; kind: string; name: string }>(
+    `SELECT v.id,v.kind,s.name FROM torchling_governance.visible_workspaces($1,$2) v
+     JOIN public.spaces s ON s.id=v.id AND s."organizationId"=$1 ORDER BY v.id`,
+    [org, userId],
+  );
+  ensure(!q.spaceId || q.spaceId.every((id) => spaces.some((s) => s.id === id)));
+  const active = spaces.filter((s) => !q.spaceId || q.spaceId.includes(s.id));
+  const counts = { runningMeetings: 0, pendingMeMeetings: 0, pendingMyDecisions: 0 };
+  type Page = Awaited<ReturnType<typeof catalog>>;
+  const hits: { time: string; item: Page["items"][number] }[] = [];
+  let more = false;
+  let anchor: Page["anchor"];
+  let pivot: string | undefined;
+  try {
+    // A cursor is a meeting UUID. Locate it under the selected spaces' RLS,
+    // then translate its full PostgreSQL timestamp to each local cursor.
+    if (q.cursor) {
+      for (const space of active) {
+        await authorizeReadOnly(tx, { org, userId, spaceId: space.id });
+        const {
+          rows: [row],
+        } = await tx.query<{ stamp: string }>(
+          `SELECT created_at::text stamp FROM torchling_governance.a_ai_meetings
+          WHERE org_id=$1 AND space_id=$2 AND meeting_id=$3`,
+          [org, space.id, q.cursor],
+        );
+        if (row) {
+          pivot = row.stamp;
+          break;
+        }
+      }
+      ensure(pivot, 409, "VERSION_CONFLICT");
+    }
+    for (const space of active) {
+      const scoped = await authorizeReadOnly(tx, { org, userId, spaceId: space.id });
+      const cursor = pivot
+        ? (
+            await tx.query<{ meeting_id: string }>(
+              `SELECT meeting_id FROM torchling_governance.a_ai_meetings WHERE org_id=$1 AND space_id=$2
+          AND (created_at,meeting_id)>=($3::timestamptz,$4::uuid) ORDER BY created_at,meeting_id LIMIT 1`,
+              [org, space.id, pivot, q.cursor],
+            )
+          ).rows[0]?.meeting_id
+        : undefined;
+      const page = await catalog(scoped, { ...q, spaceId: space.id, cursor });
+      anchor ??= page.anchor;
+      more ||= !!page.nextCursor;
+      counts.runningMeetings += page.counts?.runningMeetings ?? 0;
+      counts.pendingMeMeetings += page.counts?.pendingMeMeetings ?? 0;
+      counts.pendingMyDecisions += page.counts?.pendingMyDecisions ?? 0;
+      if (!page.items.length) continue;
+      // node-postgres Date loses microseconds. Preserve the SQL tie-break order.
+      const { rows } = await tx.query<{ meeting_id: string; stamp: string }>(
+        `SELECT meeting_id,to_char(created_at AT TIME ZONE 'UTC','YYYYMMDDHH24MISSUS') stamp
+        FROM torchling_governance.a_ai_meetings WHERE org_id=$1 AND space_id=$2 AND meeting_id=ANY($3::uuid[])`,
+        [org, space.id, page.items.map((x) => x.meeting_id)],
+      );
+      const times = new Map(rows.map((r) => [r.meeting_id, r.stamp]));
+      for (const item of page.items) {
+        const time = times.get(item.meeting_id);
+        ensure(time && item.space_id === space.id);
+        hits.push({ time, item });
+      }
+    }
+  } finally {
+    await bindSpace(tx, c);
+  }
+  hits.sort(
+    (a, b) => b.time.localeCompare(a.time) || b.item.meeting_id.localeCompare(a.item.meeting_id),
+  );
+  const items = hits.slice(0, q.limit).map((x) => x.item);
+  return {
+    items,
+    counts,
+    anchor,
+    visibleSpaces: spaces,
+    nextCursor: more || hits.length > q.limit ? items.at(-1)?.meeting_id : null,
+  };
+}
 export function mountAiMeetings(app: Hono, d: Services) {
   const runs = new Map<string, AbortController>();
   async function session(h: Http) {
@@ -277,7 +362,15 @@ export function mountAiMeetings(app: Hono, d: Services) {
       ensure(raw && typeof raw === "object" && "maxCostFen" in raw, 400, "INVALID_COST");
     return create(c, data, key);
   });
-  route("get", "", ({ c, raw }) => catalog(c, input.list.parse(raw)));
+  route("get", "", ({ c, h }) =>
+    meetingsOverview(
+      c,
+      meetingQuery.parse({
+        ...h.req.query(),
+        spaceId: h.req.queries("spaceId")?.flatMap((s) => s.split(",")),
+      }),
+    ),
+  );
   route("get", "/:id", async ({ c, h }) => inspect(c, await find(c, id.parse(h.req.param("id")))));
   route("post", "/:id/start", async ({ c, raw, h, launch }) => {
     const q = input.start.parse(raw),

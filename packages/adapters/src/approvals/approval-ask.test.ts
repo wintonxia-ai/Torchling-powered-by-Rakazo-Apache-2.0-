@@ -620,6 +620,11 @@ describe("approval card arguments", () => {
 it.each([
   ["remember", { text: "private" }, "允许记住这条信息吗？"],
   ["torchling_task_create", { title: "核对清单" }, "允许创建任务「核对清单」吗？"],
+  ["torchling_task_update", {}, "允许更新任务进展吗？"],
+  ["torchling_task_complete", {}, "允许完成任务吗？"],
+  ["torchling_goal_list", {}, "允许查看目标列表吗？"],
+  ["torchling_goal_create", { title: "交付" }, "允许创建目标「交付」吗？"],
+  ["torchling_goal_update", {}, "允许更新目标吗？"],
   ["torchling_schedule_create", { title: "周会" }, "允许创建日程「周会」吗？"],
   [
     "torchling_mail_draft",

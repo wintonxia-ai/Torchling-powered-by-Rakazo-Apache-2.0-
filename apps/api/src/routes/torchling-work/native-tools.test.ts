@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { nativePath } from "@rakazo/adapters/stage-a";
+import { evaluatePolicy, nativeInputs, nativePath } from "@rakazo/adapters/stage-a";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import { currentDbContext } from "@rakazo/db";
 import { Hono } from "hono";
@@ -64,6 +64,11 @@ function fixture(mountSchedule = true) {
   };
   const query = vi.fn(async (sql: string, p: unknown[] = []) => {
     if (sql.includes("set_config")) bound.push(currentDbContext());
+    if (sql.includes("SELECT * FROM torchling_planner.eligible_bots"))
+      return rows([{ id: scope.botId }]);
+    if (sql.includes(" AS action,") && sql.includes(" AS bot"))
+      return rows([{ action: true, bot: true }]);
+    if (sql.includes("work_bot_choices")) return rows([{ id: scope.botId, authority: "private" }]);
     if (sql.includes("v.id=$3"))
       return rows([{ id: scope.userId, name: "me", space_name: "space" }]);
     if (sql.includes("v.id,v.kind"))
@@ -103,11 +108,12 @@ function fixture(mountSchedule = true) {
     role: "member",
     user: { id: scope.userId, email: "owner@example.invalid" },
   }));
-  const access = vi.fn(async (parts: TemplateStringsArray) =>
-    parts.join("?").includes("public_bot_catalog")
+  const access = vi.fn(async (parts: TemplateStringsArray) => {
+    const sql = parts.join("?");
+    return sql.includes("public_bot_catalog") || sql.includes("personal_bot_home")
       ? [{ allowed: true }]
-      : [{ id: scope.botId, main: true, self: true }],
-  );
+      : [{ id: scope.botId, main: true, self: true }];
+  });
   let effect: unknown;
   const claimed = vi.fn(async () => ({ request: effect }));
   const prisma = {
@@ -137,7 +143,7 @@ function fixture(mountSchedule = true) {
       at: Date.now(),
       name,
       args,
-      effectId: name.endsWith("_list") ? undefined : "effect",
+      effectId: name.endsWith("_list") && name !== "torchling_goal_list" ? undefined : "effect",
       ...patch,
     });
     const mac = createHmac("sha256", signingKey)
@@ -181,6 +187,46 @@ function fixture(mountSchedule = true) {
   };
 }
 
+it("enforces strict personal schemas and forces confirmation even for tainted goal reads", async () => {
+  const f = fixture(),
+    id = "40be43d8-2d4b-4106-ae1e-452d5b862562";
+  const actions = {
+    torchling_task_create: { title: "任务" },
+    torchling_task_update: { workId: id, parked: true },
+    torchling_task_complete: { workId: id },
+    torchling_goal_list: {},
+    torchling_goal_create: { title: "目标", outcomeSummary: "完成交付" },
+    torchling_goal_update: { goalId: id, revision: 2, progressNote: "进展" },
+  };
+  for (const [action, args] of Object.entries(actions)) {
+    for (const source of ["mail", "web", "file", "parsedFile", "external_mail"])
+      expect(evaluatePolicy({ action, personal: true, sources: [{ source }] }).decision).toBe(
+        "manual_confirm",
+      );
+    for (const channel of [
+      "group",
+      "service",
+      "consult",
+      "supervision",
+      "workflow",
+      "live_meeting",
+    ])
+      expect((await f.call(action, args, { scope: { ...scope, channel } })).status).toBe(403);
+    expect((await f.call(action, args, { effectId: undefined })).status).toBe(403);
+    expect((await f.call(action, { ...args, ownerId: "peer" })).status).toBe(403);
+    f.claimed.mockResolvedValueOnce({ request: { ...args, spaceId: "altered" } });
+    expect((await f.call(action, args)).status).toBe(403);
+  }
+  expect(f.query).not.toHaveBeenCalled();
+  expect(nativeInputs.torchling_task_update.safeParse({ workId: id }).success).toBe(false);
+  expect(nativeInputs.torchling_goal_update.safeParse({ goalId: id, title: "测试" }).success).toBe(
+    false,
+  );
+  for (const statusNote of ["超".repeat(241), "多\n行"])
+    expect(
+      nativeInputs.torchling_task_create.safeParse({ title: "任务", statusNote }).success,
+    ).toBe(false);
+});
 it("projects only visible task summaries and refuses revoked selections", async () => {
   const f = fixture();
   const q = { spaceId: "project", keyword: "示例", status: "open" };
@@ -194,6 +240,10 @@ it("projects only visible task summaries and refuses revoked selections", async 
         status: "open",
         title: task.title,
         dueAt: "2030-01-01T01:00:00.000Z",
+        isPersonalLightweight: true,
+        followupRoutineId: null,
+        statusNote: "",
+        parked: false,
       },
     ],
   });
@@ -207,6 +257,8 @@ it("uses /quick under the requested tenant with the owner as both assignee and r
   expect((await f.call("torchling_task_create", task)).status).toBe(200);
   expect((await f.call("torchling_task_create", { ...task, spaceId: "project" })).status).toBe(200);
   expect(f.issued[0]?.slice(0, 3)).toEqual(["org", "home", "owner"]);
+  expect(f.issued[0]?.[11]).toBe(scope.botId);
+  expect(f.issued[1]?.[11]).toBeUndefined();
   expect(f.issued[1]?.slice(7, 11)).toEqual([
     "owner",
     "owner",

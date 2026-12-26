@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { nativeInputs } from "@rakazo/adapters/stage-a";
 import type { GoalCommand, GoalDirectory, GoalDraft, GoalStatus } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import type { Pool } from "@rakazo/db";
@@ -15,9 +16,17 @@ import {
   lockGoalExtension,
   writeGoalDraft,
 } from "../../torchling/wave5/goal-criteria.js";
-import { refreshReminders } from "../../torchling/wave5/reminder-scheduler.js";
+import { completeGoal, readiness } from "../../torchling/wave5/goal-evidence-complete.js";
+import { reminderTime } from "../../torchling/wave5/reminder-scheduler.js";
 import { gate, lockSerial } from "../../torchling/wave5/serial-allocator.js";
-import { candidates, isWave5, ref } from "../torchling-work/access.js";
+import { visibleSpaces } from "../../torchling/wave5/work-overview.js";
+import {
+  authorizeReadOnly,
+  bindSpace,
+  candidates,
+  isWave5,
+  ref,
+} from "../torchling-work/access.js";
 import { createOrder, prepare } from "../torchling-work/creation.js";
 import type { Context, State } from "../torchling-work/model.js";
 import { check, parse, uuid, WorkError } from "../torchling-work/model.js";
@@ -132,22 +141,25 @@ const visibleRounds = ` FROM torchling_governance.goal_rounds r JOIN torchling_g
   ON (w.org,w.space_id,w.id)=(r.org,r.space_id,r.work_id)
   WHERE r.org=$1 AND r.space_id=$2 AND r.owner_id=$3 AND (w.creator_id=$3 OR w.reviewer_id=$3)`;
 
-async function readGoals(ctx: Context, id?: string, personal = false) {
-  const options = await directory(ctx);
-  if (personal) check(options.kind === "private", 403);
+async function goalRows(ctx: Context, id?: string) {
   const { rows } = await ctx.tx.query<
     Row & {
       total: number;
       completed: number;
       latest_id: string | null;
       latest_title: string | null;
+      note_id: string | null;
+      progress_note: string | null;
     }
   >(
-    `SELECT g.*,ge.goal_no,ge.criteria_version,EXISTS(SELECT FROM torchling_governance.a_w5_object_grants og WHERE og.object_type='goal' AND og.object_id=g.id AND og.grantee_user_id=$3 AND og.permission='goal_complete' AND og.revoked_at IS NULL) can_complete,a.total,a.completed,a.latest_id,w.title AS latest_title
+    `SELECT g.*,ge.goal_no,ge.criteria_version,EXISTS(SELECT FROM torchling_governance.a_w5_object_grants og WHERE og.object_type='goal' AND og.object_id=g.id AND og.grantee_user_id=$3 AND og.permission='goal_complete' AND og.revoked_at IS NULL) can_complete,a.total,a.completed,a.latest_id,w.title AS latest_title,n.id note_id,n.body progress_note
  FROM torchling_governance.goals g LEFT JOIN torchling_governance.a_w5_goal_extensions ge ON ge.goal_id=g.id
  CROSS JOIN LATERAL (SELECT count(*)::int total,count(*) FILTER(WHERE w.state='approved')::int completed,
   (array_agg(w.id ORDER BY r.round_no DESC))[1] latest_id ${visibleRounds} AND r.goal_id=g.id) a
  LEFT JOIN torchling_governance.work_orders w ON (w.org,w.space_id,w.id)=(g.org,g.space_id,a.latest_id)
+ LEFT JOIN LATERAL (SELECT id,body FROM torchling_governance.goal_notes
+   WHERE org=g.org AND space_id=g.space_id AND owner_id=$3 AND goal_id=g.id AND g.owner_id=$3
+   ORDER BY created_at DESC,id DESC LIMIT 1) n ON true
  WHERE g.org=$1 AND g.space_id=$2 AND coalesce(ge.goal_status,g.status)<>'archived' AND ($4::uuid IS NULL OR g.id=$4)
  ORDER BY g.updated_at DESC,g.id`,
     [...keys(ctx), id ?? null],
@@ -157,12 +169,57 @@ async function readGoals(ctx: Context, id?: string, personal = false) {
       ...(await decode(ctx, row)),
       total: row.total,
       completed: row.completed,
+      progressNote:
+        row.note_id && row.progress_note
+          ? await content(ctx, "goal_notes", row.note_id).open("body", row.progress_note)
+          : null,
       latest:
         row.latest_id && row.latest_title
           ? await content(ctx, "work_orders", row.latest_id).open("title", row.latest_title)
           : null,
     })),
   );
+  return goals;
+}
+
+const selection = z
+  .union([z.string(), z.array(z.string())])
+  .transform((ids) => [
+    ...new Set((typeof ids === "string" ? [ids] : ids).flatMap((s) => s.split(","))),
+  ])
+  .pipe(z.array(z.string().trim().min(1).max(160)).min(1).max(40))
+  .optional();
+
+export async function goalsOverview(ctx: Context, spaceId?: string | string[], personal = false) {
+  const requested = parse(selection, spaceId);
+  const spaces = (await visibleSpaces(ctx)).filter((s) => !personal || s.kind === "private");
+  check(!requested || requested.every((id) => spaces.some((s) => s.id === id)), 403);
+  const goals = [];
+  try {
+    for (const space of spaces) {
+      if (requested && !requested.includes(space.id)) continue;
+      const scoped = await authorizeReadOnly(
+        ctx.tx,
+        { org: ctx.org, userId: ctx.userId, spaceId: space.id },
+        ctx.ring,
+      );
+      for (const goal of await goalRows(scoped)) {
+        goals.push({ ...goal, spaceId: space.id, spaceName: space.name });
+      }
+    }
+  } finally {
+    await bindSpace(ctx.tx, ctx);
+  }
+  goals.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime() || a.id.localeCompare(b.id));
+  const counts = { total: goals.length, active: 0, paused: 0, achieved: 0 };
+  for (const goal of goals) counts[goal.status]++;
+  return { ok: true, uid: ctx.userId, visibleSpaces: spaces, goals, counts };
+}
+
+async function readGoals(ctx: Context, id?: string, personal = false) {
+  const options = await directory(ctx);
+  if (personal) check(options.kind === "private", 403);
+  const goals = await goalRows(ctx, id);
   if (!id) return { ...options, spaceId: ctx.spaceId, goals };
   const [goal] = goals;
   check(goal, 404);
@@ -237,7 +294,7 @@ async function reviewGoal(ctx: Context, input: Parameters<typeof goalReviewData>
     throw error;
   }
 }
-async function apply(ctx: Context, input: Wave5GoalCommand) {
+async function apply(ctx: Context, input: Wave5GoalCommand, native = false) {
   const { tx } = ctx;
   let prepared: Awaited<ReturnType<typeof prepare>> | undefined;
   if (input.action === "create") await lockSerial(ctx, "goal");
@@ -281,6 +338,21 @@ async function apply(ctx: Context, input: Wave5GoalCommand) {
       403,
     );
   if (input.action === "create") {
+    if (native) {
+      const prior = await tx.query<{ revision: number; goal_no: string }>(
+        `SELECT g.revision,e.goal_no FROM torchling_governance.goals g
+        JOIN torchling_governance.a_w5_goal_extensions e ON e.goal_id=g.id AND e.owner_id=g.owner_id
+        WHERE g.org=$1 AND g.space_id=$2 AND g.owner_id=$3 AND g.id=$4 AND e.goal_status<>'archived'`,
+        identity,
+      );
+      if (prior.rows[0])
+        return {
+          id,
+          revision: prior.rows[0].revision,
+          goalNo: prior.rows[0].goal_no,
+          replayed: true,
+        };
+    }
     await reviewGoal(ctx, input);
     const inserted = await tx.query(
       `INSERT INTO torchling_governance.goals(org,space_id,owner_id,id,title,vision,metric,cadence,bot_id)
@@ -304,7 +376,13 @@ async function apply(ctx: Context, input: Wave5GoalCommand) {
     check(canTransition(row.status, input.status));
     await lockGoalExtension(ctx, id);
     check(
-      (await tx.query(`${update},status=$5 ${where}`, [...identity, input.status])).rowCount === 1,
+      (
+        await tx.query(`${update},status=$5 ${where} AND revision=$6`, [
+          ...identity,
+          input.status,
+          input.revision,
+        ])
+      ).rowCount === 1,
     );
     check(
       (
@@ -314,15 +392,16 @@ async function apply(ctx: Context, input: Wave5GoalCommand) {
         )
       ).rowCount === 1,
     );
-    await refreshReminders(ctx, [{ objectType: "goal", objectId: id }], "goal_status");
+    await syncOwnerReminder(ctx, id, input.status === "active");
     return result;
   }
   if (input.action === "edit") {
     await reviewGoal(ctx, input);
-    await tx.query(`${update},title=$5,vision=$6,metric=$7,cadence=$8,bot_id=$9 ${where}`, [
-      ...identity,
-      ...(await encode(ctx, id, input.draft)),
-    ]);
+    const edited = await tx.query(
+      `${update},title=$5,vision=$6,metric=$7,cadence=$8,bot_id=$9 ${where} AND revision=$10`,
+      [...identity, ...(await encode(ctx, id, input.draft)), input.revision],
+    );
+    check(edited.rowCount === 1);
     return writeGoalDraft(ctx, input);
   }
   check(row.status === "active");
@@ -380,6 +459,107 @@ async function apply(ctx: Context, input: Wave5GoalCommand) {
   return result;
 }
 
+type NativeCreate = z.infer<typeof nativeInputs.torchling_goal_create>;
+type NativeUpdate = z.infer<typeof nativeInputs.torchling_goal_update>;
+
+export async function createNativeGoal(ctx: Context, id: string, input: NativeCreate) {
+  const { bots, defaultBotId } = await directory(ctx);
+  const bot = bots.find((b) => b.id === defaultBotId) ?? bots[0];
+  check(bot, 403);
+  const draft = {
+    title: input.title,
+    vision: input.outcomeSummary,
+    metric: input.keyMetric ?? input.outcomeSummary.slice(0, 1000),
+    cadence: input.cadence,
+    botId: bot.id,
+  };
+  // Criteria are a plain-text index. Keep the private content in the sealed draft only.
+  const criteria = [
+    {
+      criterionKey: "metric",
+      title: "阶段结果",
+      evidenceRequirement: "提交与本目标衡量标准一致的验收证据",
+      requiredWorkIds: [],
+    },
+  ];
+  const saved = await apply(
+    ctx,
+    parse(wave5GoalCommand, { action: "create", id, draft, criteria }),
+    true,
+  );
+  return { ok: true, goalId: id, revision: 1, ...saved };
+}
+
+export async function updateNativeGoal(ctx: Context, requestId: string, input: NativeUpdate) {
+  const { goalId: id, revision, status, progressNote } = input;
+  const identity = [...keys(ctx), id];
+  await goalGate(ctx, id);
+  if (status === "achieved") {
+    check(
+      !input.title && !input.keyMetric && !input.outcomeSummary && !input.cadence && !progressNote,
+      400,
+    );
+    // The dedicated seal role has a narrower column grant. The completion
+    // routine locks and revalidates the exact evidence manifest before writing.
+    const current = await readiness(ctx, id, undefined, true);
+    check(current.canComplete && current.isOwner, 403);
+    check(current.ready && current.goalRevision === revision);
+    await completeGoal(ctx, id, { requestId, ...current.manifest });
+    return { ok: true, goalId: id, revision: revision + 1 };
+  }
+  const {
+    rows: [row],
+  } = await ctx.tx.query<Row>(
+    `SELECT * FROM torchling_governance.goals WHERE ${scope} AND id=$4 AND NOT EXISTS
+     (SELECT FROM torchling_governance.a_w5_goal_extensions ge WHERE ge.goal_id=goals.id AND ge.goal_status='archived') FOR UPDATE`,
+    identity,
+  );
+  check(row && row.owner_id === ctx.userId, 403);
+  check(row.revision === revision && row.status !== "achieved");
+  const edit =
+    input.title !== undefined ||
+    input.outcomeSummary !== undefined ||
+    input.keyMetric !== undefined ||
+    input.cadence !== undefined;
+  if (status) {
+    check(!edit && !progressNote, 400);
+    await apply(ctx, { action: "transition", id, revision, status });
+  } else {
+    if (edit) {
+      const previous = await decode(ctx, row);
+      const draft = {
+        title: input.title ?? previous.title,
+        vision: input.outcomeSummary ?? previous.vision,
+        metric: input.keyMetric ?? previous.metric,
+        cadence: input.cadence ?? previous.cadence,
+        botId: previous.botId,
+      };
+      await apply(ctx, parse(wave5GoalCommand, { action: "edit", id, revision, draft }));
+    }
+    if (progressNote) {
+      check(row.status === "active");
+      if (!edit) {
+        const changed = await ctx.tx.query(
+          `UPDATE torchling_governance.goals SET revision=revision+1,updated_at=clock_timestamp()
+            WHERE ${scope} AND id=$4 AND revision=$5`,
+          [...identity, revision],
+        );
+        check(changed.rowCount === 1);
+      }
+      await ctx.tx.query(
+        `INSERT INTO torchling_governance.goal_notes(org,space_id,owner_id,goal_id,id,body)
+         VALUES ($1,$2,$3,$4,$5,$6)`,
+        [
+          ...identity,
+          requestId,
+          await content(ctx, "goal_notes", requestId).seal("body", progressNote),
+        ],
+      );
+    }
+  }
+  return { ok: true, goalId: id, revision: revision + 1 };
+}
+
 async function deleteGoal(ctx: Context, id: string, personal = false) {
   await goalGate(ctx, id);
   const options = await directory(ctx);
@@ -412,17 +592,42 @@ async function deleteGoal(ctx: Context, id: string, personal = false) {
     [id, ctx.org, ctx.spaceId, ctx.userId],
   );
   check(archived.rowCount === 1, 403);
-  if (isWave5(ctx)) {
-    // deleteGoal runs on the rakazo_app application pool, which cannot SET LOCAL ROLE
-    // rakazo_w5_reminder_worker (42501 -> 403). Invalidate pending goal reminders directly
-    // within rakazo_app's w5_rem_update RLS & column privileges.
-    await gate(ctx, `w5:remind:${ctx.org}:goal:${id}`);
-    await ctx.tx.query(
-      `UPDATE torchling_governance.a_w5_reminder_schedules SET state='invalidated',invalidation_reason='goal_status',updated_at=now() WHERE org=$1 AND space_id=$2 AND object_type='goal' AND object_id=$3 AND owner_user_id=$4 AND state IN ('scheduled','blocked_no_recipient') AND NOT EXISTS (SELECT 1 FROM torchling_governance.a_w5_reminder_dispatch_intents i WHERE i.org=a_w5_reminder_schedules.org AND i.space_id=a_w5_reminder_schedules.space_id AND i.current_schedule_id=a_w5_reminder_schedules.id AND i.delivery_commit_state='dispatched_unknown')`,
-      [ctx.org, ctx.spaceId, id, ctx.userId],
-    );
-  }
+  await syncOwnerReminder(ctx, id, false);
   return { ok: true, id, goalId: id, deleted: true, archived: true };
+}
+
+// The application login cannot assume the reminder worker role. Use the
+// owner's w5_rem_update/insert privileges under the same per-goal lock.
+async function syncOwnerReminder(ctx: Context, id: string, resume: boolean) {
+  if (!isWave5(ctx)) return;
+  await gate(ctx, `w5:remind:${ctx.org}:goal:${id}`);
+  await ctx.tx.query(
+    `UPDATE torchling_governance.a_w5_reminder_schedules SET state='invalidated',invalidation_reason='goal_status',updated_at=now() WHERE org=$1 AND space_id=$2 AND object_type='goal' AND object_id=$3 AND owner_user_id=$4 AND state IN ('scheduled','blocked_no_recipient') AND NOT EXISTS (SELECT 1 FROM torchling_governance.a_w5_reminder_dispatch_intents i WHERE i.org=a_w5_reminder_schedules.org AND i.space_id=a_w5_reminder_schedules.space_id AND i.current_schedule_id=a_w5_reminder_schedules.id AND i.delivery_commit_state='dispatched_unknown')`,
+    [ctx.org, ctx.spaceId, id, ctx.userId],
+  );
+  if (!resume) return;
+  const {
+    rows: [goal],
+  } = await ctx.tx.query<{ due: string; zone: string }>(
+    `SELECT due_local_date::text due,due_space_tz zone FROM torchling_governance.a_w5_goal_extensions
+    WHERE org=$1 AND space_id=$2 AND owner_id=$3 AND goal_id=$4 AND goal_status='active' AND due_local_date IS NOT NULL`,
+    [...keys(ctx), id],
+  );
+  if (!goal?.zone) return;
+  await ctx.tx.query(
+    `INSERT INTO torchling_governance.a_w5_reminder_schedules
+     (id,org,space_id,object_type,object_id,owner_user_id,date_kind,date_version,assignment_version,recipient_user_id,fire_at_utc,space_tz,state)
+     SELECT gen_random_uuid(),org,space_id,'goal',goal_id,owner_id,'goal_due',date_version,assignment_version,assigned_user_id,$5,due_space_tz,
+       CASE WHEN assigned_user_id IS NULL THEN 'blocked_no_recipient' ELSE 'scheduled' END
+     FROM torchling_governance.a_w5_goal_extensions e
+     WHERE org=$1 AND space_id=$2 AND owner_id=$3 AND goal_id=$4 AND goal_status='active'
+     AND NOT EXISTS (SELECT FROM torchling_governance.a_w5_reminder_schedules r
+       WHERE r.org=e.org AND r.space_id=e.space_id AND r.object_type='goal' AND r.object_id=e.goal_id
+         AND r.date_version=e.date_version AND r.recipient_user_id IS NOT DISTINCT FROM e.assigned_user_id
+         AND r.fire_at_utc=$5 AND r.state IN ('sent','sending','reconciling'))
+     ON CONFLICT DO NOTHING`,
+    [...keys(ctx), id, reminderTime("goal", goal.due, goal.zone)],
+  );
 }
 
 type Authorized = (
@@ -441,6 +646,17 @@ export function mountTorchlingGoals(
   api.use("*", requestBodyLimit(64 * 1024));
   const listGoals = handle(() => (ctx) => readGoals(ctx, undefined, personal));
   api.get("/", listGoals);
+  api.get(
+    "/overview",
+    handle((c) => {
+      check(
+        Object.keys(c.req.query()).every((k) => k === "spaceId"),
+        400,
+      );
+      const selected = c.req.queries("spaceId");
+      return (ctx) => goalsOverview(ctx, selected, personal);
+    }),
+  );
   api.get(
     "/:id",
     handle((c) => {

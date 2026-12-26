@@ -366,6 +366,11 @@ it("YI-W3B2-GOAL-DELETE serves GET list on both /api/torchling/goals and /api/v1
     expect(body.goals[0]).toMatchObject({ id: goalId, goalNo: "G-002" });
   }
 
+  for (const path of ["/api/torchling/goals/overview", "/api/v1/torchling/goals/overview"]) {
+    expect((await app.request(path + "?spaceId=")).status).toBe(400);
+    expect((await app.request(path + "?ownerId=intruder")).status).toBe(400);
+  }
+
   // 2. Auth/Origin-before-Parse: unauthenticated DELETE -> 401 before parsing malformed JSON or hitting DB.
   activeActor = null;
   dbQueries = 0;

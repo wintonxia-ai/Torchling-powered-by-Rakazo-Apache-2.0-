@@ -1,22 +1,28 @@
+import { existsSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import type { NativeRequest } from "@rakazo/adapters/stage-a";
 import { nativeInputs, nativePath, privateMain, readNativeRequest } from "@rakazo/adapters/stage-a";
 import { redactOutput } from "@rakazo/contracts/node/stream-dlp";
 import { quickInput } from "@rakazo/contracts/stage-a";
-import type { PrismaClient } from "@rakazo/db";
+import { ClientError } from "@rakazo/core";
+import { resolveEncryptionKey } from "@rakazo/core/node/secrets-guard";
+import { checkSnapshot } from "@rakazo/core/node/stage-a-boot";
+import type { Pool, PrismaClient } from "@rakazo/db";
 import { readJsonColumn, runAsTenant } from "@rakazo/db";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { requestBodyLimit } from "../../http/request-body-limit.js";
+import { createPhaseOneBind } from "../../torchling/stage-a-composition/registry.js";
 import { WaveError } from "../../torchling/wave5/group-intake-bridge.js";
 import { instant, listEvents, saveEvent } from "../../torchling/wave5/native-events.js";
 import type { WorkTransactionMode } from "../../torchling/wave5/pool-role.js";
 import { wave5ScheduleHosts } from "../../torchling/wave5/routes-p1.js";
 import { overviewQuery, workOverview } from "../../torchling/wave5/work-overview.js";
+import { createNativeGoal, goalsOverview, updateNativeGoal } from "../torchling-goals/index.js";
 import { personalMail } from "../torchlink/personal-mail.js";
 import type { Context, Identity } from "./model.js";
 import { check, hash, parse, WorkError } from "./model.js";
-import { quickCreate } from "./quick-work.js";
+import { changeQuick, quickCreate, ReviewRequired, updateQuick } from "./quick-work.js";
 
 type Transaction = (
   identity: Identity,
@@ -96,6 +102,8 @@ async function workTool(ctx: Context, x: NativeRequest) {
           state: q.status,
           q: q.keyword,
           lockedSpaceId: q.spaceId,
+          botId: q.botId,
+          includeParked: q.includeParked,
           limit: q.limit,
         }),
       );
@@ -108,6 +116,14 @@ async function workTool(ctx: Context, x: NativeRequest) {
           title: redactOutput(item.title),
           status: item.businessState,
           dueAt: "dueAt" in item ? item.dueAt : item.dueLocalDate,
+          ...("quick" in item
+            ? {
+                statusNote: redactOutput(item.statusNote),
+                parked: item.parked,
+                followupRoutineId: item.followupRoutineId,
+                isPersonalLightweight: item.isPersonalLightweight,
+              }
+            : {}),
         })),
         hasMore: !!page.nextCursor,
       };
@@ -120,11 +136,55 @@ async function workTool(ctx: Context, x: NativeRequest) {
         parse(quickInput, {
           ...input,
           requestId: mutationId(x),
+          botId: ctx.spaceId === x.scope.spaceId ? x.scope.botId : undefined,
           assigneeId: ctx.userId,
           reviewerId: ctx.userId,
         }),
       );
     }
+    case "torchling_task_update": {
+      const { workId, ...fields } = parse(nativeInputs[name], args);
+      return updateQuick(ctx, workId, fields);
+    }
+    case "torchling_task_complete": {
+      const input = parse(nativeInputs[name], args);
+      return changeQuick(ctx, input.workId, "complete", input.summaryNote);
+    }
+    case "torchling_goal_list": {
+      const query = parse(nativeInputs[name], args);
+      const { goals } = await goalsOverview(ctx, query.spaceId);
+      const keyword = query.keyword?.normalize("NFKC").toLowerCase();
+      const selected = goals.filter(
+        (goal) =>
+          (!query.status || goal.status === query.status) &&
+          (!keyword ||
+            [goal.title, goal.vision, goal.metric, goal.progressNote].some((s) =>
+              s?.normalize("NFKC").toLowerCase().includes(keyword),
+            )),
+      );
+      return {
+        ok: true,
+        hasMore: selected.length > query.limit,
+        items: selected.slice(0, query.limit).map((goal) => ({
+          goalId: goal.id,
+          spaceId: goal.spaceId,
+          revision: goal.revision,
+          status: goal.status,
+          cadence: goal.cadence,
+          title: redactOutput(goal.title),
+          outcomeSummary: redactOutput(goal.vision),
+          keyMetric: redactOutput(goal.metric),
+          progressNote: goal.progressNote ? redactOutput(goal.progressNote) : null,
+          completed: goal.completed,
+          total: goal.total,
+          isOwner: goal.isOwner,
+        })),
+      };
+    }
+    case "torchling_goal_create":
+      return createNativeGoal(ctx, mutationId(x), parse(nativeInputs[name], args));
+    case "torchling_goal_update":
+      return updateNativeGoal(ctx, mutationId(x), parse(nativeInputs[name], args));
     case "torchling_schedule_list": {
       const q = parse(nativeInputs[name], args);
       const date = (s: string) => instant(s.length === 10 ? s + "T00:00" : s, q.timeZone);
@@ -182,7 +242,20 @@ export function mountNativeTools(
   prisma: PrismaClient,
   transact: Transaction,
   changed?: (spaceId: string) => void,
+  pool?: Pool,
+  seal?: Transaction,
 ) {
+  // The signed worker request has no browser cookie. Bind only the verified
+  // organization's deployment policy and an active session of the same owner.
+  const configured = !!process.env.STAGE_A_BOOT_PLAN || existsSync("stage-a-boot.json");
+  const boot = configured ? checkSnapshot("api") : undefined;
+  const bind =
+    boot && pool
+      ? createPhaseOneBind(pool, new AbortController().signal, resolveEncryptionKey(boot.env), {
+          boot,
+          policies: boot.policies,
+        })?.bind
+      : undefined;
   app.post(nativePath, requestBodyLimit(64 * 1024), async (c) => {
     c.header("Cache-Control", "private, no-store");
     try {
@@ -196,28 +269,57 @@ export function mountNativeTools(
         }
         if (x.name === "torchling_schedule_create" || x.name === "torchling_schedule_list")
           check(wave5ScheduleHosts.has(app), 403);
-        const spaceId =
-          x.name === "torchling_task_create"
-            ? (parse(nativeInputs[x.name], x.args).spaceId ?? x.scope.spaceId)
-            : x.scope.spaceId;
+        const read = x.name.endsWith("_list");
+        const target =
+          !read && "spaceId" in x.args
+            ? parse(quickInput.shape.spaceId, x.args.spaceId)
+            : undefined;
+        const spaceId = target ?? x.scope.spaceId;
         const actor = { org, userId, spaceId };
+        const completion = x.name === "torchling_goal_update" && x.args.status === "achieved";
+        const execute = completion ? seal : transact;
+        check(execute, 403);
         const page = await runAsTenant(actor, () =>
-          transact(
+          execute(
             actor,
-            (ctx) => workTool(ctx, x),
-            x.name === "torchling_task_list"
-              ? "locking-read"
-              : x.effectId
-                ? "default"
-                : "read-only",
+            async (ctx) => {
+              if (
+                x.name !== "torchling_goal_create" &&
+                (x.name !== "torchling_goal_update" || completion)
+              )
+                return workTool(ctx, x);
+              if (!configured) return workTool(ctx, x);
+              check(bind, 403);
+              const {
+                rows: [session],
+              } = await ctx.tx.query<{ id: string }>(
+                `SELECT id FROM public.session WHERE "userId"=$1 AND "expiresAt">now()
+              AND ("activeOrganizationId" IS NULL OR "activeOrganizationId"=$2)
+              ORDER BY "expiresAt" DESC,id LIMIT 1`,
+                [userId, org],
+              );
+              check(session, 403);
+              return bind(
+                () => workTool(ctx, x),
+                async () => ({ actor, sessionId: session.id }),
+              );
+            },
+            x.name === "torchling_task_list" ? "locking-read" : read ? "read-only" : "default",
           ),
         );
-        if (x.effectId) changed?.(spaceId);
+        if (!read) changed?.(spaceId);
         return page;
       });
       return c.json(result as object);
     } catch (error) {
-      const status = error instanceof WorkError || error instanceof WaveError ? error.status : 503;
+      if (error instanceof ReviewRequired)
+        return c.json({ error: "该任务需走验收流转，请通知验收人在任务中心确认" }, 403);
+      const status =
+        error instanceof WorkError || error instanceof WaveError
+          ? error.status
+          : error instanceof ClientError && error.kind === "CONFLICT"
+            ? 409
+            : 503;
       return c.json({ error: "个人工具请求失败" }, status === 422 ? 400 : status);
     }
   });

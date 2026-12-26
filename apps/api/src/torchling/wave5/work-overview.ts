@@ -24,7 +24,8 @@ export const overviewQuery = z.strictObject({
   q: z.string().trim().max(160).optional(),
   state: z.enum(["open", "returned", "approved", "pending_review"]).optional(),
   mine: z.enum(["true", "false"]).optional(),
-  botId: z.string().max(160).optional(),
+  botId: key.optional(),
+  includeParked: z.boolean().optional(),
   cursor: z.string().max(300).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
@@ -252,7 +253,7 @@ export async function workOverview(
       ctx.ring,
     );
     if ("sessionId" in ctx) Object.assign(scoped, { sessionId: ctx.sessionId });
-    if (!byHost && !q.workId) {
+    if (!byHost && !q.workId && !q.botId) {
       const intents = await ctx.tx.query<{ n: number }>(
         "SELECT count(*)::int n FROM torchling_governance.a_w5_work_intents WHERE org=$1 AND space_id=$2 AND creator_id=$3 AND state='incomplete'",
         [ctx.org, space.id, ctx.userId],
@@ -262,16 +263,22 @@ export async function workOverview(
     if (!byHost && !q.externalSource) {
       for (const item of await quickRows(scoped, undefined, q.botId)) {
         if (q.workId && !q.workId.includes(item.workId)) continue;
+        if (item.parked && q.includeParked === false) continue;
         if (item.needsMe) needsMe.push(item);
         if (
           (q.state && item.businessState !== q.state) ||
           (q.q &&
-            ![item.title, item.assignee.name, item.reviewer.name, item.leadBot?.name ?? ""].some(
-              (s) =>
-                s
-                  .normalize("NFKC")
-                  .toLowerCase()
-                  .includes(q.q?.normalize("NFKC").toLowerCase() ?? ""),
+            ![
+              item.title,
+              item.statusNote,
+              item.assignee.name,
+              item.reviewer.name,
+              item.leadBot?.name ?? "",
+            ].some((s) =>
+              s
+                .normalize("NFKC")
+                .toLowerCase()
+                .includes(q.q?.normalize("NFKC").toLowerCase() ?? ""),
             ))
         )
           continue;
@@ -330,7 +337,12 @@ export async function workOverview(
     lockedSpaceId: locked ?? null,
     spaceRevoked: !!locked && !active.length,
     visibleSpaces: spaces,
-    needsMe: needsMe.sort((a, b) => a.dueAt.localeCompare(b.dueAt)),
+    needsMe: needsMe.sort(
+      (a, b) =>
+        Number(!a.dueAt) - Number(!b.dueAt) ||
+        (a.dueAt ?? "").localeCompare(b.dueAt ?? "") ||
+        a.workId.localeCompare(b.workId),
+    ),
     counts,
     groups: active
       .map((s) => ({

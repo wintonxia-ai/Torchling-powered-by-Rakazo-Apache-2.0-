@@ -13,6 +13,7 @@ import { z } from "zod";
 import {
   quickAction,
   quickInput,
+  quickUpdate,
 } from "../../../../../packages/contracts/src/stage-a/quick-work.js";
 import { requestBodyLimit } from "../../http/request-body-limit.js";
 import { WaveError } from "../../torchling/wave5/group-intake-bridge.js";
@@ -53,6 +54,7 @@ import {
   quickCreate,
   quickOptions,
   quickRows,
+  updateQuick,
 } from "./quick-work.js";
 import { detail, list } from "./reads.js";
 
@@ -310,6 +312,10 @@ export function mountTorchlingWork(
       prisma,
       (actor, operation, mode) => transact(pool, prisma, actor, operation, mode),
       changed,
+      pool,
+      sealPool
+        ? (actor, operation, mode) => transact(sealPool, prisma, actor, operation, mode)
+        : undefined,
     );
   }
   const api = new Hono();
@@ -342,6 +348,12 @@ export function mountTorchlingWork(
       check(item, 404);
       return { ok: true, item };
     }),
+  );
+  api.patch(
+    "/quick/:id",
+    handle(
+      (c, b) => (ctx) => updateQuick(ctx, parse(uuid, c.req.param("id")), parse(quickUpdate, b)),
+    ),
   );
   api.delete(
     "/quick/:id",
