@@ -13,7 +13,7 @@ import {
 } from "@rakazo/core";
 import { bestEffort } from "@rakazo/logging/best-effort";
 import type { ComponentProps, Dispatch, RefObject, SetStateAction } from "react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { REVEAL_MS } from "../../components/vault/VaultItemDetail";
 import { parseModelOptionKey } from "../../lib/models/model-catalog";
 import type { createSpaceRpc } from "../../lib/query/rpc";
@@ -145,24 +145,38 @@ export function useRoutineEditor({
     }
   }
   const routineRunPending = useRef(false);
-  const addSkillRoutine = useCallback((name: string, prompt: string) => {
-    setRoutineDraft({ ...emptyRoutineDraftState(), name, prompt });
-    setRevealedWebhookSecrets({});
-    setEditingRoutine(null);
-    setPanel("routine");
+  const offer = useRef<((created: boolean) => void) | null>(null);
+  const finishOffer = useCallback((created = false) => {
+    offer.current?.(created);
+    offer.current = null;
   }, []);
+  useEffect(() => () => finishOffer(), [active?.id, active?.spaceId, finishOffer]);
+  const addSkillRoutine = useCallback(
+    (name: string, prompt: string, onCreated?: (created: boolean) => void) => {
+      finishOffer();
+      offer.current = onCreated ?? null;
+      setRoutineDraft({ ...emptyRoutineDraftState(), name, prompt });
+      setRevealedWebhookSecrets({});
+      setEditingRoutine(null);
+      setPanel("routine");
+    },
+    [finishOffer, setPanel],
+  );
 
   function restoreRoutine(routine: Routine | null) {
+    finishOffer();
     setEditingRoutine(routine);
     setRoutineDraft(routine ? draftStateFromRoutine(routine) : emptyRoutineDraftState());
     setRevealedWebhookSecrets({});
   }
   function editRoutine(routine: Routine) {
+    finishOffer();
     setRoutineDraft(draftStateFromRoutine(routine));
     setRevealedWebhookSecrets({});
     setEditingRoutine(routine);
   }
   function startRoutine(routine?: Routine) {
+    finishOffer();
     setRoutineDraft(routine ? draftStateFromRoutine(routine) : emptyRoutineDraftState());
     setRevealedWebhookSecrets({});
     setEditingRoutine(routine ?? null);
@@ -170,10 +184,12 @@ export function useRoutineEditor({
     setPanel("routine");
   }
   function resetRoutineTarget() {
+    finishOffer();
     setEditingRoutine(null);
     setDeleteRoutineTarget(null);
   }
   function leaveRoutine() {
+    finishOffer();
     routineSaveRequest.current += 1;
     setRoutineError(null);
   }
@@ -234,6 +250,7 @@ export function useRoutineEditor({
           if (routineSavePending.current) return;
           const targetBotId = active.id;
           const targetRoutine = editingRoutine;
+          const draftOffer = offer.current;
           if (targetRoutine && targetRoutine.botId !== targetBotId) return;
           if (
             !routineDraft.schedules.length &&
@@ -352,6 +369,7 @@ export function useRoutineEditor({
               });
             }
             if (routineSaveRequest.current === saveRequest && activeBotId.current === targetBotId) {
+              if (!targetRoutine && draftOffer && draftOffer === offer.current) finishOffer(true);
               setEditingRoutine(saved);
               // Fields edited while the save was in flight keep the newer value.
               const fresh = draftStateFromRoutine(saved);

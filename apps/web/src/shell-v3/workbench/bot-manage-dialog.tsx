@@ -12,6 +12,7 @@ import {
 } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import { Briefcase, ChevronDown, ExternalLink } from "lucide-react";
+import type { ReactNode } from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -32,6 +33,7 @@ import { BotDriveAccess } from "../file-spaces/BotDriveAccess";
 import { useKeepAliveActive } from "../KeepAliveHost";
 import { navigationKey, navigationSignal, reportNavigationStatus } from "../navigation-cache";
 import { useWorkspace } from "../workspace-context";
+import { BotDailyCheckInToggle } from "./BotDailyCheckInToggle";
 import type { BotMemoryRpc } from "./BotMemoryListCard";
 import { BotMemoryListCard } from "./BotMemoryListCard";
 import { ArchivePrivateBot, BotPersonaCard } from "./private-profile";
@@ -215,7 +217,15 @@ export function BotPositionSection({
   );
 }
 
-function RuntimeNormsPanel({ focus, spaceId }: { focus?: Focus; spaceId: string }) {
+function RuntimeNormsPanel({
+  focus,
+  spaceId,
+  children,
+}: {
+  focus?: Focus;
+  spaceId: string;
+  children: ReactNode;
+}) {
   const insight = useInsight<RuntimeNorms>(
     focus ?? { uid: "", bot: "" },
     "context",
@@ -248,7 +258,13 @@ function RuntimeNormsPanel({ focus, spaceId }: { focus?: Focus; spaceId: string 
       );
     },
   });
-  if (!focus) return <p className="text-muted-foreground">当前会话尚未就绪。</p>;
+  if (!focus)
+    return (
+      <>
+        {children}
+        <p className="text-muted-foreground">当前会话尚未就绪。</p>
+      </>
+    );
   if (insight.isError)
     return (
       <Button size="sm" variant="ghost" onClick={() => void insight.refetch()}>
@@ -259,6 +275,7 @@ function RuntimeNormsPanel({ focus, spaceId }: { focus?: Focus; spaceId: string 
   const usage = data.audit.usage;
   return (
     <div className="space-y-4 text-body-sm" data-testid="bot-manage-runtime-norms">
+      {!insight.revoked && data.owned && insight.data?.spaceId === spaceId && children}
       <section className="space-y-1 rounded-xl border bg-card/70 p-4">
         <SectionHeading variant="label">当前生效企业规范版本</SectionHeading>
         {data.rules.length === 0 ? (
@@ -682,7 +699,22 @@ export function BotSettingsDialog({
         </TabsContent>
         <TabsContent value="runtime" className="mt-4">
           {tab === "runtime" && shown ? (
-            <RuntimeNormsPanel focus={focus} spaceId={bot.spaceId} />
+            <RuntimeNormsPanel focus={focus} spaceId={bot.spaceId}>
+              {editable &&
+                !orgTeamId &&
+                (!focus || (focus.uid === data.uid && focus.bot === bot.id)) &&
+                !focus?.service &&
+                !focus?.project &&
+                !focus?.assignment &&
+                !focus?.restricted && (
+                  <BotDailyCheckInToggle
+                    bot={bot}
+                    data={data}
+                    editable={editable}
+                    onSaved={onSaved}
+                  />
+                )}
+            </RuntimeNormsPanel>
           ) : null}
         </TabsContent>
       </Tabs>

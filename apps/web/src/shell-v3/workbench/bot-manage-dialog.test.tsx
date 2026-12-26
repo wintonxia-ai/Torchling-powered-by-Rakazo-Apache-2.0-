@@ -2,7 +2,7 @@
 import type { Bot } from "@rakazo/contracts";
 import { flush } from "@rakazo/core/test-async";
 import { toast } from "@rakazo/ui-web";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { act } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -50,9 +50,13 @@ vi.mock("../../components/voice/BotVoiceCard", () => ({
 vi.mock("./BotMemoryListCard", () => ({
   BotMemoryListCard: () => <p>长期记忆</p>,
 }));
-vi.mock("./use-insight", () => ({
-  useInsight: () => ({ data: undefined, isError: false, refetch: vi.fn() }),
+const runtime = vi.hoisted(() => ({
+  data: { spaceId: "home", data: { owned: true, rules: [], audit: {} } },
+  revoked: false,
+  isError: false,
+  refetch: vi.fn(),
 }));
+vi.mock("./use-insight", () => ({ useInsight: () => runtime }));
 vi.mock("./public-bot-details", () => ({
   extractPublicBotSkills: () => [],
   usePublicBotComposerSkills: () => undefined,
@@ -137,6 +141,8 @@ beforeEach(() => {
     },
   );
   memberRole = null;
+  runtime.revoked = false;
+  runtime.data.data.owned = true;
   directory = {
     uid: "u",
     admin: false,
@@ -161,12 +167,19 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function renderDialog(editable: boolean, selected = bot) {
+async function renderDialog(
+  editable: boolean,
+  selected = bot,
+  options: Pick<ComponentProps<typeof BotSettingsDialog>, "teamId" | "focus"> = {},
+  onSaved = vi.fn(),
+) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const op = fileOp(url);
+      if (url.startsWith("/api/v1/torchling/stage-a/modes/"))
+        return Response.json({ mode: { presets: [], value: {} } });
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
       if (url === "/api/v1/torchling/workspaces" && init?.method === "POST") {
         calls.push({ op: "identity", body });
@@ -209,7 +222,8 @@ async function renderDialog(editable: boolean, selected = bot) {
               editable={editable}
               isMain
               onOpenChange={vi.fn()}
-              onSaved={vi.fn()}
+              onSaved={onSaved}
+              {...options}
             />
           </SpaceRpcProvider>
         </MemoryRouter>
@@ -312,6 +326,73 @@ it.each(["public", "project", "foreign", "archived", "other account"])(
     expect(identityWrites()).toEqual([]);
   },
 );
+
+const personalBot = { ...bot, parentBotId: null, archivedAt: null, dailyCheckIns: false };
+
+it("lets an owner enable daily check-ins from the runtime tab and forwards the saved bot", async () => {
+  const saved = vi.fn();
+  await renderDialog(true, personalBot, { focus: { uid: directory.uid, bot: bot.id } }, saved);
+  await press("运行与规范");
+  const toggle = document.querySelector<HTMLElement>('[role="switch"]')!;
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  const updated = { ...personalBot, dailyCheckIns: true };
+  const send = vi.fn().mockResolvedValue(Response.json({ json: updated }));
+  vi.stubGlobal("fetch", send);
+  await act(async () => toggle.click());
+  const [request] = send.mock.calls[0]!;
+  expect((await request.json()).json).toEqual({ botId: bot.id, dailyCheckIns: true });
+  expect(saved).toHaveBeenCalledExactlyOnceWith(updated);
+});
+
+it.each([401, 403])("rolls back a %i refusal without publishing a saved bot", async (status) => {
+  vi.spyOn(toast, "error").mockReturnValue("toast");
+  const saved = vi.fn();
+  await renderDialog(true, personalBot, {}, saved);
+  await press("运行与规范");
+  const toggle = document.querySelector<HTMLElement>('[role="switch"]')!;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ code: "FORBIDDEN" }, { status })),
+  );
+  await act(async () => toggle.click());
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  expect(saved).not.toHaveBeenCalled();
+});
+
+it.each([
+  "public",
+  "project",
+  "project focus",
+  "revoked",
+  "not owned",
+  "ai-organization",
+  "team",
+  "service",
+  "assignment",
+  "restricted",
+  "wrong owner",
+  "wrong bot",
+  "read only",
+])("does not offer daily check-ins to a %s target", async (kind) => {
+  if (kind === "public") directory.publicBots = [{ id: bot.id, name: bot.name }];
+  if (kind === "project" || kind === "ai-organization") directory.spaces[0]!.kind = kind;
+  runtime.revoked = kind === "revoked";
+  runtime.data.data.owned = kind !== "not owned";
+  await renderDialog(kind !== "read only", personalBot, {
+    teamId: kind === "team" ? "team" : null,
+    focus: {
+      uid: kind === "wrong owner" ? "other" : directory.uid,
+      bot: kind === "wrong bot" ? "other" : bot.id,
+      assignment: kind === "assignment" ? "assigned" : undefined,
+      project: kind === "project focus" ? "project" : undefined,
+      service: kind === "service",
+      restricted: kind === "restricted",
+    },
+  });
+  await press("运行与规范");
+  expect(document.body.textContent).not.toContain("每日主动卡点巡检");
+  expect(document.querySelector('[role="switch"]')).toBeNull();
+});
 
 async function openSkills() {
   const dialog = document.querySelector<HTMLElement>('[data-testid="bot-settings-dialog"]')!;

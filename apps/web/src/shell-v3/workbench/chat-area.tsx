@@ -1,8 +1,10 @@
 import { Trans } from "@lingui/react/macro";
 import type { Bot } from "@rakazo/contracts";
+import { copyableMessageText } from "@rakazo/core";
 import { bestEffort } from "@rakazo/logging/best-effort";
 import { BotAvatar, Button, buttonVariants, toast } from "@rakazo/ui-web";
 import { ClipboardPlus, Plus, UsersRound } from "lucide-react";
+import type { ComponentProps } from "react";
 import {
   useCallback,
   useContext,
@@ -26,7 +28,7 @@ import {
   readComposerDraftBindings,
   replaceComposerDraft,
 } from "../../lib/composer/composer-draft";
-import { queryClient } from "../../lib/query/query";
+import { queryClient, useQueryUserId } from "../../lib/query/query";
 import { MemberInbox } from "../../pages/role-workbench/member-confirmation";
 import { CompanyPrivateChat } from "../../pages/shell/chat/CompanyPrivateChat";
 import { ChatColumn } from "../../pages/shell/chat/chat-column";
@@ -42,12 +44,14 @@ import { DesktopScreen, ManagedDesktop } from "../../stage-a/runtime/ManagedDesk
 import { sameSession, WaitingForTarget } from "../access-retry";
 import { MailContext, mailCanUseInSpace } from "../MailKeepAlive";
 import { navigationAccess } from "../navigation-cache";
+import { useWorkspace } from "../workspace-context";
 import {
   applyTopicBoundaryToSnapshot,
   isMessageWithinTopicBoundary,
   useTopicBoundaryStartSeq,
 } from "./clean-topic";
 import { VisualChatTools } from "./companion-session";
+import { FirstRoutineOfferBanner } from "./FirstRoutineOfferBanner";
 import { MailReference, mailMentionTarget } from "./MailReference";
 import {
   botThreadTarget,
@@ -153,6 +157,24 @@ function AssignLink({ to }: { to?: string }) {
   );
 }
 
+function PrivateRoutineOffer(props: ComponentProps<typeof FirstRoutineOfferBanner>) {
+  const { data, activeSpaceId, denied } = useWorkspace();
+  const uid = useQueryUserId();
+  const { event } = props;
+  if (
+    !event ||
+    denied ||
+    uid !== data.uid ||
+    activeSpaceId !== event.spaceId ||
+    !data.spaces.some((s) => s.id === event.spaceId && s.kind === "private") ||
+    !data.bots.some((b) => b.id === event.botId) ||
+    data.publicBots.some((b) => b.id === event.botId) ||
+    data.posts?.some((b) => b.id === event.botId)
+  )
+    return null;
+  return <FirstRoutineOfferBanner {...props} />;
+}
+
 export function WorkbenchChatArea({
   embedded,
   groupId,
@@ -235,16 +257,9 @@ export function WorkbenchChatArea({
   const navigateThread = (path: string) => navigate?.(scopedChatPath(path, workbenchSpaceId));
   const mail = useContext(MailContext);
   const space = spaces?.find((s) => s.id === active?.spaceId);
-  const spaceKind =
-    space && "kind" in space && typeof (space as { kind?: unknown }).kind === "string"
-      ? (space as { kind: string }).kind
-      : undefined;
-  const hasSpacePeers = Boolean(
-    space &&
-      "peers" in space &&
-      Array.isArray((space as { peers?: unknown }).peers) &&
-      (space as { peers: unknown[] }).peers.length > 0,
-  );
+  const spaceKind = space && "kind" in space ? space.kind : undefined;
+  const peers = space && "peers" in space ? space.peers : undefined;
+  const hasSpacePeers = Array.isArray(peers) && peers.length > 0;
   const isSharedOrPublicBot = Boolean(
     active &&
       (spaces?.some((s) => s.privateBotChats && s.bots?.some((b) => b.id === active.id)) ||
@@ -255,30 +270,25 @@ export function WorkbenchChatArea({
   );
 
   const epoch = navigationAccess().sessionEpoch;
+  const viewedThreadId = activeThreadId ?? active?.threadId;
+  const matchingThread =
+    activeSnapshot && !activeSnapshot.groupId && activeSnapshot.threadId === viewedThreadId;
   const waitingForTarget =
     !!desk?.card &&
     !inGroup &&
-    (!active ||
+    (!active?.threadId ||
       desk.uid !== userId ||
       desk.spaceId !== desk.card.spaceId ||
-      !active.threadId ||
       !!groupId ||
-      !!activeSnapshot?.groupId ||
       desk.card.botId !== active.id ||
       desk.spaceId !== active.spaceId ||
-      !activeSnapshot ||
-      activeSnapshot.botId !== active.id ||
-      activeSnapshot.threadId !== (activeThreadId ?? active.threadId));
-  const personalTarget = Boolean(
-    embedded &&
-      userId &&
-      active &&
-      !inGroup &&
-      !groupId &&
-      space &&
-      "personalMainBotId" in space &&
-      space.personalMainBotId === active.id,
-  );
+      !matchingThread ||
+      activeSnapshot.botId !== active.id);
+  const direct = userId && active && !inGroup && !groupId && space;
+  const mainTarget = direct && space.personalMainBotId === active.id;
+  const personalTarget = Boolean(embedded && mainTarget);
+  const currentChat =
+    direct && matchingThread && (!activeSnapshot.botId || activeSnapshot.botId === active.id);
   const topicStartSeq = useTopicBoundaryStartSeq({
     enabled: personalTarget && !routeThreadId,
     uid: userId,
@@ -288,14 +298,10 @@ export function WorkbenchChatArea({
   });
   const visibleSnapshot = useMemo(
     () =>
-      personalTarget &&
-      activeSnapshot &&
-      !activeSnapshot.groupId &&
-      activeSnapshot.threadId === (activeThreadId ?? active?.threadId) &&
-      (!activeSnapshot.botId || activeSnapshot.botId === active?.id)
+      currentChat && personalTarget
         ? applyTopicBoundaryToSnapshot(activeSnapshot, topicStartSeq)
         : activeSnapshot,
-    [active?.id, activeThreadId, active?.threadId, activeSnapshot, personalTarget, topicStartSeq],
+    [currentChat, activeSnapshot, personalTarget, topicStartSeq],
   );
   const visibleTranscriptProps = useMemo(() => {
     const base = view?.transcriptProps;
@@ -319,17 +325,7 @@ export function WorkbenchChatArea({
         : {}),
     };
   }, [personalTarget, topicStartSeq, view?.transcriptProps]);
-  const personal =
-    userId &&
-    active &&
-    !inGroup &&
-    !groupId &&
-    visibleSnapshot?.threadId === (activeThreadId ?? active.threadId) &&
-    !visibleSnapshot.groupId &&
-    (!visibleSnapshot.botId || visibleSnapshot.botId === active.id) &&
-    space &&
-    "personalMainBotId" in space &&
-    space.personalMainBotId === active.id;
+  const personal = currentChat && mainTarget;
   const lead =
     desk &&
     desk.uid === userId &&
@@ -380,21 +376,8 @@ export function WorkbenchChatArea({
     }),
     [active?.id, onHandoffToMainBot, personalMainBotId],
   );
-  const inlineComputerEnabled = Boolean(
-    embedded &&
-      userId &&
-      active &&
-      !inGroup &&
-      !groupId &&
-      !isSharedOrPublicBot &&
-      space &&
-      "personalMainBotId" in space &&
-      space.personalMainBotId &&
-      space.id === active.spaceId &&
-      activeSnapshot?.threadId === (activeThreadId ?? active.threadId) &&
-      !activeSnapshot.groupId &&
-      (!activeSnapshot.botId || activeSnapshot.botId === active.id),
-  );
+  const personalChat = embedded && currentChat && space.personalMainBotId;
+  const inlineComputerEnabled = Boolean(personalChat && !isSharedOrPublicBot);
   const inlineComputerScope = useMemo(
     () =>
       inlineComputerEnabled && active
@@ -415,7 +398,6 @@ export function WorkbenchChatArea({
     mode: desk?.card?.mode,
     sharedOrPublic: isSharedOrPublicBot,
   });
-  const viewedThreadId = activeThreadId ?? active?.threadId;
   const topicDenied = Boolean(
     routeThreadId &&
       active?.threadId &&
@@ -424,6 +406,28 @@ export function WorkbenchChatArea({
   );
   const topicArchived =
     !inGroup && visibleSnapshot?.threadId === viewedThreadId && !!visibleSnapshot?.archivedAt;
+  const offer = threadRead?.status === "ready" && threadRead.routineOffer;
+  const source =
+    offer &&
+    showThreadTabs &&
+    currentChat &&
+    !waitingForTarget &&
+    !topicArchived &&
+    !active.archivedAt &&
+    active.parentBotId === null &&
+    desk?.card?.mode === "private" &&
+    !(desk.card.teamId || desk.card.serviceSpaceId) &&
+    offer.botId === active.id &&
+    offer.threadId === viewedThreadId &&
+    offer.spaceId === active.spaceId &&
+    visibleSnapshot?.messages.find(
+      (m) =>
+        m.role === "user" &&
+        m.threadId === offer.threadId &&
+        m.runId === offer.payload.runId &&
+        (!m.author || m.author.id === userId),
+    );
+  const prompt = source && copyableMessageText(source);
   async function handleCreateTopic() {
     if (!showThreadTabs || !active?.id || newTopicPending) return;
     setNewTopicPending(true);
@@ -622,18 +626,7 @@ export function WorkbenchChatArea({
               <ChatHeader
                 // ChatHeader also uses the truthiness of this node to identify the embedded layout.
                 desktopAction={
-                  embedded &&
-                  active &&
-                  userId &&
-                  !inGroup &&
-                  !groupId &&
-                  space &&
-                  "personalMainBotId" in space &&
-                  space.personalMainBotId &&
-                  space.id === active.spaceId &&
-                  activeSnapshot?.threadId === viewedThreadId &&
-                  !activeSnapshot?.groupId &&
-                  (!activeSnapshot?.botId || activeSnapshot.botId === active.id) ? (
+                  personalChat ? (
                     <>
                       <ManagedDesktop
                         key={active.id}
@@ -829,6 +822,22 @@ export function WorkbenchChatArea({
               )
             }
           >
+            {offer && prompt && (
+              <div
+                hidden={findOpen || chatPanelOpen}
+                className="absolute inset-x-2 top-14 z-10 mx-auto w-fit max-w-[95%] rounded-lg bg-card shadow-sm empty:hidden"
+              >
+                <PrivateRoutineOffer
+                  event={offer}
+                  onEnable={() => {
+                    toggleChatPanel();
+                    return new Promise((resolve) =>
+                      addSkillRoutine(prompt.slice(0, 50), prompt, resolve),
+                    );
+                  }}
+                />
+              </div>
+            )}
             {topicDenied && active ? (
               <ThreadUnavailableCard
                 onHome={() => {

@@ -208,15 +208,23 @@ export function useThreadSync({
     threadId: string;
     spaceId: string;
     status: "loading" | "ready" | "denied" | "failed";
+    routineOffer?: ProductEvent;
   }>();
   function readStatus(id: string, status: NonNullable<typeof threadRead>["status"]) {
     if (active && active.id === id && activeBotId.current === id)
-      setThreadRead({
+      setThreadRead((previous) => ({
         botId: id,
         threadId: viewedThreadId ?? active.threadId,
         spaceId: active.spaceId,
         status,
-      });
+        routineOffer:
+          status === "ready" &&
+          previous?.botId === id &&
+          previous.spaceId === active.spaceId &&
+          previous.threadId === viewedThreadId
+            ? previous.routineOffer
+            : undefined,
+      }));
   }
   const groupRefreshEpoch = useRef(0);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -566,6 +574,19 @@ export function useThreadSync({
         applyThreadEvent(event, commitSnapshot, commitComputer, snapshotRef, computerRef),
       onEvent: (event, initial) => {
         const currentBot = botsRef.current.find((bot) => bot.id === active.id);
+        if (
+          event.type === "thread.cleared" ||
+          (event.type === "thread.meta" && event.payload.notice === "first-routine-offer")
+        ) {
+          setThreadRead((read) =>
+            read?.status === "ready" &&
+            read.spaceId === event.spaceId &&
+            read.botId === event.botId &&
+            read.threadId === event.threadId
+              ? { ...read, routineOffer: event.type === "thread.cleared" ? undefined : event }
+              : read,
+          );
+        }
         notifyBrowserForEvent(
           event,
           initial.threadId,
