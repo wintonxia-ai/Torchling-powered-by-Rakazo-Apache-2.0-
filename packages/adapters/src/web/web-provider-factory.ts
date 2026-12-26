@@ -24,6 +24,7 @@ export function resolveWebProviderKind(source: NodeJS.ProcessEnv = process.env):
   const raw = source.WEB_PROVIDER?.trim().toLowerCase();
   if (!raw || raw === "keyless" || raw === "keyless-http") return "keyless-http";
   if (raw === "fake") return "fake";
+  if (raw === "ark") return "volcengine-ark";
   return raw;
 }
 
@@ -37,7 +38,9 @@ export function createWebProvider(
       .split(",")
       .map((name) => name.trim().toLowerCase())
       .filter(Boolean)
-      .map((name) => (name === "keyless" ? "keyless-http" : name)),
+      .map((name) =>
+        name === "keyless" ? "keyless-http" : name === "ark" ? "volcengine-ark" : name,
+      ),
   );
   const [primaryKind = "keyless-http", ...fallbackKinds] = kinds;
   const direct = new KeylessHttpWebProvider(options);
@@ -73,11 +76,11 @@ function singleWebProvider(
   });
   const jsonSearch = (
     load: () => Promise<JsonWebSearch>,
-    usesSharedSearchKey: boolean,
+    flags: { keyless: boolean; usesSharedSearchKey: boolean },
   ): WebProviderSelection => ({
-    provider: webWithJsonSearch({ id: kind, keyless: !usesSharedSearchKey }, direct, load, options),
+    provider: webWithJsonSearch({ id: kind, keyless: flags.keyless }, direct, load, options),
     reader: direct,
-    usesSharedSearchKey,
+    usesSharedSearchKey: flags.usesSharedSearchKey,
   });
   switch (kind) {
     case "parallel":
@@ -87,22 +90,33 @@ function singleWebProvider(
     case "brave":
       return jsonSearch(
         async () => (await import("../providers/web/brave/brave-web.js")).braveSearch,
-        true,
+        { keyless: false, usesSharedSearchKey: true },
       );
     case "exa":
-      return jsonSearch(
-        async () => (await import("../providers/web/exa/exa-web.js")).exaSearch,
-        true,
-      );
+      return jsonSearch(async () => (await import("../providers/web/exa/exa-web.js")).exaSearch, {
+        keyless: false,
+        usesSharedSearchKey: true,
+      });
     case "octen":
       return jsonSearch(
         async () => (await import("../providers/web/octen/octen-web.js")).octenSearch,
-        true,
+        { keyless: false, usesSharedSearchKey: true },
       );
     case "searxng":
       return jsonSearch(
         async () => (await import("../providers/web/searxng/searxng-web.js")).searxngSearch,
-        false,
+        { keyless: true, usesSharedSearchKey: false },
+      );
+    case "dashscope":
+      return jsonSearch(
+        async () => (await import("../providers/web/dashscope/dashscope-web.js")).dashscopeSearch,
+        { keyless: false, usesSharedSearchKey: false },
+      );
+    case "volcengine-ark":
+      return jsonSearch(
+        async () =>
+          (await import("../providers/web/volcengine-ark/volcengine-ark-web.js")).arkSearch,
+        { keyless: false, usesSharedSearchKey: false },
       );
     case "fake":
       return ownReader(new FakeWebProvider());

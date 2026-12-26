@@ -10,6 +10,7 @@ import { z } from "zod";
 import { combineSignals } from "../integrations/connector-safety.js";
 import { webProviderBusy } from "./web-fetch-fallback.js";
 import { clampMaxResults } from "./web-limits.js";
+import { isConfiguredLoopbackSearchUrl } from "./web-search-env.js";
 import { isBlockedHostname } from "./web-ssrf.js";
 
 export type JsonWebSearch = (
@@ -53,7 +54,10 @@ export function webWithJsonSearch(
       backend ??= load();
       const search = await backend;
       const hits = await search(query, maxResults, async (url, init) => {
-        const response = await (options?.fetch ?? fetch)(url, {
+        // Operator-configured loopback SearXNG is the only private search hop allowed.
+        // Redirects stay refused so that hop cannot bounce onto another private address.
+        const fetcher = isConfiguredLoopbackSearchUrl(url) ? fetch : (options?.fetch ?? fetch);
+        const response = await fetcher(url, {
           ...init,
           signal,
           redirect: "error",

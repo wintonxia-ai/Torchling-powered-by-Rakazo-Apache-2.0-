@@ -1,0 +1,88 @@
+import type { AdapterContext } from "@rakazo/adapter-kit";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createWebProvider, resolveWebProviderKind } from "../../../web/web-provider-factory.js";
+import { webSearchFromTool } from "../../../web/web-tools.js";
+import { arkSearchHits } from "./volcengine-ark-web.js";
+
+const context: AdapterContext = {
+  operationId: "operation",
+  traceId: "trace",
+  spaceId: "space",
+  userId: "user",
+  botId: "bot",
+  signal: new AbortController().signal,
+};
+
+afterEach(() => vi.unstubAllEnvs());
+
+describe("Volcengine Ark web search", () => {
+  it("parses url_citation sources and never invents a URL", () => {
+    expect(
+      arkSearchHits({
+        output: [
+          {
+            type: "message",
+            content: [
+              {
+                type: "output_text",
+                text: "see the page",
+                annotations: [
+                  { type: "url_citation", title: "公示", url: "https://www.gsxt.gov.cn" },
+                  { type: "url_citation", title: "无地址" },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    ).toEqual([{ url: "https://www.gsxt.gov.cn/", title: "公示", snippet: "" }]);
+    expect(arkSearchHits({ output_text: "visit https://evil.test now" })).toEqual([]);
+  });
+
+  it("calls the Responses API with web_search and the Ark alias", async () => {
+    vi.stubEnv("WEB_SEARCH_ARK_API_KEY", " ark-key ");
+    vi.stubEnv("WEB_SEARCH_ARK_MODEL", "ep-search");
+    const fetchMock: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      expect(request.url).toBe("https://ark.cn-beijing.volces.com/api/v3/responses");
+      expect(request.headers.get("authorization")).toBe("Bearer ark-key");
+      expect(await request.json()).toEqual({
+        model: "ep-search",
+        input: [{ role: "user", content: "企查查" }],
+        tools: [{ type: "web_search" }],
+      });
+      return Response.json({
+        output: [
+          {
+            type: "web_search_call",
+            action: {
+              sources: [{ title: "企查查", url: "https://www.qcc.com", snippet: "企业查询" }],
+            },
+          },
+        ],
+      });
+    };
+    const provider = createWebProvider(resolveWebProviderKind({ WEB_PROVIDER: "ark" }), {
+      fetch: fetchMock,
+    });
+    expect(provider.describe().id).toBe("volcengine-ark");
+    expect(await webSearchFromTool(provider, context, { query: "企查查" })).toEqual({
+      results: [{ title: "企查查", url: "https://www.qcc.com/", snippet: "企业查询" }],
+    });
+  });
+
+  it("reuses ARK_API_KEY when the search-specific key is unset", async () => {
+    vi.stubEnv("WEB_SEARCH_ARK_API_KEY", "");
+    vi.stubEnv("ARK_API_KEY", "shared-ark");
+    vi.stubEnv("WEB_SEARCH_MODEL", "ep-fallback");
+    const fetchMock: typeof fetch = async (_input, init) => {
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer shared-ark");
+      return Response.json({
+        output: [
+          { annotations: [{ type: "url_citation", url: "https://example.test/a", title: "A" }] },
+        ],
+      });
+    };
+    await createWebProvider("volcengine-ark", { fetch: fetchMock }).search({ query: "q" }, context);
+  });
+});

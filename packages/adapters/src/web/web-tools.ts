@@ -1,6 +1,12 @@
 import type { AdapterContext, WebFetchProvider, WebSearchProvider } from "@rakazo/adapter-kit";
 import { imageToolResult } from "../media/tool-result-image.js";
 import { clampMaxChars, clampMaxResults, clampOffset } from "./web-limits.js";
+import { auditWebTool, domainOf, takeWebSearchSlot } from "./web-search-limit.js";
+import { markWebTaint } from "./web-taint.js";
+
+function webAuditRunId(context: AdapterContext): string {
+  return context.runId ?? context.operationId;
+}
 
 export async function webSearchFromTool(
   search: WebSearchProvider,
@@ -9,6 +15,8 @@ export async function webSearchFromTool(
 ) {
   const query = String(args.query ?? "").trim();
   if (!query) return { error: "query is required" };
+  const blocked = takeWebSearchSlot(context);
+  if (blocked) return { error: blocked };
   try {
     const results = await search.search(
       {
@@ -18,6 +26,14 @@ export async function webSearchFromTool(
       },
       context,
     );
+    markWebTaint(webAuditRunId(context));
+    auditWebTool({
+      runId: webAuditRunId(context),
+      tool: "web_search",
+      provider: search.describe().id,
+      queryLength: query.length,
+      resultCount: results.length,
+    });
     return { results };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
@@ -43,6 +59,13 @@ export async function webFetchFromTool(
       },
       context,
     );
+    markWebTaint(webAuditRunId(context));
+    auditWebTool({
+      runId: webAuditRunId(context),
+      tool: "web_fetch",
+      provider: fetchProvider.describe().id,
+      domain: domainOf(result.url ?? url),
+    });
     if (result.image)
       return await imageToolResult(result.image, { url: result.url }, modelSeesImages);
     return result;

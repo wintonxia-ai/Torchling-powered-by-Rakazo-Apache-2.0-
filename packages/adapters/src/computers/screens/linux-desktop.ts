@@ -576,6 +576,17 @@ export const BROWSER_POLICY = JSON.stringify({
   AutofillAddressEnabled: false,
   AutofillCreditCardEnabled: false,
   DefaultPopupsSetting: 1,
+  HomepageLocation: "https://cn.bing.com",
+  HomepageIsNewTabPage: false,
+  RestoreOnStartup: 4,
+  RestoreOnStartupURLs: ["https://cn.bing.com"],
+  BookmarkBarEnabled: true,
+  ManagedBookmarks: [
+    { name: "必应", url: "https://cn.bing.com" },
+    { name: "百度", url: "https://www.baidu.com" },
+    { name: "企查查", url: "https://www.qcc.com" },
+    { name: "国家企业信用信息公示系统", url: "https://www.gsxt.gov.cn" },
+  ],
 });
 
 /** Managed policy directories for Chromium, Ubuntu's Chromium, Google Chrome, and Brave. */

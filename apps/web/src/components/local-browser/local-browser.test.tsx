@@ -292,6 +292,10 @@ describe("LocalBrowser Phase 1 Web E3", () => {
       expect(
         document.querySelector('[data-testid="local-browser-security-boundaries"]')?.textContent,
       ).toContain("Alt+Shift+X");
+      expect(document.body.textContent).not.toContain("extensions/torchling-chrome/dist/unpacked/");
+      expect(
+        document.querySelector('[data-testid="local-browser-plugin-download"]')?.textContent,
+      ).toContain("下载 Chrome 插件包");
 
       // Copy button copies raw 6-digit code
       const copyBtn = document.querySelector<HTMLButtonElement>(
@@ -337,6 +341,108 @@ describe("LocalBrowser Phase 1 Web E3", () => {
         document.querySelector('[data-testid="local-browser-pair-countdown"]')?.textContent,
       ).toBe("剩余 60 秒");
       expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("uses human install copy and falls back when the plugin pack is not hosted", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText },
+      });
+      fetchMock
+        .mockResolvedValueOnce(
+          jsonResponse(
+            {
+              pairCode: "482913",
+              expiresAt: new Date(Date.now() + 60_000).toISOString(),
+              ttlSeconds: 60,
+            },
+            201,
+          ),
+        )
+        .mockResolvedValueOnce(new Response(null, { status: 404 }));
+
+      await act(async () => {
+        root.render(
+          <LocalBrowserPairModal open uid="u1" spaceId="space-personal" onClose={() => {}} />,
+        );
+      });
+      await act(async () => {
+        await flush();
+      });
+
+      const source = readFileSync(
+        path.resolve(import.meta.dirname, "LocalBrowserPairModal.tsx"),
+        "utf8",
+      );
+      expect(source).not.toContain("extensions/torchling-chrome/dist/unpacked/");
+      expect(document.body.textContent).not.toContain("extensions/torchling-chrome/dist/unpacked/");
+
+      const download = document.querySelector<HTMLButtonElement>(
+        '[data-testid="local-browser-plugin-download"]',
+      )!;
+      await act(async () => {
+        download.click();
+        await flush();
+      });
+      expect(writeText).toHaveBeenCalled();
+      expect(
+        document.querySelector('[data-testid="local-browser-plugin-hint"]')?.textContent,
+      ).toMatch(/安装说明已复制|管理员/);
+    });
+
+    it("does not download when HEAD falls back to the SPA index.html", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      const click = vi.fn();
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText },
+      });
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(click);
+      fetchMock
+        .mockResolvedValueOnce(
+          jsonResponse(
+            {
+              pairCode: "482913",
+              expiresAt: new Date(Date.now() + 60_000).toISOString(),
+              ttlSeconds: 60,
+            },
+            201,
+          ),
+        )
+        .mockResolvedValueOnce(
+          new Response("<!doctype html><title>Torchling</title>", {
+            status: 200,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          }),
+        );
+
+      await act(async () => {
+        root.render(
+          <LocalBrowserPairModal open uid="u1" spaceId="space-personal" onClose={() => {}} />,
+        );
+      });
+      await act(async () => {
+        await flush();
+      });
+
+      const download = document.querySelector<HTMLButtonElement>(
+        '[data-testid="local-browser-plugin-download"]',
+      )!;
+      await act(async () => {
+        download.click();
+        await flush();
+      });
+
+      expect(fetchMock).toHaveBeenCalledWith("/downloads/torchling-chrome.zip", {
+        method: "HEAD",
+        headers: { Accept: "application/zip, application/octet-stream" },
+      });
+      expect(click).not.toHaveBeenCalled();
+      expect(writeText).toHaveBeenCalled();
+      expect(
+        document.querySelector('[data-testid="local-browser-plugin-hint"]')?.textContent,
+      ).toMatch(/安装说明已复制|管理员/);
     });
   });
 

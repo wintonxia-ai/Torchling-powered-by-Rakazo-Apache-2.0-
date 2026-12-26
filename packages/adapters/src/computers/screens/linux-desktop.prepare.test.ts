@@ -186,6 +186,25 @@ describe("provider desktop preparation", () => {
       "utf8",
     );
     expect(JSON.parse(BROWSER_POLICY)).toEqual(JSON.parse(imagePolicy));
+    const policy = JSON.parse(imagePolicy) as {
+      HomepageLocation: string;
+      HomepageIsNewTabPage: boolean;
+      RestoreOnStartup: number;
+      RestoreOnStartupURLs: string[];
+      BookmarkBarEnabled: boolean;
+      ManagedBookmarks: Array<{ name: string; url: string }>;
+    };
+    expect(policy.HomepageLocation).toBe("https://cn.bing.com");
+    expect(policy.HomepageIsNewTabPage).toBe(false);
+    expect(policy.RestoreOnStartup).toBe(4);
+    expect(policy.RestoreOnStartupURLs).toEqual(["https://cn.bing.com"]);
+    expect(policy.BookmarkBarEnabled).toBe(true);
+    expect(policy.ManagedBookmarks).toEqual([
+      { name: "必应", url: "https://cn.bing.com" },
+      { name: "百度", url: "https://www.baidu.com" },
+      { name: "企查查", url: "https://www.qcc.com" },
+      { name: "国家企业信用信息公示系统", url: "https://www.gsxt.gov.cn" },
+    ]);
   });
 
   it("installs the emoji font and writes the policy for every Chrome-family browser", () => {

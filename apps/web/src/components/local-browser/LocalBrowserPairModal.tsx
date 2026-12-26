@@ -10,7 +10,7 @@ import {
 } from "@rakazo/ui-web";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Globe, RefreshCw, ShieldCheck } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useCopyText } from "../../lib/copy-text";
 import { Notice } from "../Notice";
 import { TorchlingModal } from "../TorchlingModal";
@@ -29,10 +29,28 @@ export interface LocalBrowserPairModalProps {
 }
 
 const INSTALL_STEPS = [
-  "安装扩展：企业内网用户导入离线 .crx 包，或在 Chrome 扩展页开启开发者模式加载 extensions/torchling-chrome/dist/unpacked/ 目录。",
+  "安装扩展：先下载 Chrome 插件包。企业内网用户可导入离线安装包；个人电脑也可在 Chrome 扩展页打开开发者模式，再加载已解压的插件文件夹。",
   "输入配对码：点击浏览器右上角 Torchling 扩展图标，输入上方 6 位一次性配对码完成加密握手。",
   "授权单站点：切换到需要协同的标签页，在扩展内点击「授权当前站点（仅本次会话）」即可开始。",
 ] as const;
+
+const PLUGIN_PACK_PATH = "/downloads/torchling-chrome.zip";
+const PLUGIN_PACK_ACCEPT = "application/zip, application/octet-stream";
+const PLUGIN_PACK_MIME = new Set([
+  "application/zip",
+  "application/x-zip-compressed",
+  "application/octet-stream",
+]);
+const PLUGIN_INSTALL_HELP =
+  "请向管理员领取 Torchling Chrome 插件安装包。拿到后打开 Chrome 扩展程序页面，打开右上角开发者模式，选择「加载已解压的扩展程序」，指向解压后的插件文件夹。企业内网也可直接导入管理员下发的离线安装包。";
+
+function pluginPackMime(contentType: string | null): string {
+  return contentType?.split(";")[0]?.trim().toLowerCase() ?? "";
+}
+
+function isHostedPluginPack(response: Response): boolean {
+  return response.ok && PLUGIN_PACK_MIME.has(pluginPackMime(response.headers.get("content-type")));
+}
 
 const SECURITY_BOUNDARIES = [
   "仅本次会话单域名白名单（默认空集合，关闭浏览器即清零）",
@@ -45,6 +63,7 @@ const SECURITY_BOUNDARIES = [
 export function LocalBrowserPairModal({ open, uid, spaceId, onClose }: LocalBrowserPairModalProps) {
   const queryClient = useQueryClient();
   const [copied, copyText, copyFailed, resetCopy, failedText] = useCopyText();
+  const [pluginHint, setPluginHint] = useState<string | null>(null);
   const prevOpenRef = useRef(false);
 
   const pairMutation = useMutation({
@@ -54,10 +73,12 @@ export function LocalBrowserPairModal({ open, uid, spaceId, onClose }: LocalBrow
   useEffect(() => {
     if (open && !prevOpenRef.current) {
       resetCopy();
+      setPluginHint(null);
       pairMutation.mutate();
     }
     if (!open && prevOpenRef.current) {
       resetCopy();
+      setPluginHint(null);
       pairMutation.reset();
     }
     prevOpenRef.current = open;
@@ -85,6 +106,32 @@ export function LocalBrowserPairModal({ open, uid, spaceId, onClose }: LocalBrow
     if (!ticket || isExpired) return;
     const ok = await copyText(ticket.pairCode);
     if (ok) toast.success("已复制 6 位配对码");
+  };
+
+  const handleDownloadPlugin = async () => {
+    try {
+      const response = await fetch(PLUGIN_PACK_PATH, {
+        method: "HEAD",
+        headers: { Accept: PLUGIN_PACK_ACCEPT },
+      });
+      if (isHostedPluginPack(response)) {
+        const link = document.createElement("a");
+        link.href = PLUGIN_PACK_PATH;
+        link.download = "torchling-chrome.zip";
+        link.rel = "noopener";
+        link.click();
+        setPluginHint("插件包已开始下载。解压后按下方说明加载到 Chrome。");
+        return;
+      }
+    } catch {
+      // The pack is optional on this deployment; fall through to the install copy.
+    }
+    const copiedHelp = await copyText(PLUGIN_INSTALL_HELP);
+    setPluginHint(
+      copiedHelp
+        ? "当前环境还没有可下载的插件包，安装说明已复制。请向管理员领取安装包后按说明加载。"
+        : PLUGIN_INSTALL_HELP,
+    );
   };
 
   const handleClose = () => {
@@ -228,6 +275,22 @@ export function LocalBrowserPairModal({ open, uid, spaceId, onClose }: LocalBrow
             </li>
           ))}
         </ol>
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="local-browser-plugin-download"
+            onClick={() => void handleDownloadPlugin()}
+          >
+            下载 Chrome 插件包
+          </Button>
+        </div>
+        {pluginHint && (
+          <div data-testid="local-browser-plugin-hint">
+            <Notice tone="warning">{pluginHint}</Notice>
+          </div>
+        )}
       </section>
 
       <section
