@@ -33,10 +33,11 @@ import {
   modelSupportsVision,
 } from "../../models/vision-bridge.js";
 import { withdrawTool } from "../../runtime/pi/stage-a-bridge/hooks.js";
+import { isReadOnlySpaceTool } from "../../storage/storage.tool-definition.js";
 import {
-  isReadOnlySpaceTool,
-  readOnlyStorageNames,
-} from "../../storage/storage.tool-definition.js";
+  isProjectDefinition,
+  projectTurnGuard,
+} from "../../tools/project-work/project-work.tool-definition.js";
 import { meetingReadArgs } from "../access/dispatch-guard.js";
 import { systemSlot } from "../access/position.prompt.js";
 import { isMeetingRead } from "../composition/effective-policy.js";
@@ -50,6 +51,7 @@ import { creatorSlash, loadStepSkills, skillReadResult } from "./skill-read.js";
 import { skillReadTool } from "./skill-read.tool-definition.js";
 
 type Binding = {
+  isProjectBot?: boolean;
   meetingDiskId?: string;
   paid?: PaidTools;
   evolution?: EvolutionGate;
@@ -322,8 +324,12 @@ export async function* dispatch(
     };
     const paid = noTools || liveMeeting || supervision || isWorkOrder ? undefined : binding.paid;
     if (paid?.computer) allowedTools.push(paid.enter);
-    const restricted = supervision || liveMeeting;
-    const restrictedTools = restricted ? allowedTools.filter((t) => isReadOnlySpaceTool(t)) : [];
+    const project =
+      binding.isProjectBot === true && (supervision || ctx.scope.channel === "service");
+    const projectGuard = project ? projectTurnGuard() : undefined;
+    const restricted = supervision || liveMeeting || project;
+    const accepts = project ? isProjectDefinition : isReadOnlySpaceTool;
+    const restrictedTools = restricted ? allowedTools.filter(accepts) : [];
     const secured: AgentRunRequest = {
       ...request,
       model,
@@ -355,7 +361,7 @@ export async function* dispatch(
                     meetingReadArgs(name, args, binding.meetingDiskId).args,
                     ...rest,
                   );
-                if (!readOnlyStorageNames.has(name)) throw Error("督导通道禁用工具");
+                if (!restrictedTools.some((t) => t.name === name)) throw Error("本轮工具未授权");
                 return initial(name, args, ...rest);
               }
             : undefined
@@ -375,7 +381,10 @@ export async function* dispatch(
         if (noTools && toolNames.length) throw Error("该场景禁止工具");
         if (liveMeeting && toolNames.some((name) => !isMeetingRead(name)))
           throw Error("在线会议工具未授权");
-        if (supervision && toolNames.some((name) => !readOnlyStorageNames.has(name)))
+        if (
+          (project || supervision) &&
+          toolNames.some((name) => !restrictedTools.some((t) => t.name === name))
+        )
           throw Error("督导通道禁用工具");
         if (toolNames.some((name) => !step.tools.some((t) => t.name === name)))
           throw Error("工具未获授权");
@@ -449,7 +458,7 @@ export async function* dispatch(
               hasTurnImageInput(outbound) ||
               outbound.executeTool !== secured.executeTool ||
               outbound.tools.some((t) => !isMeetingRead(t.name)))) ||
-          (restricted && outbound.tools.some((t) => !isReadOnlySpaceTool(t)))
+          (restricted && outbound.tools.some((t) => !accepts(t)))
         )
           throw Error("发送模型或工具发生变化");
         const hold = RefSchema.parse(await binding.reserve(selected, signal));
@@ -495,6 +504,8 @@ export async function* dispatch(
                               : "FORBIDDEN",
                         };
                       // Mark the run before any async revalidation can let a parallel write overtake the read.
+                      const refused = projectGuard?.(name);
+                      if (refused) return refused;
                       if (name === "torchling_mail_list") scope.personalTurn?.markMailRead();
                       await live();
                       if (paid?.permits(name) && !(await paid.current(name)))

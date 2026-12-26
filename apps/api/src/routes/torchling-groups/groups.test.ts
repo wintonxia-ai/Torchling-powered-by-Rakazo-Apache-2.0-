@@ -89,7 +89,7 @@ function fixture(respond: Respond) {
   return { ctx, query, release };
 }
 
-function http(respond: Respond, loggedIn = true, who = actor) {
+function http(respond: Respond, loggedIn = true, who = actor, project = false) {
   vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
   vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", org);
   const { query, release } = fixture((sql, values) => {
@@ -107,6 +107,7 @@ function http(respond: Respond, loggedIn = true, who = actor) {
           member_key: who.userId === userId ? key : target.member_key,
           space_name: space.name,
           can_create: who.spaceId !== "private",
+          project_space: project,
         },
       ];
     }
@@ -209,6 +210,50 @@ describe("group HTTP isolation", () => {
       (await post(`${path}/messages`, { ...input, mentions: [mention, mention] })).status,
     ).toBe(400);
     expect(connect).not.toHaveBeenCalled();
+  });
+  it("puts the active project assistant first, keeps shared choices, and admits only group_bots on creation", async () => {
+    const project = { ...bot, bot_kind: "project", share_id: null, can_invite: false };
+    const respond: Respond = (sql, v) => {
+      if (sql.includes("FROM torchling_governance.group_people")) return [target];
+      if (sql.startsWith("SELECT DISTINCT p.bot")) {
+        expect(v).toEqual([org, spaceId, userId]);
+        expect(sql).toContain("bot_principal_active($1,b.id)");
+        expect(sql).toContain("s.id=$2");
+        expect(sql).toContain("bot_access_workspace($1,$3,b.id,s.id)=s.id");
+        return [{ id: bot.id, name: bot.name, botKind: "project" }];
+      }
+      if (sql.startsWith("SELECT id,name,kind")) return [{ id: "post", botKind: "public" }];
+      if (sql.startsWith("INSERT INTO torchling_governance.group_conversations")) return 1;
+      if (sql.startsWith("SELECT participant_id")) return [owner];
+      if (sql.startsWith("WITH locked")) return [g];
+      if (sql.startsWith("SELECT * FROM torchling_governance.group_bots")) return [project];
+      if (sql.startsWith("SELECT count")) return [{ total: 0 }];
+      if (sql.startsWith("INSERT INTO torchling_governance.group_invites")) {
+        expect(v[9]).toBe(true);
+        return [
+          { ...pending, kind: "bot", target_id: bot.id, target_name: bot.name, state: "accepted" },
+        ];
+      }
+      if (
+        sql.startsWith("INSERT INTO torchling_governance.group_participants") ||
+        sql.startsWith("UPDATE torchling_governance.group_conversations")
+      )
+        return 1;
+      return unexpected(sql);
+    };
+    const { app, post } = http(respond, true, actor, true);
+    expect(await (await app.request(root + "/candidates")).json()).toMatchObject({
+      spaceKind: "project",
+      bots: [{ id: bot.id, botKind: "project" }, { id: "post" }],
+    });
+    const create = (targetId: string) =>
+      post(root, { name: g.name, requestId: randomUUID(), invitees: [{ kind: "bot", targetId }] });
+    expect((await create(bot.id)).status).toBe(200);
+    expect((await create("foreign")).status).toBe(403);
+    expect(await (await http(respond).app.request(root + "/candidates")).json()).toMatchObject({
+      spaceKind: "shared",
+      bots: [{ id: "post" }],
+    });
   });
   it("creates a managed conversation without inserting an owner via application DML", async () => {
     const { post, eventUse, query } = http((sql, v) => {
@@ -887,8 +932,12 @@ describe("Bot participation", () => {
       if (sql.startsWith("SELECT count")) return [{ total: 0 }];
       if (sql.startsWith("INSERT INTO torchling_governance.group_invites")) {
         expect(sql).toContain("b.share_id IS NOT DISTINCT FROM $9::uuid");
-        expect(sql).toContain("b.can_invite AND b.participant_id IS NULL");
-        expect(v.slice(-3)).toEqual([bot.id, choice.bot_kind, choice.share_id]);
+        expect(sql).toContain("b.participant_id IS NULL");
+        expect(sql).toContain("b.can_invite OR ($10::boolean");
+        expect(sql).toContain(
+          "AND torchling_governance.group_management_open($1,$2,$3) AND b.share_id IS NULL",
+        );
+        expect(v.slice(6, 9)).toEqual([bot.id, choice.bot_kind, choice.share_id]);
         return admitted
           ? [
               {
@@ -910,6 +959,30 @@ describe("Bot participation", () => {
     });
   }
   const request = { kind: "bot", targetId: bot.id } as const;
+  it("lists and admits the unshared local project assistant only while group management is open", async () => {
+    const { ctx, query } = admission({
+      ...bot,
+      bot_kind: "project",
+      can_invite: false,
+      share_id: null,
+    });
+    ctx.projectSpace = true;
+    expect((await options(ctx, g)).bots).toEqual([
+      { id: bot.id, name: bot.name, botKind: "project" },
+    ]);
+    await expect(invite(ctx, g, request)).resolves.toMatchObject({ state: "accepted" });
+    expect(
+      query.mock.calls.find(([sql]) =>
+        sql.startsWith("INSERT INTO torchling_governance.group_invites"),
+      )?.[1]?.[9],
+    ).toBe(true);
+    const frozen = { ...g, management_frozen: true };
+    expect((await options(ctx, frozen)).bots).toEqual([]);
+    await expect(invite(ctx, frozen, request)).rejects.toMatchObject({ status: 403 });
+    const shared = admission({ ...bot, bot_kind: "project", can_invite: false }).ctx;
+    shared.projectSpace = true;
+    await expect(invite(shared, g, request)).rejects.toMatchObject({ status: 403 });
+  });
   it("refuses a private Bot without the owner's share", async () => {
     const { ctx } = admission({ ...bot, share_id: null });
     await expect(invite(ctx, g, request)).rejects.toMatchObject({ status: 403 });

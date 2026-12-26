@@ -1,5 +1,6 @@
 import type { AgentRuntime, SecretStore } from "@rakazo/adapter-kit";
 import * as adapters from "@rakazo/adapters";
+import { readProjectRequest } from "@rakazo/adapters/stage-a";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import * as db from "@rakazo/db";
 import { expect, it, vi } from "vitest";
@@ -352,3 +353,106 @@ it("ignores stale model_connection on public service turns and keeps platform po
   expect(modelQueryParams).toEqual([["org", null]]);
   expect(dispatch.mock.calls[0]?.[1]).toMatchObject({ directModel: false });
 });
+
+it.each(["read", "write", "offline"] as const)(
+  "binds the project worker to one signed %s turn without a retry",
+  async (mode) => {
+    vi.stubEnv("API_URL", "https://internal.invalid");
+    vi.stubEnv("ENCRYPTION_KEY", mode === "offline" ? "" : "local-fixture".repeat(6));
+    const stop = new AbortController();
+    const row = {
+      seq: "7",
+      conversation: "dm",
+      prompt: "项目任务",
+      bot: "bot",
+      member_id: "member",
+      org: "org",
+      space: "project",
+    };
+    const query = async (sql: string) => {
+      if (sql.includes("FOR UPDATE OF t")) return { rows: [row] };
+      if (sql.includes(db.projectChatAccessSql))
+        return { rows: [{ space: row.space, project: true }], rowCount: 1 };
+      return { rows: [] };
+    };
+    const pool = { query, connect: async () => ({ query, release: vi.fn() }) } as unknown as Pool;
+    const complete = vi.fn(async () => stop.abort());
+    const live: PrivateLive = {
+      claim: async () => ({
+        runRef: "holder",
+        epoch: "9",
+        signal: stop.signal,
+        authorize: async () => true,
+        emit: vi.fn(),
+        release: async () => true,
+        finish: async () => true,
+        complete,
+      }),
+    };
+    vi.spyOn(db, "boundTorchSkills").mockResolvedValue([]);
+    const fetch = vi.fn(async (_url: URL, _init: RequestInit) => Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetch);
+    const results: unknown[] = [];
+    const call = vi
+      .spyOn(adapters, "runTorchlingTurn")
+      .mockImplementation(async function* (_deps, _scope, request) {
+        const execute = request.executeTool;
+        if (execute) {
+          const first = execute(
+            mode === "read" ? "space_read" : "torchling_project_task_create",
+            {},
+            "call",
+          );
+          results.push(await execute("torchling_project_task_create", {}, "second"));
+          results.push(await first);
+        }
+        if (!stop.signal.aborted) throw Error("timeout");
+        yield { type: "done", text: "unreachable" };
+      });
+    await runPrivateChats(
+      pool,
+      { describe: () => ({ capabilities: { scripted: true } }) } as unknown as AgentRuntime,
+      {
+        live,
+        prisma: {} as PrismaClient,
+        secretStore: {} as SecretStore,
+        leasePool: pool,
+        mcpAllowPrivateEndpoint: false,
+      },
+      stop.signal,
+      () => stop.abort(),
+    );
+    expect(call).toHaveBeenCalledOnce();
+    expect(complete).toHaveBeenCalledOnce();
+    expect(call.mock.calls[0]?.[2].tools).toEqual(mode === "offline" ? [] : adapters.projectTools);
+    if (mode === "offline") {
+      expect(fetch).not.toHaveBeenCalled();
+      return;
+    }
+    expect(results).toMatchObject([{ status: mode === "read" ? 403 : 409 }, { ok: true }]);
+    expect(fetch).toHaveBeenCalledOnce();
+    const [, init] = fetch.mock.calls[0]!;
+    expect(
+      readProjectRequest(
+        String(init.body),
+        new Headers(init.headers).get("X-Torchling-Signature") ?? undefined,
+      ),
+    ).toMatchObject({
+      scope: {
+        orgId: "org",
+        channel: "service",
+        userId: "member",
+        spaceId: "project",
+        threadId: "dm",
+        botId: "bot",
+      },
+      runId: "dm:7",
+      turnId: "dm:7",
+      messageRef: "7",
+      holder: "holder",
+      fence: "9",
+      toolCallId: "call",
+      name: mode === "read" ? "space_read" : "torchling_project_task_create",
+    });
+  },
+);

@@ -145,7 +145,11 @@ export function visible(f: AccessFacts, ctx: AccessSubject, e: Effect) {
     (f.supervisionStore !== "separate-encrypted" ||
       !f.access.includes("supervise") ||
       (f.domain === "execution" &&
-        !["read", "send", "space_list", "space_read"].includes(e.action)))
+        !["read", "send", "space_list", "space_read"].includes(e.action) &&
+        !(
+          f.space === "project" &&
+          ["torchling_project_task_list", "torchling_project_task_create"].includes(e.action)
+        )))
   )
     return false;
   if (scope.channel === "service" && !f.access.includes("service")) return false;

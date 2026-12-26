@@ -72,11 +72,25 @@ function fixture() {
       expect(args.slice(0, 4)).toEqual(["org", "unit-bot", "member", "space"]);
       if (sql.includes("FOR SHARE OF b,m,u,s,sm")) {
         expect(args[4]).toBe("session");
-        return state.project ? rows({ space: "space", project: true }) : rows();
+        return state.project
+          ? rows({
+              space: "space",
+              project: true,
+              instructions: "secret",
+              description: "简介",
+              color: "blue",
+              avatarSet: "organic",
+            })
+          : rows();
       }
       return state.project && !state.removed
         ? rows({ can_send: true, representative: false })
         : rows();
+    }
+    if (sql.startsWith("SELECT set_config('app.org_id'")) return rows();
+    if (sql.includes("'project-dm-read'")) {
+      expect(args.slice(0, 4)).toEqual(["org", "space", "member", "unit-bot"]);
+      return rows();
     }
     if (sql.includes("JOIN public.session")) {
       expect(args.slice(0, 4)).toEqual(["org", "unit-bot", "member", "session"]);
@@ -233,8 +247,20 @@ describe("current audience on the member route", () => {
       canSend: true,
       reviewer: false,
       representative: false,
-      guide: null,
+      project: true,
+      guide: {
+        description: "简介",
+        color: "blue",
+        avatarSet: "organic",
+        responsibilities: "简介",
+        collaboration: "",
+        example: "",
+        revision: 0,
+        canManageReaders: false,
+        canEdit: false,
+      },
     });
+    expect(await (await f.get()).text()).not.toContain("secret");
     expect((await f.post(note)).status).toBe(202);
     for (const suffix of ["/directory", "/specs", "/files"])
       expect((await f.get(suffix)).status).toBe(403);

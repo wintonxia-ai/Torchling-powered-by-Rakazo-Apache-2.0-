@@ -15,6 +15,11 @@ import { z } from "zod";
 import type { StageAPiHooks } from "../../runtime/pi/stage-a-bridge/hooks.js";
 import { serializedEvidence } from "../../runtime/pi/stage-a-bridge/hooks.js";
 import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
+import {
+  isProjectDefinition,
+  isProjectTask,
+  isProjectTool,
+} from "../../tools/project-work/project-work.tool-definition.js";
 import { isMeetingRead } from "../composition/effective-policy.js";
 import { exitActionAccess } from "./check-action.js";
 import { cleanHistory, guardSystem, hasPositionCopy, systemSlot } from "./position.prompt.js";
@@ -223,7 +228,15 @@ export async function toolDecision(
   claimTx?: StageATx,
 ) {
   if (a.initial.ctx.scope.channel === "group") throw Error("群讨论禁用工具");
-  if (a.initial.ctx.scope.channel === "supervision" && !readOnlyStorageNames.has(name))
+  const channel = a.initial.ctx.scope.channel;
+  const project = isProjectTask(name) || (channel === "service" && isProjectTool(name));
+  if (
+    project &&
+    (!(channel === "service" || channel === "supervision") ||
+      !a.initial.step.tools.some((t) => t.name === name && isProjectDefinition(t)))
+  )
+    throw Error("项目工具未绑定");
+  if (channel === "supervision" && !project && !readOnlyStorageNames.has(name))
     throw Error("督导通道禁用工具");
   if (isPersonalTool(name) && !mountedPersonalTool(a.initial.ctx, a.initial.step, name))
     throw Error("个人工具未绑定");
@@ -241,7 +254,7 @@ export async function toolDecision(
   if (
     !isDeepStrictEqual(ctx.scope, a.initial.ctx.scope) ||
     ctx.trace.runId !== a.initial.ctx.trace.runId ||
-    ((meeting || isPersonalTool(name) || isPersonalTool(effect.action)) &&
+    ((project || meeting || isPersonalTool(name) || isPersonalTool(effect.action)) &&
       effect.action !== name) ||
     effect.operationId !== id
   )

@@ -10,9 +10,9 @@ export async function authorize(
 ): Promise<Context> {
   const {
     rows: [actor],
-  } = await tx.query<Person & { can_create: boolean; ai_org: boolean }>(
+  } = await tx.query<Person & { can_create: boolean; ai_org: boolean; project_space: boolean }>(
     `SELECT p.*, v.kind IN ('shared','project','ai-organization') AS can_create,
-       v.kind='ai-organization' AS ai_org
+       v.kind='ai-organization' AS ai_org, v.kind='project' AS project_space
      FROM torchling_governance.group_people($1,$2,$3) p
      LEFT JOIN torchling_governance.visible_workspaces($1,$3) v ON v.id=$2
      WHERE p.id=NULLIF(current_setting('app.user_id',true),'')`,
@@ -23,6 +23,7 @@ export async function authorize(
     ...who,
     createScope: actor.can_create,
     aiOrganization: actor.ai_org,
+    projectSpace: actor.project_space,
     tx,
     me: ref(actor),
     space: { id: who.spaceId, name: actor.space_name },
@@ -84,7 +85,14 @@ export async function bots(ctx: Context, g: Group) {
       "SELECT * FROM torchling_governance.group_bots($1,$2,$3) b WHERE b.bot_kind<>'public' OR b.participant_id IS NOT NULL OR EXISTS(SELECT FROM torchling_discussion.candidates($1,$2) c WHERE c.kind='public' AND c.id=b.id)",
       [ctx.org, ctx.spaceId, g.group_id],
     )
-  ).rows;
+  ).rows.map((b) =>
+    ctx.projectSpace &&
+    g.management_frozen === false &&
+    b.bot_kind === "project" &&
+    b.share_id === null
+      ? { ...b, can_invite: true }
+      : b,
+  );
 }
 
 export async function bump(ctx: Context, g: Group) {

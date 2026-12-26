@@ -7,6 +7,20 @@ export {
   readNativeRequest,
 } from "../../tools/native-work/bridge.js";
 export { nativeInputs } from "../../tools/native-work/native-work.tool-definition.js";
+export {
+  forwardProject,
+  type ProjectRequest,
+  projectEndpoint,
+  projectInvalid,
+  projectNotReady,
+  projectPath,
+  readProjectRequest,
+  redactProjectResult,
+} from "../../tools/project-work/bridge.js";
+export {
+  isProjectTask,
+  projectInputs,
+} from "../../tools/project-work/project-work.tool-definition.js";
 export { checkAction } from "../access/check-action.js";
 export { type AuthorizedTurn, stageAHooks, withAuthorizedTurn } from "../access/dispatch-guard.js";
 export { type AccessSource, createAccess } from "../access/resolve.js";

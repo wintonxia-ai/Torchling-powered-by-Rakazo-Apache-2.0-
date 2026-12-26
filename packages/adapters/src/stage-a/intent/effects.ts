@@ -10,6 +10,7 @@ import {
   UntrustedFragmentSchema,
   UtcSchema,
 } from "@rakazo/contracts/stage-a";
+import { isProjectTool } from "../../tools/project-work/project-work.tool-definition.js";
 import { isMeetingRead } from "../composition/effective-policy.js";
 import { isPersonalTool } from "../composition/personal-tools.js";
 import { digest, reference } from "./digest.js";
@@ -99,25 +100,26 @@ export function classifyEffect(args: Arguments, policy: Policy) {
     args.scope.channel === "native" && policy[personalTool] === action && isPersonalTool(action);
   const funded =
     policy[fundedTool] === action &&
-    ((args.scope.channel === "native" &&
-      [
-        "message_bot",
-        "handoff_to_bot",
-        "generate_image",
-        "generate_video",
-        "comfy_generate_2d",
-        "comfy_image_to_3d",
-        "computer_observe",
-        "browser_snapshot",
-        "list_files",
-        "read_file",
-        "list_secrets",
-        "request_takeover",
-        "space_list",
-        "space_read",
-      ].includes(action)) ||
-      (args.scope.channel === "live_meeting" && isMeetingRead(action)) ||
-      (args.scope.channel === "supervision" && ["space_list", "space_read"].includes(action)));
+    (((args.scope.channel === "service" || args.scope.channel === "supervision") &&
+      isProjectTool(action)) ||
+      (args.scope.channel === "native" &&
+        [
+          "message_bot",
+          "handoff_to_bot",
+          "generate_image",
+          "generate_video",
+          "comfy_generate_2d",
+          "comfy_image_to_3d",
+          "computer_observe",
+          "browser_snapshot",
+          "list_files",
+          "read_file",
+          "list_secrets",
+          "request_takeover",
+          "space_list",
+          "space_read",
+        ].includes(action)) ||
+      (args.scope.channel === "live_meeting" && isMeetingRead(action)));
   if (
     (!personal && !funded && !reversible) ||
     ["B11", "A03-8", "transferOwner", "changeCharter", "changeMembers"].includes(action) ||

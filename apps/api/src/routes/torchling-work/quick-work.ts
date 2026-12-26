@@ -18,7 +18,7 @@ import type { Context, Ref, State } from "./model.js";
 import { check, hash, parse } from "./model.js";
 import { content } from "./storage.js";
 
-async function people(c: Context) {
+export async function people(c: Context) {
   const { rows } = await c.tx.query<Ref>(
     `SELECT u.id,u.name FROM public.space_members sm
  JOIN public.member m USING("organizationId","userId") JOIN public."user" u ON u.id=m."userId"
@@ -53,7 +53,10 @@ export async function quickOptions(c: Context): Promise<QuickOptions> {
   };
 }
 
-export async function quickCreate(c: Context, x: QuickInput) {
+export async function quickCreate(
+  c: Context,
+  x: Omit<QuickInput, "botId"> & { botId?: string | null },
+) {
   const { tx, spaceId, org, userId } = c;
   const reviewer = x.reviewerId ?? userId;
   const members = await people(c);

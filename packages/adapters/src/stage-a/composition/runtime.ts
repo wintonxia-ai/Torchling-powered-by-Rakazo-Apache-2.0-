@@ -53,6 +53,10 @@ import {
   COMFY_SKILL_TOOL_NAMES,
   isComfySkillTool,
 } from "../../tools/comfy-skill.tool-definition.js";
+import {
+  isProjectDefinition,
+  isProjectTool,
+} from "../../tools/project-work/project-work.tool-definition.js";
 import { nativeApprovalId } from "../access/check-action.js";
 import { platformFloor, renderPosition, systemSlot } from "../access/position.prompt.js";
 import { evolutionGate } from "../evolution/evolution-tools.js";
@@ -116,6 +120,7 @@ type RecordState = {
   runtime: Runtime;
   personal?: PersonalTools;
   paid?: PaidTools;
+  isProjectBot?: boolean;
   isAiOrg?: boolean;
   replyMarker?: string;
   sourceDigest: string;
@@ -497,6 +502,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
           runtime,
           personal,
           paid,
+          isProjectBot: choice.isProjectBot,
           isAiOrg: choice.isAiOrg === true,
           model,
           ctx,
@@ -609,6 +615,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
         const named = explicitSkill(request.prompt, mounted)?.ref;
         return {
           ctx,
+          isProjectBot: choice.isProjectBot,
           paid,
           evolution,
           tx: handle(),
@@ -706,21 +713,23 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               step.tools = [...step.tools, WORK_REQUEST_DECISION_TOOL];
             for (const def of greeting ? [] : step.tools)
               if (
-                personal?.accepts(def) ||
-                (!helper &&
-                  (paid?.accepts(def) ||
-                    isAllowedReadOnlyStorage(def) ||
-                    isAiOrgCollabTool(def) ||
-                    (isComfySkillTool(def) && (await isAuthorizedComfyTool(def.name))) ||
-                    (def.name === "work_request_decision" && canRequest) ||
-                    (def.name === "skill_read" && ctx.skills.length) ||
-                    isServicePostTool(def.name) ||
-                    (await evolution.fresh(def)) ||
-                    (def.name === "delegate_member" &&
-                      order?.delegation?.delegateTool &&
-                      ctx.ancestors.length === 1 &&
-                      ctx.ancestors[0] === s.botId &&
-                      ctx.trace.dispatchId === runId)))
+                choice.isProjectBot
+                  ? isProjectDefinition(def)
+                  : personal?.accepts(def) ||
+                    (!helper &&
+                      (paid?.accepts(def) ||
+                        isAllowedReadOnlyStorage(def) ||
+                        isAiOrgCollabTool(def) ||
+                        (isComfySkillTool(def) && (await isAuthorizedComfyTool(def.name))) ||
+                        (def.name === "work_request_decision" && canRequest) ||
+                        (def.name === "skill_read" && ctx.skills.length) ||
+                        isServicePostTool(def.name) ||
+                        (await evolution.fresh(def)) ||
+                        (def.name === "delegate_member" &&
+                          order?.delegation?.delegateTool &&
+                          ctx.ancestors.length === 1 &&
+                          ctx.ancestors[0] === s.botId &&
+                          ctx.trace.dispatchId === runId)))
               )
                 tools.set(
                   def.name,
@@ -903,16 +912,18 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               tools: raw.tools.filter(
                 (t) =>
                   tools.has(t.name) &&
-                  (personal?.accepts(t) ||
-                    paid?.accepts(t) ||
-                    isAllowedReadOnlyStorage(t) ||
-                    isAiOrgCollabTool(t) ||
-                    t === policyReadTool ||
-                    t.name === "skill_read" ||
-                    t.name === "delegate_member" ||
-                    t.name === "work_request_decision" ||
-                    isServicePostTool(t.name) ||
-                    evolution.permitted(t)),
+                  (choice.isProjectBot
+                    ? isProjectDefinition(t)
+                    : personal?.accepts(t) ||
+                      paid?.accepts(t) ||
+                      isAllowedReadOnlyStorage(t) ||
+                      isAiOrgCollabTool(t) ||
+                      t === policyReadTool ||
+                      t.name === "skill_read" ||
+                      t.name === "delegate_member" ||
+                      t.name === "work_request_decision" ||
+                      isServicePostTool(t.name) ||
+                      evolution.permitted(t)),
               ),
               ...encodeConversation(step),
               instructions: systemSlot(ctx, step),
@@ -1019,6 +1030,10 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
         const trace = observer(r, ctx, item.persona, step.layers[1], item.visionBridge);
         const paid = item.paid;
         const sentTools: StepRequest["tools"][] = [];
+        const mountedProjectTool = (name: string) =>
+          item.isProjectBot === true &&
+          isProjectTool(name) &&
+          currentStep().tools.some((t) => t.name === name && isProjectDefinition(t));
         const currentStep = () => {
           const base = paid?.spent()
             ? step.tools.filter((t) => !paid.withdrawn(t.name))
@@ -1113,6 +1128,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               throw Error("个人工具授权已失效");
             const bounded = paid?.permits(input.name) && (await paid.current(input.name));
             const storageRead =
+              !item.isProjectBot &&
               (ctx.scope.channel === "native" || ctx.scope.channel === "supervision") &&
               readOnlyStorageNames.has(input.name) &&
               currentStep().tools.some((t) => t.name === input.name);
@@ -1162,7 +1178,11 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 largeBytes: Math.min(65536, rules?.largeBytes ?? Infinity),
                 mandatory: ["tool", "commit"],
                 ...(personal ? { [personalTool]: input.name } : {}),
-                ...(bounded || storageRead || comfySkill || aiOrgCollab
+                ...(mountedProjectTool(input.name) ||
+                bounded ||
+                storageRead ||
+                comfySkill ||
+                aiOrgCollab
                   ? { [fundedTool]: input.name }
                   : {}),
               },
@@ -1177,7 +1197,11 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 bytes: Buffer.byteLength(JSON.stringify(args)),
                 contentDigest: digest(args),
                 impact: input.phase,
-                reversible: storageRead || (personal && personalReads.has(input.name)),
+                reversible:
+                  storageRead ||
+                  (mountedProjectTool(input.name) &&
+                    input.name !== "torchling_project_task_create") ||
+                  (personal && personalReads.has(input.name)),
                 expiresAt: ctx.permission.validUntil,
                 decider: ctx.scope.userId,
               },
@@ -1191,6 +1215,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               currentStep().tools.some((t) => t.name === effect.action) &&
               (await paid.current(effect.action));
             const storageRead =
+              !item.isProjectBot &&
               (ctx.scope.channel === "native" || ctx.scope.channel === "supervision") &&
               readOnlyStorageNames.has(effect.action) &&
               currentStep().tools.some((t) => t.name === effect.action);
@@ -1240,7 +1265,9 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 fresh,
                 effect,
                 ctx.selectedModel!,
-                funded || (personal && "personalMain" in fresh && fresh.personalMain === true),
+                mountedProjectTool(effect.action) ||
+                  funded ||
+                  (personal && "personalMain" in fresh && fresh.personalMain === true),
                 storageRead,
                 comfySkill,
                 aiOrgCollab,

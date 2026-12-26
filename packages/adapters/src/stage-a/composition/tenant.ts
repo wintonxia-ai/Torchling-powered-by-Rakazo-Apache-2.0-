@@ -20,7 +20,7 @@ import {
   TraceSchema,
 } from "@rakazo/contracts/stage-a";
 import type { AccessFacts, Pool, PoolClient } from "@rakazo/db";
-import { measurePosition, privatePosition, runAsTenant } from "@rakazo/db";
+import { measurePosition, privatePosition, projectChatAccessSql, runAsTenant } from "@rakazo/db";
 import {
   bindSchedule,
   bindScope,
@@ -30,6 +30,7 @@ import {
 import { z } from "zod";
 import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
 import { COMFY_SKILL_TOOL_NAMES } from "../../tools/comfy-skill.tool-definition.js";
+import { isProjectTool } from "../../tools/project-work/project-work.tool-definition.js";
 import { checkAction } from "../access/check-action.js";
 import { meetingReadArgs } from "../access/dispatch-guard.js";
 import { meetingPosition, meetingStep, systemSlot } from "../access/position.prompt.js";
@@ -491,6 +492,10 @@ export async function authority(
     if (r.helperThread ? !(await r.helperThread(s, t.runId)) : thread.rowCount !== 1)
       throw Error("会话归属无效");
   }
+  const isProjectBot =
+    (service || s.channel === "supervision") &&
+    (await db.query(`${projectChatAccessSql} AND s.id=$4`, [s.orgId, s.botId, s.userId, s.spaceId]))
+      .rowCount === 1;
   const identity = reference(s.userId, row.epoch, [
     member,
     s.orgId,
@@ -587,6 +592,7 @@ export async function authority(
     identity,
     mode,
     skills,
+    isProjectBot,
     personalMain:
       effective.main === true && !effective.post && !row.owner_id && row.owner === s.userId,
     instructions: effective.instructions,
@@ -633,11 +639,16 @@ export function facts(
 ): AccessFacts {
   const { member, row, identity, position } = b;
   const validUntil = new Date(Date.now() + 60000).toISOString();
+  const project =
+    (s.channel === "service" || s.channel === "supervision") &&
+    "isProjectBot" in b &&
+    b.isProjectBot === true;
+  const projectAction = project && funded && isProjectTool(effect.action);
   const readOnlyStorage =
     storageRead &&
     (s.channel === "live_meeting"
       ? isMeetingRead(effect.action)
-      : (s.channel === "native" || s.channel === "supervision") &&
+      : (s.channel === "native" || (s.channel === "supervision" && !project)) &&
         readOnlyStorageNames.has(effect.action));
   const authorizedComfySkill =
     comfySkill && s.channel === "native" && COMFY_SKILL_TOOL_NAMES.has(effect.action);
@@ -650,6 +661,7 @@ export function facts(
   const permitted =
     (["read", "send"].includes(effect.action) ||
       (funded && s.channel === "native" && !row.owner_id) ||
+      projectAction ||
       authorizedComfySkill ||
       authorizedAiOrgCollab ||
       readOnlyStorage) &&
@@ -667,11 +679,12 @@ export function facts(
     actorMode: "position",
     membership: member.role,
     governance: "ordinary",
-    space:
-      s.channel === "live_meeting" ||
-      s.channel === "service" ||
-      s.channel === "supervision" ||
-      s.channel === "group"
+    space: project
+      ? "project"
+      : s.channel === "live_meeting" ||
+          s.channel === "service" ||
+          s.channel === "supervision" ||
+          s.channel === "group"
         ? "public"
         : row.owner_id
           ? "ai"
@@ -684,7 +697,12 @@ export function facts(
       ? s.channel === "live_meeting"
         ? ["read", "send", ...(readOnlyStorage ? [effect.action] : [])]
         : s.channel === "supervision"
-          ? ["read", "send", "supervise", ...(readOnlyStorage ? [effect.action] : [])]
+          ? [
+              "read",
+              "send",
+              "supervise",
+              ...(projectAction || readOnlyStorage ? [effect.action] : []),
+            ]
           : [
               "read",
               "send",
@@ -823,6 +841,7 @@ export async function context(
         personaIdentity: projection.d3,
         persona: identity.snapshot,
         workflow,
+        isProjectBot: "isProjectBot" in b && b.isProjectBot === true,
         personalMain: "personalMain" in b && b.personalMain === true,
         isAiOrg: Boolean(b.row.owner_id && b.row.owner_id === s.userId),
       },

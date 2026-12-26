@@ -67,7 +67,9 @@ async function inviteBot(ctx: Context, g: Group, inviter: Participant, targetId:
      SELECT $1,$2,$3,$4,$5,$6,'bot',b.id,b.name,b.share_id,'accepted',clock_timestamp(),$5
      FROM torchling_governance.group_bots($1,$2,$3) b
      WHERE b.id=$7 AND b.bot_kind=$8 AND b.share_id IS NOT DISTINCT FROM $9::uuid
-       AND b.can_invite AND b.participant_id IS NULL
+       AND b.participant_id IS NULL
+       AND (b.can_invite OR ($10::boolean AND b.bot_kind='project'
+          AND torchling_governance.group_management_open($1,$2,$3) AND b.share_id IS NULL))
      RETURNING *`,
     [
       org,
@@ -79,6 +81,7 @@ async function inviteBot(ctx: Context, g: Group, inviter: Participant, targetId:
       bot.id,
       bot.bot_kind,
       bot.share_id,
+      ctx.projectSpace === true && g.management_frozen === false,
     ],
   );
   check(row);

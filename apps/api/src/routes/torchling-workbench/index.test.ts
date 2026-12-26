@@ -1,9 +1,10 @@
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import { RAW_TOOL_CALL_FALLBACK_TEXT } from "@rakazo/adapters";
-import type { PrismaClient } from "@rakazo/db";
+import type { Pool, PrismaClient } from "@rakazo/db";
+import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
 import type { Target, WorkbenchRuntime } from "./index.js";
-import { card, reply } from "./index.js";
+import { card, mountWorkbench, reply } from "./index.js";
 
 it("fails closed before an unbound provider can run", async () => {
   const run = vi.fn();
@@ -178,4 +179,71 @@ it("preserves fenced code blocks containing <tool_call> examples in supervision 
     new AbortController().signal,
   );
   expect(result).toBe(code);
+});
+
+it("projects only the caller's visible service conversation and never repeats a supervised assistant", async () => {
+  const app = new Hono();
+  const owner = {
+    ...member,
+    mode: "supervision",
+    workspace: "一组的工作空间",
+    bot: "already",
+    assignment: "assignment",
+    team: null,
+  };
+  const query = vi.fn(async (sql: string, args: unknown[]) => {
+    if (/^(BEGIN|ROLLBACK|SET LOCAL|COMMIT|SELECT set_config)/.test(sql)) return { rows: [] };
+    if (sql.includes("workbench_targets")) return { rows: [owner] };
+    if (sql.includes("SELECT id FROM torchling_governance.visible_workspaces"))
+      return { rows: [{ id: "alpha" }] };
+    expect(sql).toContain("d.org=$1 AND d.bot=p.bot AND d.member_id=$3");
+    expect(sql).toContain("workbench_hidden('service',d.id::text,q.seq::text)");
+    expect(sql).toContain("r.actor=$3 AND r.recipient_ref=$3");
+    expect(sql).not.toMatch(/workbench_turns|workbench_conversation/);
+    expect(args).toEqual(["org", "alpha", "me", "sid", ["already"]]);
+    return {
+      rows: [
+        owner,
+        {
+          ...member,
+          bot: "new",
+          mode: "project",
+          team: null,
+          workspace: "二组的工作空间",
+          unread: 2,
+          excerpt: "自己的回复",
+          can_inspect: true,
+          assignment: "never",
+        },
+      ],
+    };
+  });
+  mountWorkbench(
+    app,
+    { query, connect: async () => ({ query, release: vi.fn() }) } as unknown as Pool,
+    "org",
+    {} as PrismaClient,
+    async () => ({ actor: { userId: "me", spaceId: "home" }, sessionId: "sid" }),
+    {} as WorkbenchRuntime,
+  );
+  const res = await app.request("/api/v1/torchling/workbench");
+  expect(res.status).toBe(200);
+  const result = await res.json();
+  expect(result).toMatchObject({
+    uid: "me",
+    supervision: [{ botId: "already", workspace: "一组" }],
+    projectBots: [
+      {
+        botId: "new",
+        mode: "project",
+        workspace: "二组",
+        canInspect: false,
+        spaceId: "alpha",
+        serviceSpaceId: "alpha",
+        unread: 2,
+        preview: "自己的回复",
+      },
+    ],
+  });
+  expect(JSON.stringify(result)).not.toContain("never");
 });

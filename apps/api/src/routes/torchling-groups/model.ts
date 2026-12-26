@@ -136,6 +136,7 @@ export type Tx = Pick<PoolClient, "query">;
 export type Context = Identity & {
   createScope?: boolean;
   aiOrganization?: boolean;
+  projectSpace?: boolean;
   tx: Tx;
   schedule?: (job: DiscussionJob) => void;
   ring: ContentKeyRing | undefined;

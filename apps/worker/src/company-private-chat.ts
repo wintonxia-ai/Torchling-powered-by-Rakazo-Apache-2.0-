@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { projectTools, projectTurn } from "@rakazo/adapters";
+import { forwardProject, projectEndpoint } from "@rakazo/adapters/stage-a";
 import { createReplyStream, redactOutput } from "@rakazo/contracts/node/stream-dlp";
 import type { Scope, StreamFrame } from "@rakazo/contracts/stage-a";
 import { StreamFrameSchema } from "@rakazo/contracts/stage-a";
@@ -300,10 +302,11 @@ export async function runPrivateChats(
                   content: `历史对话摘要（仅供参考）\n${row.rolling_summary}`,
                 });
               let irreversible = false;
+              const project = bot.project && !!projectEndpoint();
               for (;;) {
                 const unavailable = new AbortController();
                 const stop = deadlineSignal(
-                  30000,
+                  project ? 120000 : 30000,
                   AbortSignal.any([signal, holder.signal, unavailable.signal]),
                 );
                 const output = createReplyStream();
@@ -390,9 +393,13 @@ export async function runPrivateChats(
                   const instructions = bot.project
                     ? (bot.instructions ?? "")
                     : publicServiceInstructions(bot);
-                  const tools = eligible.size
-                    ? builtinAgentTools.filter((t) => t.name === "skill_read")
-                    : [];
+                  const tools = bot.project
+                    ? project
+                      ? [...projectTools]
+                      : []
+                    : eligible.size
+                      ? builtinAgentTools.filter((t) => t.name === "skill_read")
+                      : [];
 
                   const sandbox = bot.project
                     ? null
@@ -446,28 +453,57 @@ export async function runPrivateChats(
                       instructions,
                       history,
                       tools,
-                      executeTool: async (name, args) => {
-                        irreversible = true;
-                        if (name !== "skill_read" && sandbox) {
-                          stop.throwIfAborted();
-                          return sandbox.execute(name, args);
-                        }
-                        if (
-                          name !== "skill_read" ||
-                          (args.skillId !== undefined
-                            ? typeof args.skillId !== "string" || !versions.has(args.skillId)
-                            : typeof args.name !== "string" || !eligible.has(args.name))
-                        )
-                          return { error: "此会话未提供该技能" };
-                        stop.throwIfAborted();
-                        if (!(await holder.authorize())) throw Error("本轮已停止");
-                        const result = await readTorchRoleSkill(deps.prisma, turn, {
-                          name: typeof args.name === "string" ? args.name : undefined,
-                          skillId: typeof args.skillId === "string" ? args.skillId : undefined,
-                          file: typeof args.file === "string" ? args.file : undefined,
-                        });
-                        return result ?? { error: "岗位技能已停用或任职已结束" };
-                      },
+                      executeTool: bot.project
+                        ? project
+                          ? projectTurn(async (name, args, toolCallId) => {
+                              stop.throwIfAborted();
+                              irreversible = true;
+                              return forwardProject(
+                                {
+                                  channel: "service",
+                                  scope: {
+                                    orgId: row.org,
+                                    userId: turn.userId,
+                                    spaceId: turn.spaceId,
+                                    botId: turn.botId,
+                                    threadId: row.conversation,
+                                    channel: "service",
+                                  },
+                                  runId,
+                                  turnId: runId,
+                                  messageRef: String(row.seq),
+                                  holder: holder.runRef,
+                                  fence: holder.epoch,
+                                  toolCallId,
+                                  name,
+                                  args,
+                                },
+                                stop,
+                              );
+                            })
+                          : undefined
+                        : async (name, args) => {
+                            irreversible = true;
+                            if (name !== "skill_read" && sandbox) {
+                              stop.throwIfAborted();
+                              return sandbox.execute(name, args);
+                            }
+                            if (
+                              name !== "skill_read" ||
+                              (args.skillId !== undefined
+                                ? typeof args.skillId !== "string" || !versions.has(args.skillId)
+                                : typeof args.name !== "string" || !eligible.has(args.name))
+                            )
+                              return { error: "此会话未提供该技能" };
+                            stop.throwIfAborted();
+                            if (!(await holder.authorize())) throw Error("本轮已停止");
+                            const result = await readTorchRoleSkill(deps.prisma, turn, {
+                              name: typeof args.name === "string" ? args.name : undefined,
+                              skillId: typeof args.skillId === "string" ? args.skillId : undefined,
+                              file: typeof args.file === "string" ? args.file : undefined,
+                            });
+                            return result ?? { error: "岗位技能已停用或任职已结束" };
+                          },
                       model,
                       onUsage: account,
                       async onProviderDispatch({ phase, status }) {

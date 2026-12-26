@@ -156,10 +156,10 @@ export async function companyChatModel(
       END`;
   return choice ?? null;
 }
-/** Project text chat only. $1 org, $2 bot, $3 employee. The API also locks the
+/** Project assistant access. $1 org, $2 bot, $3 employee. The API also locks the
  * signed-in session. The worker rechecks membership before publishing a reply. */
 export const projectChatAccessSql = `
-  SELECT s.id AS space, b.instructions, true AS project
+  SELECT s.id AS space, b.instructions, true AS project, b.id AS bot, b.name, b.description, b.color, b."avatarSet", s.name AS workspace
   FROM public.bots b
   JOIN public.spaces s ON s.id=b."spaceId" AND s."organizationId"=$1
   JOIN torchling_governance.workspace_requests w
@@ -173,7 +173,13 @@ export const projectChatAccessSql = `
     AND (w.applicant=u.id OR u.id=ANY(w.audience))
     AND EXISTS (SELECT FROM torchling_governance.visible_workspaces($1,$3) v WHERE v.id=s.id AND v.kind='project')
     AND torchling_governance.bot_access_workspace($1,$3,b.id,s.id)=s.id
-    AND NOT EXISTS (SELECT FROM torchling_governance.public_bot_catalog c WHERE c.bot=b.id)`;
+    AND NOT EXISTS (SELECT FROM torchling_governance.public_bot_catalog c WHERE c.bot=b.id)
+    AND NOT EXISTS (SELECT FROM torchling_governance.representative_posts p WHERE p.bot=b.id)
+    AND NOT EXISTS (SELECT FROM torchling_governance.personal_workspaces h WHERE h.space=s.id OR h.main_bot=b.id)
+    AND NOT EXISTS (SELECT FROM torchling_governance.ai_organizations a WHERE a.space_id=s.id)`;
+
+/** Same predicate for a directory already bound to a visible project. $2 is the space. */
+export const projectAssistantsSql = projectChatAccessSql.replace("b.id=$2", "s.id=$2");
 
 export type CompanySpace = {
   id: string;

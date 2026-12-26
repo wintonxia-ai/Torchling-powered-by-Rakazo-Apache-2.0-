@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { AgentRunRequest, AgentRuntime, SecretStore } from "@rakazo/adapter-kit";
 import {
   createToolCallXmlSanitizer,
+  isProjectDefinition,
   isReadOnlySpaceTool,
-  readOnlyStorageNames,
   resolvedModelRunFields,
   resolveOrganizationModelKey,
   runTorchlingTurn,
@@ -13,7 +13,13 @@ import { supervisionModel } from "@rakazo/adapters/stage-a";
 import { redactOutput } from "@rakazo/contracts/node/stream-dlp";
 import { abortableDelay, deadlineSignal } from "@rakazo/core";
 import type { Pool, PrismaClient } from "@rakazo/db";
-import { companyWorkspaceOrg, contentEncryptionOf, recordUsage, runAsTenant } from "@rakazo/db";
+import {
+  companyWorkspaceOrg,
+  contentEncryptionOf,
+  projectAssistantsSql,
+  recordUsage,
+  runAsTenant,
+} from "@rakazo/db";
 import { bindScope, threadReadStatuses } from "@rakazo/db/stage-a";
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -23,7 +29,10 @@ import {
   profileLimit,
   updateSupervisedProfile,
 } from "../../bots/workbench-profile.js";
+import { workTransaction } from "../../torchling/wave5/pool-role.js";
 import { activeAfter } from "../governance/composer-context.js";
+import { bindSpace } from "../torchling-work/access.js";
+import { supervisionProject } from "../torchling-work/project-tools.js";
 import { content } from "../torchling-work/storage.js";
 import { inspect, lensInput } from "./insights.js";
 import { recordSlices, traceRequest } from "./runtime.js";
@@ -42,7 +51,7 @@ export type WorkbenchRuntime = {
 };
 type Session = { actor: { userId: string; spaceId: string }; sessionId?: string | null };
 export type Target = {
-  mode: "supervision" | "private" | "organization";
+  mode: "project" | "supervision" | "private" | "organization";
   bot: string | null;
   space: string;
   assignment: string | null;
@@ -82,15 +91,18 @@ export function card(row: Target, preview: string) {
   const [color, shape] = row.color.split("::shape_");
   return {
     mode: row.mode,
-    workspace: row.workspace,
+    workspace:
+      row.mode === "supervision" || row.mode === "project"
+        ? row.workspace?.replace(/的工作空间\s*$/u, "")
+        : row.workspace,
     business: row.business,
-    canInspect: row.can_inspect,
+    canInspect: row.mode === "project" ? false : row.can_inspect,
     botId: row.bot,
     name: row.name,
     spaceId: row.space,
-    serviceSpaceId: row.mode === "supervision" ? row.space : null,
+    serviceSpaceId: row.mode === "project" || row.mode === "supervision" ? row.space : null,
     teamId: row.team,
-    assignmentId: row.assignment,
+    assignmentId: row.mode === "project" ? undefined : row.assignment,
     leader: row.leader,
     label: row.label,
     color: row.color,
@@ -152,10 +164,15 @@ export async function reply(
     });
   };
   if (summary) history.unshift({ role: "user", content: summary });
+  const project =
+    !scripted && org && org === companyWorkspaceOrg() && deps.pool && sessionId && assignment
+      ? await supervisionProject(deps.pool, prisma, org, scope, sessionId, assignment, runId)
+      : undefined;
   const storage =
-    !scripted && org && org === companyWorkspaceOrg() && assignment && sessionId
+    project ??
+    (!scripted && org && org === companyWorkspaceOrg() && assignment && sessionId
       ? await createSupervisionStorageExecutor({ prisma, org, sessionId, scope })
-      : null;
+      : null);
   let evidence: Awaited<ReturnType<typeof traceRequest>> | undefined;
   let toolCount = 0;
   // Observe the fitted request after Stage A has selected its model, history and system slot.
@@ -165,7 +182,7 @@ export async function reply(
     async *run(request, ctx) {
       if (
         request.searchTools ||
-        request.tools.some((t) => !isReadOnlySpaceTool(t)) ||
+        request.tools.some((t) => (project ? !isProjectDefinition(t) : !isReadOnlySpaceTool(t))) ||
         (request.executeTool && !storage)
       )
         throw Error("督导通道禁用工具");
@@ -227,7 +244,7 @@ export async function reply(
       done = true;
     }
     if (event.type === "takeover" || event.type === "ask") throw Error("督导通道禁用工具");
-    if (event.type === "tool" && (!storage || !readOnlyStorageNames.has(event.name)))
+    if (event.type === "tool" && !storage?.tools.some((t) => t.name === event.name))
       throw Error("督导通道禁用工具");
   }
   const safeText = redactOutput(text);
@@ -443,8 +460,47 @@ export function mountWorkbench(
           if (r.leader) list?.unshift(item);
           else list?.push(item);
         }
+        const supervised = new Set(fresh.filter((r) => r.mode === "supervision").map((r) => r.bot));
+        const projectBots: ReturnType<typeof card>[] = [];
+        const projects = await runAsTenant(session.actor, () =>
+          pool.query<{ id: string }>(
+            "SELECT id FROM torchling_governance.visible_workspaces($1,$2) WHERE kind='project' ORDER BY id",
+            [org, uid],
+          ),
+        );
+        for (const { id: spaceId } of projects.rows) {
+          const directory = await runAsTenant({ spaceId, userId: uid }, () =>
+            workTransaction(pool, async (tx) => {
+              await bindSpace(tx, { org, spaceId, userId: uid });
+              return tx.query<Target>(
+                `
+ SELECT DISTINCT 'project' AS mode,p.bot,p.space,p.name,p.workspace,p.color,p."avatarSet" AS avatar_set,
+  '项目助手' AS label,false AS leader,NULL AS team,
+  t.created_at AS activity,coalesce(t.unread,0) AS unread,t.excerpt
+ FROM (${projectAssistantsSql}) p
+ JOIN public.session ss ON ss."userId"=$3 AND ss.id=$4 AND ss."expiresAt">now()
+ AND (ss."activeOrganizationId" IS NULL OR ss."activeOrganizationId"=$1)
+ LEFT JOIN torchling_governance.bot_dm d ON d.org=$1 AND d.bot=p.bot AND d.member_id=$3
+ LEFT JOIN LATERAL (
+ SELECT q.created_at,left(coalesce(CASE WHEN q.state='done' THEN nullif(btrim(q.answer),'') END,q.prompt),200) AS excerpt,
+  (count(*) FILTER (WHERE q.state='done' AND r.seq IS NULL) OVER ())::int AS unread
+ FROM torchling_governance.bot_dm_turn q
+ LEFT JOIN torchling_governance.a_event r ON r.org=$1 AND r.space_id=$2 AND r.actor=$3 AND r.recipient_ref=$3
+ AND r.stream_id='project-dm-read:'||d.id::text AND r.seq=q.seq AND r.kind='project-dm-read'
+ WHERE q.conversation=d.id AND NOT torchling_governance.workbench_hidden('service',d.id::text,q.seq::text)
+ ORDER BY q.seq DESC LIMIT 1) t ON true
+ WHERE NOT (p.bot=ANY($5::text[])) ORDER BY p.name,p.bot`,
+                [org, spaceId, uid, session.sessionId, [...supervised].filter(Boolean)],
+              );
+            }),
+          );
+          for (const row of directory.rows)
+            if (row.bot && !supervised.has(row.bot))
+              projectBots.push(card(row, redactOutput(row.excerpt ?? "")));
+        }
         return c.json({
           uid,
+          projectBots,
           personal,
           supervision,
           organizations: [...teams.values()].sort((x, y) =>

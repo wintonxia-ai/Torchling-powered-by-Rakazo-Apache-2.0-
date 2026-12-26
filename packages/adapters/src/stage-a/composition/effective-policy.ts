@@ -10,6 +10,7 @@ import type { CalendarPrivacy } from "@rakazo/core";
 import { isPersonalCalendarWrite, privateCalendarWrite, toolRequiresApproval } from "@rakazo/core";
 import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
 import { isNativeTool } from "../../tools/native-work/native-work.tool-definition.js";
+import { isProjectTask } from "../../tools/project-work/project-work.tool-definition.js";
 import { digest } from "../intent/digest.js";
 import {
   isStageRead,
@@ -44,6 +45,7 @@ export type PolicyEvaluation = {
     expiresAt?: string;
   }[];
   tainted?: boolean;
+  project?: boolean;
   personal?: boolean;
   group?: boolean;
 };
@@ -70,7 +72,7 @@ export function evaluatePolicy(input: PolicyEvaluation) {
     action === "meta_create" ||
     personalWrites.has(action) ||
     localComputerTools.has(action) ||
-    (input.write ?? !isStageRead(action));
+    (action !== "torchling_project_task_list" && (input.write ?? !isStageRead(action)));
   const confirmTainted =
     tainted &&
     input.personal === true &&
@@ -98,6 +100,7 @@ export function evaluatePolicy(input: PolicyEvaluation) {
     decision = stricterPolicy(decision, policy.approvalFloor);
   if (
     !action.trim() ||
+    (isProjectTask(action) && (!input.project || input.group || input.connector)) ||
     (isNativeTool(action) && (!input.personal || input.group || input.connector)) ||
     expired ||
     ![count, bytes].every((n) => Number.isSafeInteger(n) && n >= 0) ||

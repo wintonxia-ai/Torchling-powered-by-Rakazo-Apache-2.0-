@@ -541,11 +541,30 @@ export function mountCompanyPrivateChat(
           const turns = await messages(tx, d.rows[0]?.id, before, cutoff, joined);
           if (granted.archived && !before && !turns.length) return await refuse();
           const presence = c.req.query("view") === "presence" && !before;
-          if (!presence && live?.register && turns.length && !reason) {
+          if (!presence && turns.length && !reason && (granted.project || live?.register)) {
             await tx.query(
               "SELECT set_config('app.org_id',$1,true),set_config('app.space_id',$2,true),set_config('app.user_id',$3,true),set_config('app.rls_bypass','off',true)",
               [org, granted.space, uid],
             );
+          }
+          // Service DMs have no seen_at column. Record only completed replies actually
+          // returned to this member, using the DM sequence as an idempotent receipt.
+          if (granted.project && !presence && !reason && turns.length) {
+            const seen = turns.filter((t) => t.state === "done").map((t) => t.id);
+            if (seen.length)
+              await tx.query(
+                `INSERT INTO torchling_governance.a_event
+ (org,space_id,stream_id,seq,event_id,operation_id,kind,actor,object_ref,digest,recipient_ref)
+ SELECT $1,$2,'project-dm-read:'||d.id::text,t.seq,gen_random_uuid(),t.seq::text,'project-dm-read',$3,d.id::text,
+ encode(sha256(convert_to(d.id::text||':'||t.seq::text,'UTF8')),'hex'),$3
+ FROM torchling_governance.bot_dm d JOIN torchling_governance.bot_dm_turn t ON t.conversation=d.id
+ WHERE d.org=$1 AND d.member_id=$3 AND d.bot=$4 AND d.id=$5 AND t.seq=ANY($6::bigint[]) AND t.state='done'
+ AND NOT torchling_governance.workbench_hidden('service',d.id::text,t.seq::text)
+ ON CONFLICT DO NOTHING`,
+                [org, granted.space, uid, bot, d.rows[0]?.id, seen],
+              );
+          }
+          if (!presence && live?.register && turns.length && !reason) {
             const controls = await tx.query<{
               id: string;
               requestId: string;
@@ -586,8 +605,20 @@ export function mountCompanyPrivateChat(
             canUpload: !reason,
             readOnly: Boolean(reason),
             ...(reason ? { readOnlyReason: reason } : {}),
-            guide:
-              historyOnly || granted.project
+            ...(granted.project ? { project: true } : {}),
+            guide: granted.project
+              ? {
+                  description: granted.description ?? "",
+                  color: granted.color,
+                  avatarSet: granted.avatarSet,
+                  responsibilities: granted.description ?? "",
+                  collaboration: "",
+                  example: "",
+                  revision: 0,
+                  canManageReaders: false,
+                  canEdit: false,
+                }
+              : historyOnly
                 ? null
                 : {
                     description: granted.description,

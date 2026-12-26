@@ -6,6 +6,7 @@ import type { Pool } from "@rakazo/db";
 import { expect, it, vi } from "vitest";
 import { runTorchlingTurn } from "../../models/torchling-router/route.js";
 import type { Deps } from "../../models/torchling-router/turn-routing.js";
+import { projectTools } from "../../tools/project-work/project-work.tool-definition.js";
 import { reference } from "../intent/digest.js";
 import type { PhaseOneServices } from "./mount.js";
 import { phaseOneRuntime } from "./runtime.js";
@@ -29,7 +30,7 @@ vi.mock("./tenant.js", async (original) => ({
       eligibleModels: [model],
       selectedModel: model,
     },
-    choice: { model, vision: false },
+    choice: { model, vision: false, isProjectBot: scope.botId === "project" },
     skills: [],
   }),
   verify: async () => permission,
@@ -93,7 +94,29 @@ const sandbox = (["write_draft", "append_ledger", "archive_receipt"] as const).m
 const unknown = { name: "post_space_delete", description: "other", inputSchema: {} };
 const dm = { publicConversation: "thread", dmTurnId: "thread:1", dmHolder: "holder", dmFence: "1" };
 
+const projectOffered = [
+  ...projectTools,
+  ...sandbox,
+  ...[
+    "space_write",
+    "attachment_read",
+    "local_browser_open",
+    "computer_observe",
+    "list_secrets",
+    "torchling_mail_list",
+    "torchling_schedule_list",
+  ].map((name) => ({ ...unknown, name })),
+];
 it.each([
+  { channel: "project-service", scope: dm, tools: projectOffered, expected: projectTools },
+  {
+    channel: "project-supervision",
+    scope: { supervision: true as const },
+    tools: projectOffered,
+    expected: projectTools,
+  },
+  { channel: "service-post", scope: dm, tools: projectOffered, expected: sandbox },
+  { channel: "native-project-tasks-denied", scope: {}, tools: projectTools.slice(2), expected: [] },
   { channel: "service", scope: dm, tools: [...sandbox, unknown], expected: sandbox },
   {
     channel: "service (partial)",
@@ -107,7 +130,8 @@ it.each([
   { channel: "supervision", scope: { supervision: true as const }, tools: sandbox, expected: [] },
 ])(
   "retains only mounted service sandbox schemas for $channel",
-  async ({ scope, tools, expected }) => {
+  async ({ channel, scope, tools, expected }) => {
+    const botId = channel.startsWith("project-") ? "project" : "bot";
     vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
     vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
     verified.mockClear();
@@ -118,6 +142,13 @@ it.each([
         describe: () => ({ capabilities: { scripted: true } }),
         async *run(request: AgentRunRequest) {
           sent.push(request);
+          if (channel.startsWith("project-")) {
+            const read = request.executeTool!("space_read", {}, "first");
+            await expect(
+              request.executeTool!("torchling_project_task_create", {}, "second"),
+            ).resolves.toMatchObject({ status: 403, error: expect.stringContaining("本轮已读取") });
+            await read;
+          }
           yield { type: "done", text: "ok" };
         },
       },
@@ -125,7 +156,7 @@ it.each([
     const request: AgentRunRequest = {
       runId: "thread:1",
       threadId: "thread",
-      botId: "bot",
+      botId,
       model: { provider: "test", id: model.id, contextWindow: 65536, maxTokens: 4096 },
       prompt: "hello",
       history: [],
@@ -136,7 +167,7 @@ it.each([
     const actor = {
       userId: "user",
       spaceId: "space",
-      botId: "bot",
+      botId,
       taskId: request.runId,
       messageRef: "1",
       ...scope,

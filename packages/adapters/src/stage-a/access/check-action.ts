@@ -139,6 +139,12 @@ function confirm(c: AccessSubject, f: PolicyFacts, e: Effect, now: number): Gate
     count: e.count,
     bytes: e.bytes,
     write: e.action !== "send" && !isStageRead(e.action),
+    project:
+      c.purpose === "chat" &&
+      (c.scope.channel === "service" || c.scope.channel === "supervision") &&
+      f.space === "project" &&
+      f.member &&
+      f.object.spaceId === c.scope.spaceId,
     personal: c.scope.channel === "native" && f.space === "private" && f.owner === c.scope.userId,
     actorId: c.scope.userId,
     group: meeting || c.scope.channel === "group",

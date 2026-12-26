@@ -45,6 +45,7 @@ import {
   WorkError,
 } from "./model.js";
 import { mountNativeTools } from "./native-tools.js";
+import { mountProjectTools } from "./project-tools.js";
 import {
   changeQuick,
   convertQuick,
@@ -301,7 +302,8 @@ export function mountTorchlingWork(
   const org = companyWorkspaceOrg();
   if (!org) return;
   if (sealPool) requireSealPool(sealPool);
-  if (wavePool(pool))
+  if (wavePool(pool)) {
+    mountProjectTools(app, org, pool, prisma, changed);
     mountNativeTools(
       app,
       org,
@@ -309,6 +311,7 @@ export function mountTorchlingWork(
       (actor, operation, mode) => transact(pool, prisma, actor, operation, mode),
       changed,
     );
+  }
   const api = new Hono();
   api.use("*", requestBodyLimit(64 * 1024));
   const handle = workHandler(org, pool, origin, prisma, sessionFor, authenticated, changed);

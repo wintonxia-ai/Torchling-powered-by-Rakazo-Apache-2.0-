@@ -4,6 +4,7 @@ import { PositionPinSchema, StepRequestSchema, sameRef } from "@rakazo/contracts
 import type { PositionBody, VersionEntry } from "@rakazo/db";
 import { measurePosition, positionLabels, sixFields } from "@rakazo/db";
 import { isReadOnlySpaceTool, readOnlySpaceTools } from "../../storage/storage.tool-definition.js";
+import { isProjectDefinition } from "../../tools/project-work/project-work.tool-definition.js";
 import { isMeetingRead } from "../composition/effective-policy.js";
 import { digest } from "../intent/digest.js";
 
@@ -220,7 +221,10 @@ export function meetingStep(body: string, skill: string, hasDisk: boolean) {
 export function systemSlot(ctx: ExecutionContext, raw: StepRequest) {
   const step = StepRequestSchema.parse(raw);
   const [platform, identity, six, task, skills, memory, history, latest] = step.layers;
-  if (ctx.scope.channel === "supervision" && step.tools.some((t) => !isReadOnlySpaceTool(t)))
+  if (
+    ctx.scope.channel === "supervision" &&
+    step.tools.some((t) => !isReadOnlySpaceTool(t) && !isProjectDefinition(t))
+  )
     throw Error("督导通道禁用工具");
   if (ctx.scope.channel === "live_meeting") {
     const first = history[0];

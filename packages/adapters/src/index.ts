@@ -397,6 +397,12 @@ export * from "./tools/builtin-tool-bridge.js";
 export * from "./tools/comfy-skill.tool-definition.js";
 export * from "./tools/fleet-tools.js";
 export { isLazyCatalogControlRoute } from "./tools/lazy-tool-catalog.js";
+export {
+  isProjectDefinition,
+  isProjectTool,
+  projectTools,
+  projectTurn,
+} from "./tools/project-work/project-work.tool-definition.js";
 export * from "./tools/schedule-tools.js";
 export * from "./tools/skill-tools.js";
 export * from "./voice/voice-factory.js";

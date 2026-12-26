@@ -1,10 +1,5 @@
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
-import {
-  extractSpaceFileExcerpt,
-  readOnlySpaceTools,
-  readOnlyStorageNames,
-  storageInput,
-} from "@rakazo/adapters";
+import { extractSpaceFileExcerpt, readOnlySpaceTools, storageInput } from "@rakazo/adapters";
 import type { PrismaClient } from "@rakazo/db";
 import {
   authorize,
@@ -17,6 +12,9 @@ import { z } from "zod";
 import { configured, identify } from "../torchling-documents/acl-and-tickets.js";
 import { readBytes } from "../torchling-documents/revisions-and-stream.js";
 
+const diskTools = readOnlySpaceTools.filter(
+  (t) => t.name === "space_list" || t.name === "space_read",
+);
 const STORAGE_MARKER = "application/x-torchling-document";
 const DENIED = { error: "Storage access denied", status: 403 } as const;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -155,7 +153,7 @@ export async function createSupervisionStorageExecutor({
     _executionId,
     route,
   ) => {
-    if (route || !readOnlyStorageNames.has(name)) return DENIED;
+    if (route || !diskTools.some((t) => t.name === name)) return DENIED;
     const normalized = normalizeOptionalStorageArgs(rawArgs);
     if (typeof normalized.space === "string" && !UUID_RE.test(normalized.space)) {
       return {
@@ -258,7 +256,7 @@ export async function createSupervisionStorageExecutor({
 
   return {
     disk,
-    tools: readOnlySpaceTools,
+    tools: diskTools,
     executeTool,
   };
 }

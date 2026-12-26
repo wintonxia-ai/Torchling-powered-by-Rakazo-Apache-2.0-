@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
 import type { Actor } from "@rakazo/contracts";
 import type { Pool, PrismaClient } from "@rakazo/db";
-import { companyWorkspaceOrg, contentEncryptionOf, runAsTenant } from "@rakazo/db";
+import {
+  companyWorkspaceOrg,
+  contentEncryptionOf,
+  projectAssistantsSql,
+  runAsTenant,
+} from "@rakazo/db";
 import { DocError } from "@rakazo/db/doc-engine";
 import type { Handler, Context as HttpContext } from "hono";
 import { Hono } from "hono";
@@ -423,7 +428,11 @@ export function mountTorchlingGroups(
                 b &&
                   (b.bot_kind === "public" ||
                     b.own_private ||
-                    (ctx.aiOrganization && b.bot_kind === "project")),
+                    (ctx.aiOrganization && b.bot_kind === "project") ||
+                    (ctx.projectSpace &&
+                      b.bot_kind === "project" &&
+                      b.share_id === null &&
+                      b.can_invite)),
                 403,
               );
               if (b.own_private && !b.share_id) await share(ctx, g, b.id);
@@ -449,7 +458,11 @@ export function mountTorchlingGroups(
         ).rows;
         if (ctx.aiOrganization) {
           const rows = await nativeSeats(ctx, false);
-          return { humans, bots: rows.map(({ id, name, botKind }) => ({ id, name, botKind })) };
+          return {
+            spaceKind: "ai-organization",
+            humans,
+            bots: rows.map(({ id, name, botKind }) => ({ id, name, botKind })),
+          };
         }
         const bots = (
           await ctx.tx.query(
@@ -457,7 +470,16 @@ export function mountTorchlingGroups(
             [ctx.org, ctx.spaceId],
           )
         ).rows;
-        return { humans, bots };
+        if (ctx.projectSpace) {
+          const project = await ctx.tx.query(
+            `SELECT DISTINCT p.bot AS id,p.name,'project' AS "botKind" FROM (
+   ${projectAssistantsSql} AND torchling_governance.bot_principal_active($1,b.id)
+ ) p ORDER BY p.name, p.bot`,
+            [ctx.org, ctx.spaceId, ctx.userId],
+          );
+          bots.unshift(...project.rows);
+        }
+        return { spaceKind: ctx.projectSpace ? "project" : "shared", humans, bots };
       };
     }),
   );
