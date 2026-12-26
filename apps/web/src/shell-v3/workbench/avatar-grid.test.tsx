@@ -1,10 +1,18 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { QueryUserProvider } from "../../lib/query/query";
+import { closeAiOrgRoundtable } from "./AiOrgRoundtableDialog";
 import { AvatarGrid, directoryGroups } from "./avatar-grid";
 import type { Card, Roster } from "./target";
+
+vi.mock("../KeepAliveHost", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../KeepAliveHost")>();
+  return { ...actual, useKeepAliveActive: () => true };
+});
 
 const main: Card = {
   name: "小炬",
@@ -57,7 +65,9 @@ const roster: Roster = {
 
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
+let client: QueryClient;
 beforeEach(() => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal(
     "ResizeObserver",
@@ -70,7 +80,9 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(async () => {
+  closeAiOrgRoundtable();
   await act(() => root.unmount());
+  client.clear();
   host.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -83,11 +95,15 @@ function publicHeaderButton(cabin: Element) {
 async function render(filter = "", data = roster, selected = main) {
   await act(() =>
     root.render(
-      <MemoryRouter>
-        <aside>
-          <AvatarGrid filter={filter} roster={data} selected={selected} close={() => {}} />
-        </aside>
-      </MemoryRouter>,
+      <QueryClientProvider client={client}>
+        <QueryUserProvider value={data.uid}>
+          <MemoryRouter>
+            <aside>
+              <AvatarGrid filter={filter} roster={data} selected={selected} close={() => {}} />
+            </aside>
+          </MemoryRouter>
+        </QueryUserProvider>
+      </QueryClientProvider>,
     ),
   );
 }
@@ -364,8 +380,65 @@ it("offers a roundtable entry on a private AI organization heading", async () =>
     ...roster,
     organizations: [{ teamId: "ai", spaceId: "org-space", name: "进化组织", bots: [org] }],
   });
-  expect(host.querySelector('[aria-label="圆桌讨论"]')).toBeTruthy();
+  const roundtables = host.querySelectorAll<HTMLButtonElement>('[aria-label="圆桌讨论"]');
+  expect(roundtables).toHaveLength(1);
+  expect(roundtables[0]?.getAttribute("type")).toBe("button");
+  expect(roundtables[0]?.textContent).toContain("圆桌讨论");
   expect(host.querySelector('[aria-label="前往组织管理页"]')).toBeNull();
+});
+
+it("hides the roundtable entry on a delegated organization assignment", async () => {
+  const org: Card = {
+    ...main,
+    mode: "organization",
+    botId: "lead",
+    name: "进化官",
+    teamId: "ai",
+    spaceId: "org-space",
+    assignmentId: "delegated-post",
+    leader: true,
+    label: "牵头席",
+    workspace: "进化组织",
+  };
+  await render("", {
+    ...roster,
+    organizations: [{ teamId: "ai", spaceId: "org-space", name: "进化组织", bots: [org] }],
+  });
+  expect(host.querySelectorAll('[aria-label="圆桌讨论"]')).toHaveLength(0);
+});
+
+it("opens the roundtable dialog from a visible entry without hover", async () => {
+  const org: Card = {
+    ...main,
+    mode: "organization",
+    botId: "lead",
+    name: "进化官",
+    teamId: "ai",
+    spaceId: "org-space",
+    assignmentId: null,
+    leader: true,
+    label: "牵头席",
+    workspace: "进化组织",
+  };
+  await render("", {
+    ...roster,
+    organizations: [{ teamId: "ai", spaceId: "org-space", name: "进化组织", bots: [org] }],
+  });
+  const roundtables = host.querySelectorAll<HTMLButtonElement>('[aria-label="圆桌讨论"]');
+  expect(roundtables).toHaveLength(1);
+  const roundtable = roundtables[0]!;
+  expect(roundtable.className).not.toContain("opacity-0");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ items: [], templates: [], meetings: [] })),
+  );
+  await act(async () => {
+    roundtable.click();
+  });
+  await vi.waitFor(() => {
+    expect(document.body.querySelector('[role="dialog"]')).toBeTruthy();
+    expect(document.body.textContent).toContain("圆桌讨论");
+  });
 });
 
 it("nests private AI organizations in a dashed zone inside hard-isolation cabins", async () => {
@@ -459,7 +532,7 @@ it("nests private AI organizations in a dashed zone inside hard-isolation cabins
   expect(zone.textContent).toContain("🔗 共用私人盘");
   expect(zone.querySelector('section[aria-label="我的 AI 进化组织"]')).toBeTruthy();
   expect(zone.querySelector('section[aria-label="自建组织"]')).toBeTruthy();
-  expect(zone.querySelector('[aria-label="圆桌讨论"]')).toBeTruthy();
+  expect(zone.querySelectorAll('[aria-label="圆桌讨论"]')).toHaveLength(2);
   expect(host.querySelector('[aria-label="前往组织管理页"]')).toBeNull();
   expect(host.querySelector("a svg.lucide-external-link")).toBeNull();
   expect(publicCabin.className).toContain("min-w-0");

@@ -11,7 +11,6 @@ import { SpaceRpcProvider } from "../../lib/query/space-rpc";
 import { ChatHeader } from "../../pages/shell/chat/chat-header";
 import { EnterpriseAccess } from "../enterprise-access";
 import { WorkbenchDetails } from "./read-only-details";
-import { SpaceTasks } from "./space-tasks";
 import type { Card } from "./target";
 import { DeskContext } from "./target";
 
@@ -248,7 +247,6 @@ async function mountWorkbench() {
                       onTogglePanel={() => undefined}
                       onCall={() => undefined}
                     />
-                    <SpaceTasks uid="u" card={card} />
                     <WorkbenchDetails
                       bot={bot}
                       read={{ botId: "main", threadId: "thread", spaceId: "home", status: "ready" }}
@@ -294,30 +292,14 @@ async function openApprovals() {
   await act(async () => tab.click());
 }
 
-it("opens in-place task create from the left-bottom plus and keeps the chat draft after cancel or submit", async () => {
+it("keeps task assignment on the workbench without a left-bottom create form", async () => {
   await mountWorkbench();
   expect(path()).toBe("/app/main?spaceId=home");
-  const plus = host.querySelector<HTMLButtonElement>('button[aria-label="在当前空间新建任务"]')!;
-  expect(plus).toBeTruthy();
+  expect(host.querySelector('button[aria-label="在当前空间新建任务"]')).toBeNull();
+  expect(host.querySelector('[data-testid="space-tasks"]')).toBeNull();
+  expect(host.querySelector('[data-testid="workbench-bot-tasks-card"]')).toBeTruthy();
   expect(host.querySelector('a[href*="mode=create"]')).toBeNull();
-  await act(async () => plus.click());
-  expect(document.body.textContent).toContain("创建任务");
-  expect(path()).toBe("/app/main?spaceId=home");
-  await act(async () =>
-    [...document.body.querySelectorAll("button")]
-      .find((button) => button.textContent === "取消")!
-      .click(),
-  );
   expect(document.body.querySelector('[role="dialog"][aria-label="创建任务"]')).toBeNull();
-  expect(path()).toBe("/app/main?spaceId=home");
-  expect(draft().value).toBe("未发送草稿");
-  await act(async () => plus.click());
-  await act(async () =>
-    [...document.body.querySelectorAll("button")]
-      .find((button) => button.textContent === "创建任务")!
-      .click(),
-  );
-  expect(path()).toBe("/app/main?spaceId=home");
   expect(draft().value).toBe("未发送草稿");
 });
 
@@ -345,12 +327,10 @@ it("keeps the unlabeled governance clipboard off the chat header and opens appro
 
 it("closes manage dialog and QuickForm portals when the KeepAlive slot hides", async () => {
   await mountWorkbench();
-  const plus = host.querySelector<HTMLButtonElement>('button[aria-label="在当前空间新建任务"]')!;
   const details = host.querySelector<HTMLButtonElement>('button[aria-label="打开工作台详情"]');
-  await act(async () => plus.click());
   await openApprovals();
   if (details) await act(async () => details.click());
-  expect(document.body.querySelector('[role="dialog"][aria-label="创建任务"]')).toBeTruthy();
+  expect(document.body.querySelector('[role="dialog"][aria-label="创建任务"]')).toBeNull();
   expect(document.body.textContent).toContain("个人空间治理提案与审计只读列表");
   expect(leftoverPortals().length).toBeGreaterThan(0);
   await act(async () => keepAlive.set(false));
@@ -360,17 +340,11 @@ it("closes manage dialog and QuickForm portals when the KeepAlive slot hides", a
   expect(leftoverPortals()).toHaveLength(0);
 
   await act(async () => keepAlive.set(true));
-  await act(async () => plus.click());
   await openApprovals();
   expect(leftoverPortals().length).toBeGreaterThan(0);
   await act(async () =>
     [...document.body.querySelectorAll("button")]
       .find((button) => button.textContent === "完成")!
-      .click(),
-  );
-  await act(async () =>
-    [...document.body.querySelectorAll("button")]
-      .find((button) => button.textContent === "取消")!
       .click(),
   );
   expect(document.body.querySelector('[role="dialog"][aria-label="创建任务"]')).toBeNull();

@@ -216,7 +216,9 @@ it("keeps a simplified right rail, manage dialog, and conversation-only routines
   expect(host.querySelector('aside [data-testid="bot-persona-card"]')).toBeNull();
   expect(host.querySelector('aside [data-testid="bot-memory-card"]')).toBeNull();
   expect(host.querySelector('aside [data-testid="workbench-routine-create"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="workbench-bot-tasks-card"]')).toBeTruthy();
   expect(host.querySelector('aside [data-testid="workbench-ledger-card"]')).toBeTruthy();
+  expect(host.textContent).not.toContain("新建任务");
   expect(host.textContent).toContain("在对话里告诉我定期帮你做什么，就会出现在这里");
   expect(host.querySelector('[data-testid="routines-trigger"]')).toBeNull();
   const meta = [...host.querySelectorAll("aside dt")].map((node) => node.textContent);

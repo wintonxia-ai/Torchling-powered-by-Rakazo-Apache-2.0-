@@ -28,7 +28,11 @@ vi.mock("../workspace-context", () => ({
   }),
 }));
 vi.mock("../../pages/role-workbench/BotSkillControlPanel", () => ({
-  BotSkillControlPanel: () => <p>技能槽</p>,
+  BotSkillControlPanel: ({ embeddedInWorkbench }: { embeddedInWorkbench?: boolean }) => (
+    <p data-testid="bot-skill-control" data-embedded={embeddedInWorkbench ? "true" : "false"}>
+      技能槽
+    </p>
+  ),
 }));
 vi.mock("../../pages/role-workbench/capability-details", () => ({
   BotApps: () => <p>应用连接</p>,
@@ -213,6 +217,9 @@ async function openSkills() {
 it("lets the personal main assistant grant manage-file access from the skills tab", async () => {
   await renderDialog(true);
   const dialog = await openSkills();
+  expect(
+    dialog.querySelector('[data-testid="bot-skill-control"]')?.getAttribute("data-embedded"),
+  ).toBe("true");
   await vi.waitFor(() => {
     expect(dialog.querySelector('[data-testid="bot-drive-access"]')).toBeTruthy();
     expect(dialog.textContent).toContain("空间微盘访问权限");

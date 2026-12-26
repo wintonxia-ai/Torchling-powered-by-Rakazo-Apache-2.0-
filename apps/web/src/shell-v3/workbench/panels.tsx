@@ -14,14 +14,13 @@ import {
   TabsList,
   TabsTrigger,
 } from "@rakazo/ui-web";
-import { ArrowUpRight, Network, PanelRight, Plus } from "lucide-react";
+import { ArrowUpRight, Network, PanelRight } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useReplyProfile } from "../../lib/models/reply-model";
 import { messageCount } from "../../pages/shell/composer/thread-delivery";
 import { Slot } from "../Slot";
 import { useWorkspace } from "../workspace-context";
-import { WorkbenchCreateTask } from "./create-task-modal";
 import { previewText } from "./service-previews";
 import type { Scope } from "./use-work-sources";
 import { useRecentWork } from "./use-work-sources";
@@ -35,8 +34,6 @@ const filters = [
 ] as const;
 type ShortcutChoice = { scope: Scope; source: string; verify: boolean };
 export function TaskShortcuts({
-  leadBotId,
-  targetSpaceId,
   personal = false,
 }: {
   leadBotId?: string;
@@ -49,7 +46,6 @@ export function TaskShortcuts({
   } = useWorkspace();
   const location = useLocation();
   const navigate = useNavigate();
-  const [creating, setCreating] = useState(false);
   const saved = location.state?.taskShortcuts;
   const choice: ShortcutChoice =
     saved &&
@@ -79,8 +75,6 @@ export function TaskShortcuts({
   const origins = [...new Set(rows.map((row) => row.origin).filter(Boolean))];
   const matches = source ? rows.filter((row) => row.origin === source) : rows;
   const base = `/w/tasks?spaceId=${encodeURIComponent(activeSpaceId ?? "")}`;
-  const createSpaceId = targetSpaceId ?? activeSpaceId ?? "";
-  const canCreate = Boolean(createSpaceId) && !tasks.isError && !tasks.isFetching;
   const dot = {
     open: "bg-tone-sky",
     pending_review: "bg-tone-gold",
@@ -91,26 +85,7 @@ export function TaskShortcuts({
     <section aria-label="任务快捷入口" className="mt-auto shrink-0 space-y-3 border-t px-3 py-4">
       <div className="flex items-center justify-between">
         <SectionHeading variant="title">{personal ? "私人任务" : "任务"}</SectionHeading>
-        {canCreate ? (
-          <button
-            type="button"
-            className="cursor-pointer rounded-lg border bg-card p-1.5 text-tone-gold hover:bg-accent"
-            aria-label="创建任务"
-            title="新建任务"
-            onClick={() => setCreating(true)}
-          >
-            <Plus className="size-4" />
-          </button>
-        ) : null}
       </div>
-      {canCreate ? (
-        <WorkbenchCreateTask
-          spaceId={createSpaceId}
-          leadBotId={leadBotId}
-          open={creating}
-          onClose={() => setCreating(false)}
-        />
-      ) : null}
       <div className="flex flex-wrap gap-1">
         {filters.map(([id, label]) => (
           <Button

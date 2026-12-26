@@ -52,6 +52,7 @@ import { ProfileIdentity } from "./private-profile";
 import { DeskContext } from "./target";
 import type { Focus } from "./use-insight";
 import { useInsight } from "./use-insight";
+import { WorkbenchBotTasksCard } from "./WorkbenchBotTasksCard";
 
 const AiOrgRoundtableHost = lazy(() =>
   import("./AiOrgRoundtableDialog").then((mod) => ({ default: mod.AiOrgRoundtableHost })),
@@ -576,6 +577,14 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
               routineList={routineList}
               routinesRpc={resolvedRoutinesRpc}
               allowRemoteRead={!isReadOnlySupervision && Boolean(resolvedRoutinesRpc)}
+            />
+            <WorkbenchBotTasksCard
+              key={`tasks-${bot.id}`}
+              uid={data.uid}
+              spaceId={bot.spaceId}
+              botId={bot.id}
+              ready={status === "ready"}
+              supervision={isReadOnlySupervision}
             />
             {showComputerCard && (
               <WorkbenchComputerCard

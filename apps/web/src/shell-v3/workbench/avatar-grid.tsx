@@ -385,40 +385,45 @@ export function AvatarGrid({
     );
   }
 
+  function openRoundtable(group: Group) {
+    const team = roster.organizations.find((item) => item.teamId === group.id.slice(5));
+    if (!team) return;
+    void import("./AiOrgRoundtableDialog").then((mod) => {
+      mod.openAiOrgRoundtable({
+        uid: roster.uid,
+        teamId: team.teamId,
+        spaceId: team.spaceId,
+        name: group.name,
+      });
+      setRoundtableHost(true);
+    });
+  }
+
+  function roundtableButton(group: Group) {
+    return (
+      <Button
+        type="button"
+        size="xs"
+        variant="ghost"
+        className="shrink-0"
+        aria-label="圆桌讨论"
+        title={`圆桌讨论「${group.name}」`}
+        onClick={() => openRoundtable(group)}
+      >
+        <MessagesSquare aria-hidden="true" />
+        <span className="truncate">圆桌讨论</span>
+      </Button>
+    );
+  }
+
   function renderOrgGroup(group: Group) {
     const folded = hidden.includes(group.id);
     const canRoundtable = group.cards.some(
       (card) => card.mode === "organization" && !card.assignmentId,
     );
     return (
-      <section key={group.id} aria-label={group.name} className="flex flex-col">
-        {renderHeading(
-          group,
-          folded,
-          canRoundtable ? (
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label="圆桌讨论"
-              title={`圆桌讨论「${group.name}」`}
-              onClick={() => {
-                const team = roster.organizations.find((item) => item.teamId === group.id.slice(5));
-                if (!team) return;
-                void import("./AiOrgRoundtableDialog").then((mod) => {
-                  mod.openAiOrgRoundtable({
-                    uid: roster.uid,
-                    teamId: team.teamId,
-                    spaceId: team.spaceId,
-                    name: group.name,
-                  });
-                  setRoundtableHost(true);
-                });
-              }}
-            >
-              <MessagesSquare />
-            </Button>
-          ) : null,
-        )}
+      <section key={group.id} aria-label={group.name} className="flex min-w-0 flex-col">
+        {renderHeading(group, folded, canRoundtable ? roundtableButton(group) : null)}
         {!folded && renderCards(group.cards, false)}
       </section>
     );
@@ -443,9 +448,9 @@ export function AvatarGrid({
               : null}
             {group.id === "personal" && nestedOrgs.length ? (
               <section className={DASHED_ORG_ZONE} aria-label="私人 AI 组织专区">
-                <div className="flex flex-wrap items-center gap-1 px-1 py-1 text-label text-muted-foreground">
-                  <span>┈ 私人 AI 组织专区</span>
-                  <span>🔗 共用私人盘</span>
+                <div className="flex min-w-0 flex-wrap items-center gap-1 px-1 py-1 text-label text-muted-foreground">
+                  <span className="min-w-0 truncate">┈ 私人 AI 组织专区</span>
+                  <span className="min-w-0 truncate">🔗 共用私人盘</span>
                 </div>
                 {nestedOrgs.map((org) => renderOrgGroup(org))}
               </section>

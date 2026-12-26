@@ -128,7 +128,7 @@ async function open(target: HTMLElement, workId: string) {
   expect(state.fromWorkbench).toMatchObject({ uid: "me", spaceId: card.spaceId, workId });
 }
 
-it("collapses only an empty board, keeps creation reachable and expands on demand", async () => {
+it("collapses only an empty board and expands on demand without a create form", async () => {
   const renderBoard = () =>
     act(async () =>
       root.render(
@@ -145,11 +145,10 @@ it("collapses only an empty board, keeps creation reachable and expands on deman
   const expand = host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
   expect(expand.textContent).toContain("展开");
   expect(expand.textContent).toContain("0");
-  expect(host.querySelector('button[aria-label="在当前空间新建任务"]')?.getAttribute("title")).toBe(
-    "新建任务",
-  );
+  expect(host.querySelector('button[aria-label="在当前空间新建任务"]')).toBeNull();
   expect(host.querySelector('a[aria-label="在当前空间新建任务"]')).toBeNull();
   expect(host.querySelector('a[href*="mode=create"]')).toBeNull();
+  expect(host.textContent).not.toContain("新建任务");
   await act(async () => expand.click());
   expect(host.textContent).toContain("当前范围暂无任务");
   expect(expand.getAttribute("aria-expanded")).toBe("true");

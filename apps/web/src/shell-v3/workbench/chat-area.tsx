@@ -48,7 +48,6 @@ import {
   useTopicBoundaryStartSeq,
 } from "./clean-topic";
 import { VisualChatTools } from "./companion-session";
-import { WorkbenchCreateTask } from "./create-task-modal";
 import { MailReference, mailMentionTarget } from "./MailReference";
 import {
   botThreadTarget,
@@ -119,7 +118,13 @@ export function openPersonalMainBotChat(input: {
   openBot(personalMain.botId);
 }
 
-function AssignWork({ uid, card }: { uid: string; card: Card }) {
+function assignWorkNow(botId: string, threadId: string | undefined, focus: () => void) {
+  const key = composerDraftKey({ botId, threadId });
+  if (!readComposerDraft(key)) offerComposerText(key, "请直接说明要交办的任务");
+  focus();
+}
+
+function AssignWork({ uid, card, focus }: { uid: string; card: Card; focus: () => void }) {
   const board = useInsight<{ available: boolean; spaceId: string }>(
     { uid, bot: card.botId, version: card.lastVisibleActivityAt },
     "tasks",
@@ -128,21 +133,12 @@ function AssignWork({ uid, card }: { uid: string; card: Card }) {
   const target = board.data?.data;
   const allowed =
     !board.isError && !board.revoked && target?.available && target.spaceId === card.spaceId;
-  const [creating, setCreating] = useState(false);
   if (!allowed) return <AssignLink />;
   return (
-    <>
-      <Button type="button" onClick={() => setCreating(true)}>
-        <ClipboardPlus className="size-4" />
-        交办一项工作
-      </Button>
-      <WorkbenchCreateTask
-        spaceId={card.spaceId}
-        leadBotId={card.botId}
-        open={creating}
-        onClose={() => setCreating(false)}
-      />
-    </>
+    <Button type="button" onClick={focus}>
+      <ClipboardPlus className="size-4" />
+      交办一项工作
+    </Button>
   );
 }
 
@@ -866,7 +862,21 @@ export function WorkbenchChatArea({
                     aria-label="开始协作"
                     className="flex max-w-full flex-wrap justify-center gap-2"
                   >
-                    {lead && userId ? <AssignWork uid={userId} card={lead} /> : <AssignLink />}
+                    {lead && userId ? (
+                      <AssignWork
+                        uid={userId}
+                        card={lead}
+                        focus={() =>
+                          assignWorkNow(
+                            active.id,
+                            topicDraftThreadId(routeThreadId, active.threadId),
+                            focusComposer,
+                          )
+                        }
+                      />
+                    ) : (
+                      <AssignLink />
+                    )}
                     <Link className={buttonVariants({ variant: "outline" })} to="/w/messages">
                       <UsersRound className="size-4" />
                       加入团队协作

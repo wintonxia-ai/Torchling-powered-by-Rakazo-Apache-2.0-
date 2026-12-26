@@ -26,7 +26,6 @@ import { CompanionDirectory } from "./companion-session";
 import { readRememberedThreadId, workbenchChatPath } from "./multi-thread";
 import { usePrivateBotCreation } from "./private-bot";
 import { PublicBotManageDialog, PublicBotWorkbenchRail } from "./public-bot-details";
-import { SpaceTasks } from "./space-tasks";
 import { Supervision } from "./supervision";
 import type { Card, Roster } from "./target";
 import { DeskContext, publicBotCard, readWorkbench, selectCard, withoutRevoked } from "./target";
@@ -252,18 +251,6 @@ function Directory({
             !error && <p className="px-4 py-1.5 text-label text-muted-foreground">正在读取目录…</p>
           )}
         </div>
-        {selected && selected.mode !== "public" && roster && (
-          <SpaceTasks
-            key={JSON.stringify([
-              roster.uid,
-              selected.spaceId,
-              selected.botId,
-              selected.assignmentId,
-            ])}
-            uid={roster.uid}
-            card={selected}
-          />
-        )}
       </aside>
       <Divider side="left" />
     </>

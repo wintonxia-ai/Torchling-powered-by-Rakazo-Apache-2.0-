@@ -478,7 +478,12 @@ export function BotSettingsDialog({
           {tab === "skills" && shown ? (
             editable ? (
               <>
-                <BotSkillControlPanel space={bot.spaceId} botId={bot.id} hideOrgLink />
+                <BotSkillControlPanel
+                  space={bot.spaceId}
+                  botId={bot.id}
+                  hideOrgLink
+                  embeddedInWorkbench
+                />
                 <BotApps bot={bot} />
                 <HarnessControls botId={bot.id} />
                 {bot.id && bot.spaceId ? (

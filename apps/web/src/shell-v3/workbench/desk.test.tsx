@@ -75,10 +75,6 @@ vi.mock("./public-bot-details", () => ({
   PublicBotManageDialog: () => null,
 }));
 
-vi.mock("./space-tasks", () => ({
-  SpaceTasks: () => null,
-}));
-
 vi.mock("./supervision", () => ({
   Supervision: ({ assignment, card }: { assignment: string; card: Card }) => (
     <div data-testid="mock-supervision" data-assignment={assignment} data-bot-id={card.botId}>
@@ -186,6 +182,8 @@ describe("Workbench collapsible enterprise public bots", () => {
     expect(el.querySelector('[data-testid="public-bots-group"]')).toBeNull();
     expect(el.querySelector('a[href="/w/tasks"]')?.textContent).toContain("选择空间");
     expect(el.querySelector('a[href*="mode=create"]')).toBeNull();
+    expect(el.querySelector('[data-testid="space-tasks"]')).toBeNull();
+    expect(el.querySelector('button[aria-label="在当前空间新建任务"]')).toBeNull();
   });
 
   it.each([
