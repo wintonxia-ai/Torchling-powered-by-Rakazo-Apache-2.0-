@@ -104,11 +104,11 @@ describePostgres("each member's own read state (PostgreSQL)", () => {
         userId: ada,
         name: "Planner",
         color: "blue",
-        thread: { create: { spaceId: space, userId: ada } },
+        threads: { create: { isHome: true, spaceId: space, userId: ada } },
       },
-      include: { thread: true },
+      include: { threads: { where: { isHome: true } } },
     });
-    threadId = bot.thread!.id;
+    threadId = bot.threads[0]!.id;
   });
 
   afterAll(async () => {

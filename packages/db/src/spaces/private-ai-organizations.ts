@@ -138,7 +138,7 @@ export async function createAiMemberBot(
       fleetManagement: false,
       crossSpaceCommunication: false,
       dailyCheckIns: false,
-      thread: { create: { spaceId: space, userId: uid } },
+      threads: { create: { isHome: true, spaceId: space, userId: uid } },
     },
     select: { id: true },
   });

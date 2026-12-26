@@ -286,7 +286,8 @@ export function mountComposer(
           const owner = await runAsTenant(scope, () =>
             prisma.thread.findFirst({
               where: {
-                id: conversation,
+                ...(conversation ? { id: conversation } : { isHome: true }),
+                archivedAt: null,
                 botId,
                 userId,
                 spaceId: scope.spaceId,

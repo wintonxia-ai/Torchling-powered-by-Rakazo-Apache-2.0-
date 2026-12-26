@@ -333,11 +333,15 @@ export async function markAppConnected(
     const candidate = await deps.prisma.thread.findFirst({
       where: { id: threadId, spaceId: actor.spaceId },
     });
-    if (!candidate?.groupId) throw new IsolationError();
-    const target = await resolveThreadTarget(deps.prisma, actor, { groupId: candidate.groupId });
-    if (target.kind !== "group" || !target.memberBotIds.includes(botId)) throw new IsolationError();
-    thread = { ...ownThread, id: target.threadId };
-    chatBotIds = target.memberBotIds;
+    if (!candidate?.groupId) {
+      thread = (await requireBotThread(deps, actor, botId, threadId)).thread;
+    } else {
+      const target = await resolveThreadTarget(deps.prisma, actor, { groupId: candidate.groupId });
+      if (target.kind !== "group" || !target.memberBotIds.includes(botId))
+        throw new IsolationError();
+      thread = { ...ownThread, id: target.threadId };
+      chatBotIds = target.memberBotIds;
+    }
   }
   const providerAdapter = deps.connectors.managed(connectorId);
   if (!providerAdapter) return;

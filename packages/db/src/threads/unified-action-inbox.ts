@@ -11,6 +11,7 @@ type Action = {
   title: string;
   botId: string | null;
   groupId: string | null;
+  threadId?: string | null;
 };
 type Row = Action & { userId: string };
 
@@ -78,11 +79,11 @@ export function unifiedActionInbox(prisma: PrismaClient, actor: Actor, isolatedD
 
         const chats = await tx.$queryRaw<Row[]>`
       WITH visible AS (
-        SELECT t.id, t."spaceId", t."botId", t."groupId", coalesce(b.name,g.name) title
+        SELECT t.id, t."spaceId", t."botId", t."groupId", t."isHome", coalesce(b.name,g.name) title
         FROM public.threads t
         LEFT JOIN public.bots b ON b.id=t."botId" AND b."spaceId"=t."spaceId" AND b."archivedAt" IS NULL
         LEFT JOIN public.chat_groups g ON g.id=t."groupId" AND g."spaceId"=t."spaceId" AND g."archivedAt" IS NULL
-        WHERE t."spaceId"=${spaceId} AND t."externalConversationId" IS NULL
+        WHERE t."spaceId"=${spaceId} AND (t."isHome" OR t."userId"=${userId}) AND t."archivedAt" IS NULL AND t."helperBotId" IS NULL AND t."externalConversationId" IS NULL
           AND (b.id IS NOT NULL OR (g.id IS NOT NULL AND
             (SELECT count(*) FROM public.chat_group_members gm JOIN public.bots gb ON gb.id=gm."botId"
              WHERE gm."groupId"=g.id AND gb."spaceId"=t."spaceId" AND gb."archivedAt" IS NULL) >= ${GROUP_MEMBER_MIN}))
@@ -97,7 +98,7 @@ export function unifiedActionInbox(prisma: PrismaClient, actor: Actor, isolatedD
         SELECT DISTINCT ON (r.id)
           CASE WHEN ask ?| ARRAY['instructionUpdate','settingsUpdate','routineUpdate']
             THEN 'proposal' ELSE 'approval' END kind,
-          m.id, t."spaceId", t.title, t."botId", t."groupId", r."userId", t.id thread, m."createdAt" stamp
+          m.id, t."spaceId", t.title, t."botId", t."groupId", r."userId", t.id thread,t."isHome", m."createdAt" stamp
         FROM visible t JOIN public.runs r ON r."threadId"=t.id AND r."spaceId"=t."spaceId"
         JOIN public.messages m ON m."threadId"=t.id AND m."runId"=r.id AND m.role='bot'
         CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(m.blocks)='array'
@@ -108,7 +109,7 @@ export function unifiedActionInbox(prisma: PrismaClient, actor: Actor, isolatedD
       ), combined AS (
         SELECT * FROM pending
         UNION ALL
-        SELECT 'unread', latest.id, t."spaceId", t.title, t."botId", t."groupId", rd."userId", t.id, latest."createdAt"
+        SELECT 'unread', latest.id, t."spaceId", t.title, t."botId", t."groupId", rd."userId", t.id,t."isHome", latest."createdAt"
         FROM visible t JOIN public.thread_reads rd ON rd."threadId"=t.id AND rd."spaceId"=t."spaceId"
         JOIN LATERAL (
           SELECT id, "createdAt" FROM public.messages
@@ -117,7 +118,7 @@ export function unifiedActionInbox(prisma: PrismaClient, actor: Actor, isolatedD
         WHERE rd."userId"=${userId} AND rd.unread AND (rd."snoozedUntil" IS NULL OR rd."snoozedUntil" <= now())
           AND NOT EXISTS (SELECT FROM pending p WHERE p.thread=t.id)
       )
-      SELECT kind, id, "spaceId", title, "botId", "groupId", "userId" FROM combined
+      SELECT kind, id, "spaceId", title, "botId", "groupId", "userId", CASE WHEN NOT "isHome" THEN thread END "threadId" FROM combined
       ORDER BY (kind='unread'), stamp DESC, id LIMIT 100`;
         return groupInboxActions(actor, [...decisions, ...fixes, ...chats]);
       },

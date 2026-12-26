@@ -31,7 +31,7 @@ export const confirmation = z.strictObject({
   text,
 });
 export const manualSend = z.union([
-  z.strictObject({ botId: id, clientNonce: uuid, text }),
+  z.strictObject({ botId: id, threadId: threadId.optional(), clientNonce: uuid, text }),
   z.strictObject({ groupId, mentions: z.tuple([id]), clientNonce: uuid, text }),
 ]);
 

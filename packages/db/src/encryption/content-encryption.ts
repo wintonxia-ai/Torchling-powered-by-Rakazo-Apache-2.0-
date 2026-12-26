@@ -102,10 +102,10 @@ export const ENCRYPTED_MODELS: Record<string, ModelSpec> = {
     space: { parent: "memory_documents" },
     ownerRelation: "document",
   },
-  /** The compacted summary of older history is derived message content. */
+  /** Both the compacted summary and the automatic title derive from message content. */
   Thread: {
     table: "threads",
-    fields: { historyCompactionSummary: {} },
+    fields: { historyCompactionSummary: {}, title: {} },
     space: { column: "spaceId" },
     ownerRelation: "user",
   },

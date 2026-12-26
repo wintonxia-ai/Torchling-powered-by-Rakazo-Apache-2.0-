@@ -42,6 +42,7 @@ import {
   routineTestRunNonce,
   routineTestTarget,
 } from "../routines/routines.js";
+import { botThreadRoutes } from "../threads/bot-threads.js";
 import { isolatedDraftMode } from "../threads/project-draft-dispatch.js";
 import { checkWholeThread } from "../threads/project-thread-history.js";
 import { purgeClearedThreadMemory } from "../threads/thread-memory.js";
@@ -159,16 +160,20 @@ export function threadsRoutes(ctx: RouterContext) {
   };
   return {
     threads: {
+      ...botThreadRoutes(ctx),
       actionInbox: authed.threads.actionInbox.handler(({ context }) =>
         unifiedActionInbox(deps.prisma, context.actor, isolatedDraftMode()),
       ),
       head: authed.threads.head.handler(async ({ context, input }) => {
-        const target = await resolveThreadTarget(deps.prisma, context.actor, input);
+        const target = await resolveThreadTarget(deps.prisma, context.actor, input, {
+          access: "read",
+        });
         return threadHead(deps.prisma, target);
       }),
       get: authed.threads.get.handler(async ({ context, input }) => {
         const target = await resolveThreadTarget(deps.prisma, context.actor, input, {
           includeArchived: true,
+          access: "read",
         });
         await checkWholeThread(deps.prisma, context.actor.userId, target.threadId);
         const snapshot = await threadSnapshot(deps, target, context.actor.userId);
@@ -178,6 +183,7 @@ export function threadsRoutes(ctx: RouterContext) {
       messages: authed.threads.messages.handler(async ({ context, input }) => {
         const target = await resolveThreadTarget(deps.prisma, context.actor, input, {
           includeArchived: true,
+          access: "read",
         });
         await checkWholeThread(deps.prisma, context.actor.userId, target.threadId);
         const page = await loadMessagePage(
@@ -193,7 +199,9 @@ export function threadsRoutes(ctx: RouterContext) {
         return page;
       }),
       subscribe: authed.threads.subscribe.handler(async function* ({ context, input }) {
-        const target = await resolveThreadTarget(deps.prisma, context.actor, input);
+        const target = await resolveThreadTarget(deps.prisma, context.actor, input, {
+          access: "read",
+        });
         await checkWholeThread(deps.prisma, context.actor.userId, target.threadId);
         const classifyRun = createThreadRunClassifier(deps.prisma);
         // Filter before the event becomes a frame. A dropped peer or background event still
@@ -277,6 +285,7 @@ export function threadsRoutes(ctx: RouterContext) {
       ),
       sendWithRoutines: authed.threads.sendWithRoutines.handler(async ({ context, input }) => {
         const { actor } = context;
+        await resolveThreadTarget(deps.prisma, actor, input);
         // The same checks as routines/testRun, all before anything is written.
         const targets = await Promise.all(
           [...new Set(input.routineIds)].map((routineId) =>
@@ -681,12 +690,18 @@ export function threadsRoutes(ctx: RouterContext) {
         return { ok: true as const };
       }),
       markRead: authed.threads.markRead.handler(async ({ context, input }) => {
-        const target = await resolveThreadTarget(deps.prisma, context.actor, input);
+        const target = await resolveThreadTarget(deps.prisma, context.actor, input, {
+          access: "read",
+          includeArchived: true,
+        });
         const unreadAfterSeq = await markThreadRead(deps.prisma, context.actor, target);
         return { ok: true as const, unreadAfterSeq };
       }),
       markUnread: authed.threads.markUnread.handler(async ({ context, input }) => {
-        const target = await resolveThreadTarget(deps.prisma, context.actor, input);
+        const target = await resolveThreadTarget(deps.prisma, context.actor, input, {
+          access: "read",
+          includeArchived: true,
+        });
         if (input.messageId) {
           await markThreadUnreadFrom(deps.prisma, context.actor, target, input.messageId);
         } else {
@@ -695,7 +710,10 @@ export function threadsRoutes(ctx: RouterContext) {
         return { ok: true as const };
       }),
       snooze: authed.threads.snooze.handler(async ({ context, input }) => {
-        const target = await resolveThreadTarget(deps.prisma, context.actor, input);
+        const target = await resolveThreadTarget(deps.prisma, context.actor, input, {
+          access: "read",
+          includeArchived: true,
+        });
         await setThreadSnooze(deps.prisma, context.actor, target, input.until);
         return { ok: true as const };
       }),

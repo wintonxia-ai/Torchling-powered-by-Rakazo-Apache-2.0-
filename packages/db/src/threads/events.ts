@@ -321,7 +321,12 @@ export async function clearThread(
       },
       // Takes the thread's row lock, as every message writer does; nothing in it changes.
       data: { nextMessageSeq: { increment: 0 } },
-      select: { nextMessageSeq: true, historyCompactionGeneration: true, userId: true },
+      select: {
+        isHome: true,
+        nextMessageSeq: true,
+        historyCompactionGeneration: true,
+        userId: true,
+      },
     });
     await clearThreadReads(tx, input.threadId);
     const activeRuns = await tx.run.findMany({
@@ -349,7 +354,9 @@ export async function clearThread(
               },
             },
           },
-          ...(!input.groupId ? [{ helperBotId: input.botId, runs: { none: {} } }] : []),
+          ...(thread.isHome && !input.groupId
+            ? [{ helperBotId: input.botId, runs: { none: {} } }]
+            : []),
         ],
       },
       select: { id: true },

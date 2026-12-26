@@ -834,7 +834,7 @@ describe("shared space bot permissions", () => {
       userId: "user-2",
       archivedAt: null,
       webhookSecretId: null,
-      thread: { id: "thread-1" },
+      threads: [{ id: "thread-1", isHome: true }],
       computer: null,
     };
     const prisma = {

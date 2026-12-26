@@ -1,6 +1,7 @@
 import type { Actor, GroupMember, MessageBlock } from "@rakazo/contracts";
 import { GROUP_MEMBER_MIN, resolveBotAvatarSet } from "@rakazo/contracts";
 import {
+  ClientError,
   isConversationalRun,
   mentionedGroupBotIds,
   QUEUE_HOLDING_RUN_STATUSES,
@@ -9,12 +10,14 @@ import {
 } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
 import {
+  companyWorkspaceOrg,
   connectionIn,
   createGroupRepos,
   createRepos,
   eligibleWaitingTextAnswer,
   IsolationError,
   lockSpaceGroup,
+  spaceIsShared,
 } from "@rakazo/db";
 import type { ImageAdmissionRun } from "./thread-image-admission.js";
 import { assertThreadImageInput } from "./thread-image-admission.js";
@@ -193,20 +196,72 @@ export function sendTargetBotIds(
 export async function resolveThreadTarget(
   prisma: PrismaClient,
   actor: Actor,
-  input: { botId?: string; groupId?: string },
-  options: { includeArchived?: boolean } = {},
+  input: { botId?: string; groupId?: string; threadId?: string },
+  options: { includeArchived?: boolean; access?: "read" | "restore" } = {},
 ): Promise<ThreadTarget> {
   const repos = createRepos(prisma);
   const groupRepos = createGroupRepos(prisma);
+  if (input.groupId && (input.botId || input.threadId)) throw new IsolationError();
   if (input.botId) {
     const bot = await repos.getBot(actor, input.botId, options);
-    if (!bot.thread) throw new IsolationError();
-    return {
-      kind: "bot",
-      botId: bot.id,
-      threadId: bot.thread.id,
-      bot,
-    };
+    const home = bot.thread;
+    if (
+      !home ||
+      home.spaceId !== actor.spaceId ||
+      home.botId !== bot.id ||
+      home.groupId !== null ||
+      home.helperBotId !== null ||
+      home.externalConversationId !== null
+    )
+      throw new IsolationError();
+    const org = companyWorkspaceOrg();
+    const write = options.access !== "read";
+    let project = false;
+    if (org) {
+      const [access] = await prisma.$queryRaw<{ kind: string }[]>`
+        SELECT v.kind FROM torchling_governance.visible_workspaces(${org},${actor.userId}) v
+        WHERE v.id=${actor.spaceId} AND v.kind IN ('private','ai-organization','project')
+          AND NOT EXISTS (SELECT FROM torchling_governance.public_bot_catalog c WHERE c.org=${org} AND c.bot=${bot.id})
+          AND NOT EXISTS (SELECT FROM torchling_governance.public_bot_resource_spaces r WHERE r.bot=${bot.id})
+          AND (v.kind<>'project' OR (
+            torchling_governance.bot_access_workspace(${org},${actor.userId},${bot.id},v.id)=v.id
+            AND (NOT ${write} OR NOT torchling_governance.project_read_only(${org},v.id))))`;
+      if (!access || (access.kind !== "project" && bot.userId !== actor.userId))
+        throw new IsolationError();
+      project = access.kind === "project";
+    }
+    // Existing shared Spaces share Home. Personal topics always belong to their creator.
+    if (
+      home.userId !== actor.userId &&
+      (home.userId !== bot.userId ||
+        (!project && !(await spaceIsShared(prisma, actor.spaceId))) ||
+        !(await prisma.spaceMember.findUnique({
+          where: { spaceId_userId: { spaceId: actor.spaceId, userId: actor.userId } },
+          select: { id: true },
+        })))
+    )
+      throw new IsolationError();
+    const thread =
+      input.threadId === undefined
+        ? home
+        : await prisma.thread.findFirst({
+            where: {
+              id: input.threadId,
+              botId: bot.id,
+              spaceId: actor.spaceId,
+              groupId: null,
+              helperBotId: null,
+              externalConversationId: null,
+              ...(input.threadId === home.id
+                ? { isHome: true, userId: home.userId }
+                : { isHome: false, userId: actor.userId }),
+            },
+          });
+    if (!thread) throw new IsolationError();
+    if (write && bot.archivedAt) throw new IsolationError();
+    if (thread.archivedAt && write && options.access !== "restore")
+      throw new ClientError("CONFLICT", "该专题会话已归档，请先恢复后再继续对话");
+    return { kind: "bot", botId: bot.id, threadId: thread.id, bot: { ...bot, thread } };
   }
   if (input.groupId) {
     const group = await groupRepos.getGroupTarget(actor, input.groupId);

@@ -52,7 +52,24 @@ export const ThreadMessagePageSchema = z.object({
 });
 export type ThreadMessagePage = z.infer<typeof ThreadMessagePageSchema>;
 
+export const BotThreadSummarySchema = z.object({
+  id: Id,
+  botId: Id,
+  isHome: z.boolean(),
+  title: z.string().nullable(),
+  preview: z.string(),
+  status: z.string(),
+  unread: z.boolean(),
+  archivedAt: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type BotThreadSummary = z.infer<typeof BotThreadSummarySchema>;
+
 export const ThreadSnapshotSchema = z.object({
+  isHome: z.boolean().optional(),
+  title: z.string().nullable().optional(),
+  archivedAt: z.string().nullable().optional(),
   threadId: Id,
   cursor: z.number().int().min(-1),
   messages: z.array(ThreadMessageSchema),

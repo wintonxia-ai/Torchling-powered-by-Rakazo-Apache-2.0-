@@ -26,6 +26,7 @@ import {
 export type UserSendInput = Parameters<typeof sendThreadMessage>[3] & {
   botId?: string;
   groupId?: string;
+  threadId?: string;
   mailRefId?: string;
   nativeCalendarDeviceKey?: string;
 };

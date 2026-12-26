@@ -28,7 +28,23 @@ function fixture(blocks: unknown[]) {
   };
   const deps = {
     prisma: {
-      bot: { findFirst: vi.fn(async () => ({ id: "bot", thread: { id: "main-thread" } })) },
+      bot: {
+        findFirst: vi.fn(async () => ({
+          id: "bot",
+          threads: [
+            {
+              id: "main-thread",
+              isHome: true,
+              spaceId: "space",
+              userId: "user",
+              botId: "bot",
+              groupId: null,
+              helperBotId: null,
+              externalConversationId: null,
+            },
+          ],
+        })),
+      },
       thread: { findMany: vi.fn(async () => [{ id: "group-thread" }]) },
       mcpServer: { findFirst: vi.fn(async () => ({ id: "srv-a" })) },
       $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(tx)),
@@ -87,6 +103,8 @@ describe("resolveMcpApprovalCards", () => {
       where: {
         id: "group-thread",
         spaceId: "space",
+        archivedAt: null,
+        AND: [{ OR: [{ isHome: true }, { userId: "user" }] }],
         OR: [{ botId: "bot" }, { group: { members: { some: { botId: "bot" } } } }],
       },
       select: { id: true, botId: true },
@@ -246,6 +264,8 @@ describe("resolveMcpApprovalCards", () => {
     expect(deps.prisma.thread.findMany).toHaveBeenCalledWith({
       where: {
         spaceId: "space",
+        archivedAt: null,
+        AND: [{ OR: [{ isHome: true }, { userId: "user" }] }],
         OR: [{ botId: "bot" }, { groupId: { not: null }, messages: { some: { botId: "bot" } } }],
       },
       select: { id: true, botId: true },

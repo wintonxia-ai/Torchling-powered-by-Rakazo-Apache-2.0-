@@ -33,7 +33,23 @@ function fixture(catalog: unknown[]) {
   };
   const deps = {
     prisma: {
-      bot: { findFirst: vi.fn(async () => ({ id: "bot", thread: { id: "thread" } })) },
+      bot: {
+        findFirst: vi.fn(async () => ({
+          id: "bot",
+          threads: [
+            {
+              id: "thread",
+              botId: "bot",
+              spaceId: "space",
+              userId: "user",
+              groupId: null,
+              helperBotId: null,
+              externalConversationId: null,
+              isHome: true,
+            },
+          ],
+        })),
+      },
       $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(tx)),
     },
     events: { notify: vi.fn() },
@@ -281,7 +297,7 @@ it("rejects a group the space does not have", async () => {
   ).rejects.toThrow();
   expect(tx.message.update).not.toHaveBeenCalled();
   expect(deps.prisma.bot.findFirst).toHaveBeenCalledWith(
-    expect.objectContaining({ where: { id: "bot", spaceId: actor.spaceId } }),
+    expect.objectContaining({ where: { id: "bot", spaceId: actor.spaceId, archivedAt: null } }),
   );
 });
 

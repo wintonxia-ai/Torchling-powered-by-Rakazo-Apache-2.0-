@@ -26,6 +26,22 @@ function run(path: string, owner = true, input: unknown = {}) {
     input,
   );
 }
+describe("physical thread write authority", () => {
+  it.each(["send", "create", "rename", "archive", "restore"])(
+    "applies direct send restrictions to %s",
+    async (method) => {
+      const check = (spaceId: string) =>
+        checkCompanyRpc({} as PrismaClient, { ...actor, spaceId }, ["threads", method], {
+          botId: "bot",
+          threadId: "topic",
+        });
+      for (const id of ["shared", "managed", "invisible"])
+        await expect(check(id)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      for (const id of ["other", "team", "project"])
+        await expect(check(id)).resolves.toBeUndefined();
+    },
+  );
+});
 describe("company skill detail", () => {
   it("limits shared catalog listing to active members of the requested space", async () => {
     const findFirst = vi.fn(async (): Promise<{ role: string } | null> => ({ role: "member" }));

@@ -28,7 +28,8 @@ export function snoozedUntilFor(thread: {
 }
 
 /**
- * Marks a chat unread for every member of its Space except whoever wrote the message at `seq`.
+ * Marks a message unread for everyone who can view this chat except its author.
+ * Only a topic’s creator can view it. Home retains its Space audience.
  * Someone with no read state yet had read everything before it.
  */
 export async function markThreadUnreadForMembers(
@@ -43,6 +44,8 @@ export async function markThreadUnreadForMembers(
       INSERT INTO thread_reads ("threadId", "userId", "spaceId", unread, "lastReadSeq")
       SELECT ${input.threadId}, m."userId", m."spaceId", true, ${input.seq - 1}::int
       FROM space_members m
+      JOIN threads t ON t.id=${input.threadId} AND t."spaceId"=m."spaceId"
+        AND (t."isHome" OR t."userId"=m."userId")
       WHERE m."spaceId" = ${input.spaceId} AND m."userId" <> ${input.exceptUserId ?? ""}
       ON CONFLICT ("threadId", "userId") DO UPDATE SET unread = true`,
   );

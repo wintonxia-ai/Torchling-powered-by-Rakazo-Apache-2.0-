@@ -115,6 +115,7 @@ export async function exchanges(
       userId,
       spaceId,
       botId: { in: ids },
+      archivedAt: null,
       bot: { userId, spaceId, archivedAt: null },
       groupId: null,
       helperBotId: null,

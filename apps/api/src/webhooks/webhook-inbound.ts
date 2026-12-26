@@ -10,7 +10,12 @@ import {
 import type { MessageBlock } from "@rakazo/contracts";
 import { inboundRoutineBlock } from "@rakazo/core";
 import type { PrismaClient, SendUserMessageInput } from "@rakazo/db";
-import { accountDeactivated, SpaceDeletionInProgressError } from "@rakazo/db";
+import {
+  accountDeactivated,
+  homeThreadOf,
+  homeThreadSelect,
+  SpaceDeletionInProgressError,
+} from "@rakazo/db";
 import type { Context } from "hono";
 
 export const WEBHOOK_MAX_BODY_BYTES = 64 * 1024;
@@ -175,12 +180,18 @@ export async function loadWebhookTarget(
       spaceId: true,
       userId: true,
       webhookSecretId: true,
-      thread: { select: { id: true } },
+      ...homeThreadSelect({ id: true }),
     },
   });
 
   // A deactivated owner's bot takes no deliveries; callers see the usual unauthorized reply.
-  if (!bot?.thread || !bot.webhookSecretId || (await accountDeactivated(deps.prisma, bot.userId))) {
+  const thread = homeThreadOf(bot);
+  if (
+    !bot ||
+    !thread ||
+    !bot.webhookSecretId ||
+    (await accountDeactivated(deps.prisma, bot.userId))
+  ) {
     cache.delete(botId);
     return null;
   }
@@ -220,7 +231,7 @@ export async function loadWebhookTarget(
       userId: bot.userId,
       webhookSecretId: bot.webhookSecretId,
     },
-    threadId: bot.thread.id,
+    threadId: thread.id,
     expected,
   };
 }

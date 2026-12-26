@@ -142,7 +142,7 @@ export async function evolutionTeam(
  JOIN public.space_members sm ON sm."spaceId"=sp.id AND sm."organizationId"=a.org AND sm."userId"=a.owner_id AND sm.role='owner'
  JOIN torchling_governance.ai_org_members am ON am.ai_org=a.id AND am.bot=a.leader
  JOIN public.bots b ON b.id=a.leader AND b."userId"=a.owner_id AND b."spaceId"=a.space_id AND b."archivedAt" IS NULL
- JOIN public.threads t ON t."botId"=b.id AND t."spaceId"=sp.id AND t."userId"=u.id AND t."groupId" IS NULL AND t."externalConversationId" IS NULL
+ JOIN public.threads t ON t."botId"=b.id AND t."isHome"=true AND t."spaceId"=sp.id AND t."userId"=u.id AND t."groupId" IS NULL AND t."externalConversationId" IS NULL
  LEFT JOIN torchling_governance.personal_workspaces h ON h.org=a.org AND h.uid=u.id
  WHERE a.org=$1 AND a.archived_at IS NULL AND a.paused_at IS NULL AND a.space_id=$2 AND a.owner_id=$3 AND EXISTS(SELECT 1 FROM torchling_governance.evolution_owned_targets allowed
    WHERE allowed.id=a.id AND allowed.org=a.org AND allowed.owner_id=a.owner_id AND allowed.space_id=a.space_id)
@@ -171,7 +171,7 @@ export async function evolutionPersonalHome(
  JOIN public.spaces sp ON sp.id=h.space AND sp."organizationId"=h.org AND sp."pausedAt" IS NULL AND sp."deletingAt" IS NULL
  JOIN public.space_members sm ON sm."spaceId"=h.space AND sm."organizationId"=h.org AND sm."userId"=h.uid AND sm.role IN ('owner','admin','member')
  JOIN public.bots b ON b.id=h.main_bot AND b."spaceId"=h.space AND b."userId"=h.uid AND b."archivedAt" IS NULL
- JOIN public.threads t ON t."botId"=b.id AND t."spaceId"=h.space AND t."userId"=h.uid AND t."groupId" IS NULL AND t."externalConversationId" IS NULL
+ JOIN public.threads t ON t."botId"=b.id AND t."isHome"=true AND t."spaceId"=h.space AND t."userId"=h.uid AND t."groupId" IS NULL AND t."externalConversationId" IS NULL
  LEFT JOIN torchling_governance.a_enterprise_admin_epochs ep ON ep.org=h.org AND ep.user_id=h.uid
  WHERE h.org=$1 AND h.space=$2 AND h.uid=$3 AND sm.role='owner'
  AND NOT EXISTS(SELECT FROM public.space_members other WHERE other."spaceId"=sp.id AND other."userId"<>h.uid)

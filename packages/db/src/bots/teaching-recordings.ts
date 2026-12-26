@@ -5,6 +5,7 @@ import { buildPlaybookFromRecording } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "../database/client.js";
 import { notifyRealtime } from "../threads/event-stream.js";
 import { appendEventInTransaction } from "../threads/events.js";
+import { homeThreadInclude, homeThreadOf } from "../threads/home-thread.js";
 import { createThreadMessageInTransaction } from "../threads/messages.js";
 
 type TaughtSkillRow = Prisma.TaughtSkillGetPayload<Record<string, never>>;
@@ -50,10 +51,11 @@ export async function draftTeachingRecordingInTransaction(
   // good when the process dies in between, because retries see a draft and skip it.
   const bot = await tx.bot.findUnique({
     where: { id: skill.botId },
-    include: { thread: true },
+    include: { ...homeThreadInclude },
   });
-  if (!bot?.thread) return { skill: updated, stopped: null };
-  const threadId = bot.thread.id;
+  const thread = homeThreadOf(bot);
+  if (!bot || !thread) return { skill: updated, stopped: null };
+  const threadId = thread.id;
   await appendEventInTransaction(tx, {
     spaceId: input.spaceId,
     threadId,

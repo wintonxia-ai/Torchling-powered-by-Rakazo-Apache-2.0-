@@ -27,6 +27,7 @@ export * from "./bots/bot-email-address.js";
 export * from "./bots/bot-email-attachments.js";
 export * from "./bots/bot-email-sends.js";
 export * from "./bots/bot-instructions.js";
+export { botThreadPreviews } from "./bots/bot-previews.js";
 export * from "./bots/bot-repository.js";
 export * from "./bots/bot-update.js";
 export * from "./bots/memory-config.js";
@@ -102,11 +103,17 @@ export {
   observeThreadChanges,
 } from "./threads/event-stream.js";
 export * from "./threads/events.js";
+export * from "./threads/home-thread.js";
 export * from "./threads/message-blocks.js";
 export * from "./threads/messages.js";
 export * from "./threads/thread-ask.js";
 export * from "./threads/thread-ask-batch.js";
-export { botRunStatuses, primaryActiveRun } from "./threads/thread-listing.js";
+export {
+  activeRunSelection,
+  botRunStatuses,
+  previewFromBlocks,
+  primaryActiveRun,
+} from "./threads/thread-listing.js";
 export * from "./threads/thread-reads.js";
 export type { ClaimedSteeringMessage, ClaimSteeringInput } from "./threads/thread-steering.js";
 export {

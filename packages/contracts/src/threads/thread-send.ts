@@ -21,10 +21,17 @@ export const threadTarget = z
   .object({
     botId: Id.optional(),
     groupId: Id.optional(),
+    threadId: Id.optional(),
   })
   .superRefine((input, ctx) => {
     const hasBot = Boolean(input.botId);
     const hasGroup = Boolean(input.groupId);
+    if (hasGroup && input.threadId)
+      ctx.addIssue({
+        code: "custom",
+        message: "threadId is only supported with botId",
+        path: ["threadId"],
+      });
     if (hasBot === hasGroup) {
       ctx.addIssue({
         code: "custom",

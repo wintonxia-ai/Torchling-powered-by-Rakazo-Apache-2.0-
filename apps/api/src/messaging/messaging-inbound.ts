@@ -433,7 +433,9 @@ async function prepareDirectEvent(
 
   let ids: ProvisionedMessagingIdentity;
   if (existing) {
-    const thread = await deps.prisma.thread.findFirst({ where: { botId: existing.botId } });
+    const thread = await deps.prisma.thread.findFirst({
+      where: { isHome: true, botId: existing.botId },
+    });
     if (!thread) throw new Error(`messaging identity ${existing.id} has no thread`);
     ids = {
       provider: existing.provider,
@@ -1140,7 +1142,7 @@ async function stopOwnerWork(
   event: MessagingInboundMessage,
 ): Promise<void> {
   const thread = await deps.prisma.thread.findFirstOrThrow({
-    where: { botId: identity.botId },
+    where: { isHome: true, botId: identity.botId },
     select: { id: true },
   });
   const key = ownerStopKey(identity.id, event.handle);
@@ -1583,7 +1585,9 @@ async function handleChannelEvent(
     });
     if (!identity || (await accountDeactivated(deps.prisma, identity.userId))) continue;
     if (await spacePaused(deps.prisma, identity.spaceId)) continue;
-    const thread = await deps.prisma.thread.findFirst({ where: { botId: identity.botId } });
+    const thread = await deps.prisma.thread.findFirst({
+      where: { isHome: true, botId: identity.botId },
+    });
     if (!thread) continue;
     const target = {
       spaceId: identity.spaceId,
@@ -1648,7 +1652,9 @@ async function announceInvite(
   identity: IdentityRow,
 ): Promise<void> {
   const name = channel.name ?? "a group chat";
-  const thread = await deps.prisma.thread.findFirst({ where: { botId: identity.botId } });
+  const thread = await deps.prisma.thread.findFirst({
+    where: { isHome: true, botId: identity.botId },
+  });
   if (thread) {
     const note = await createThreadMessage(deps.prisma, {
       threadId: thread.id,

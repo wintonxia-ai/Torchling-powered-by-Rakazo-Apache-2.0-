@@ -44,9 +44,12 @@ import {
   clearEndedRunState,
   companyWorkspaceOrg,
   expireComputerExecutionLeases,
+  homeThreadInclude,
+  homeThreadOf,
   IsolationError,
   isUniqueViolation,
   storedMessageBlocks,
+  withHomeThread,
 } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { takeComputerControl } from "../computers/computer-control.js";
@@ -150,10 +153,12 @@ async function ensureGraphicalComputer(
     } finally {
       await releaseComputerExecutionLease(deps.prisma, lease);
     }
-    bot = await deps.prisma.bot.findUniqueOrThrow({
-      where: { id: bot.id },
-      include: { thread: true, computer: true },
-    });
+    bot = await deps.prisma.bot
+      .findUniqueOrThrow({
+        where: { id: bot.id },
+        include: { ...homeThreadInclude, computer: true },
+      })
+      .then(withHomeThread);
   }
   if (!bot.computer?.providerRef || bot.computer.state !== "running") {
     throw new ORPCError("BAD_REQUEST", { message: "Computer must be running to teach" });
@@ -222,12 +227,13 @@ async function updateSkillDraftMessage(
 ): Promise<void> {
   const bot = await deps.prisma.bot.findUnique({
     where: { id: skill.botId },
-    include: { thread: true },
+    include: { ...homeThreadInclude },
   });
-  if (!bot?.thread) return;
+  const thread = homeThreadOf(bot);
+  if (!bot || !thread) return;
 
   const messages = await deps.prisma.message.findMany({
-    where: { threadId: bot.thread.id, role: "bot" },
+    where: { threadId: thread.id, role: "bot" },
     orderBy: { seq: "desc" },
     take: 100,
   });
@@ -254,7 +260,7 @@ async function updateSkillDraftMessage(
     });
     await deps.events.append({
       spaceId: actor.spaceId,
-      threadId: bot.thread.id,
+      threadId: thread.id,
       botId: bot.id,
       type: "thread.message.updated",
       payload: { messageId: message.id, role: "bot", blocks: next.blocks },
@@ -288,10 +294,12 @@ export async function stopTeachingSession(
   if (current.status !== "recording" && current.status !== "drafting") {
     throw new ORPCError("BAD_REQUEST", { message: "Teaching session is not active" });
   }
-  const bot = await deps.prisma.bot.findUnique({
-    where: { id: current.botId },
-    include: { thread: true, computer: true },
-  });
+  const bot = await deps.prisma.bot
+    .findUnique({
+      where: { id: current.botId },
+      include: { ...homeThreadInclude, computer: true },
+    })
+    .then((row) => row && withHomeThread(row));
   if (!bot) throw new IsolationError();
   const stopSnapshot =
     current.status === "recording" && bot.computer?.providerRef
@@ -360,10 +368,12 @@ export function createTaughtSkillsService(deps: TaughtSkillsDeps) {
     },
 
     async start(actor: Actor, botId: string, goal: string): Promise<TaughtSkill> {
-      let bot = await deps.prisma.bot.findFirst({
-        where: { id: botId, spaceId: actor.spaceId },
-        include: { thread: true, computer: true },
-      });
+      let bot = await deps.prisma.bot
+        .findFirst({
+          where: { id: botId, spaceId: actor.spaceId },
+          include: { ...homeThreadInclude, computer: true },
+        })
+        .then((row) => row && withHomeThread(row));
       // An archived bot is not found: archiving cancelled its runs and paused its routines.
       if (!bot || bot.archivedAt) throw new IsolationError();
       const org = companyWorkspaceOrg();
@@ -522,17 +532,18 @@ export function createTaughtSkillsService(deps: TaughtSkillsDeps) {
       });
       const bot = await deps.prisma.bot.findUnique({
         where: { id: row.botId },
-        include: { thread: true },
+        include: { ...homeThreadInclude },
       });
       await updateSkillDraftMessage(deps, actor, row, {
         name: row.name,
         playbook: parsePlaybook(row.playbook),
         status: "saved",
       });
-      if (bot?.thread) {
+      const thread = homeThreadOf(bot);
+      if (bot && thread) {
         await deps.events.append({
           spaceId: actor.spaceId,
-          threadId: bot.thread.id,
+          threadId: thread.id,
           botId: bot.id,
           type: "skill.saved",
           payload: { skillId: row.id, name: row.name },
@@ -548,9 +559,10 @@ export function createTaughtSkillsService(deps: TaughtSkillsDeps) {
       }
       const bot = await deps.prisma.bot.findUnique({
         where: { id: skill.botId },
-        include: { thread: true },
+        include: { ...homeThreadInclude },
       });
-      if (!bot?.thread || bot.archivedAt) throw new IsolationError();
+      const thread = homeThreadOf(bot);
+      if (!bot || !thread || bot.archivedAt) throw new IsolationError();
       const playbook = parsePlaybook(skill.playbook);
       const taskPrompt =
         prompt ?? formatSkillRunPrompt(skill.name || skill.goal.slice(0, 80), playbook, true);
@@ -558,7 +570,7 @@ export function createTaughtSkillsService(deps: TaughtSkillsDeps) {
         data: {
           spaceId: actor.spaceId,
           botId: bot.id,
-          threadId: bot.thread.id,
+          threadId: thread.id,
           userId: actor.userId,
           prompt: taskPrompt,
           status: "queued",
@@ -568,7 +580,7 @@ export function createTaughtSkillsService(deps: TaughtSkillsDeps) {
         data: {
           spaceId: actor.spaceId,
           botId: bot.id,
-          threadId: bot.thread.id,
+          threadId: thread.id,
           taskId: task.id,
           userId: actor.userId,
           status: "queued",

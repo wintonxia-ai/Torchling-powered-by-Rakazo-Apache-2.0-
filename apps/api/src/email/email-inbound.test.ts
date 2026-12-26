@@ -64,7 +64,7 @@ function setup(
           spaceId: "space-1",
           userId: "user-1",
           archivedAt: null,
-          thread: { id: "thread-1" },
+          threads: [{ id: "thread-1", isHome: true }],
           space: { pausedAt: null },
         }
       : options.bot;
@@ -220,7 +220,7 @@ describe("inbound email route", () => {
     ["an unknown name", { bot: null }, "no such bot"],
     [
       "an archived bot",
-      { bot: { id: "b", archivedAt: new Date(), thread: { id: "t" } } },
+      { bot: { id: "b", archivedAt: new Date(), threads: [{ id: "t", isHome: true }] } },
       "no such bot",
     ],
     ["mail without a sender", { message: email({ from: null }) }, "no sender"],
@@ -478,7 +478,7 @@ describe("inbound email route", () => {
         spaceId: "space-1",
         userId: "user-1",
         archivedAt: null,
-        thread: { id: "thread-1" },
+        threads: [{ id: "thread-1", isHome: true }],
         space: { pausedAt: new Date() },
       },
     });

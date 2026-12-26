@@ -47,6 +47,7 @@ const conversation = new Set([
   "threads.react",
   "threads.markUnread",
   "threads.markRead",
+  "threads.snooze",
   "threads.stop",
   "onboarding.status",
   "trustedLinkSites.list",
@@ -122,7 +123,13 @@ export async function checkCompanyRpc(
 ) {
   const org = companyWorkspaceOrg();
   if (!org) return;
-  const op = path.join(".");
+  // Chat management has exactly the same workspace authority as sending.
+  const procedure = path.join(".");
+  const op = ["threads.create", "threads.rename", "threads.archive", "threads.restore"].includes(
+    procedure,
+  )
+    ? "threads.send"
+    : procedure;
   const visible = await companySpaces(db, actor.userId);
   const current = visible?.find((s) => s.id === actor.spaceId);
   diagnostic.spaceKind = current?.kind;

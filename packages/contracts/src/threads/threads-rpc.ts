@@ -22,7 +22,12 @@ import {
 } from "./external-conversations.js";
 import { MessageReactionSchema } from "./reactions.js";
 import { SEARCH_QUERY_MAX_LENGTH, SearchQueryOutputSchema } from "./search.js";
-import { ChatAlertSchema, ThreadMessagePageSchema, ThreadSnapshotSchema } from "./thread.js";
+import {
+  BotThreadSummarySchema,
+  ChatAlertSchema,
+  ThreadMessagePageSchema,
+  ThreadSnapshotSchema,
+} from "./thread.js";
 import {
   threadSendInput,
   threadSendOutput,
@@ -72,10 +77,31 @@ const inboxAction = z.object({
   title: z.string(),
   botId: Id.nullable(),
   groupId: Id.nullable(),
+  threadId: Id.nullish(),
 });
 
+const threadTitle = Id.trim().min(1).max(120);
+const namedThread = z.object({ botId: Id, threadId: Id });
 export const threadsRpc = {
   threads: {
+    list: oc
+      .input(
+        z.object({
+          botId: Id,
+          includeArchived: z.boolean().optional(),
+          limit: z.number().int().min(1).max(100).optional(),
+          cursor: Id.optional(),
+        }),
+      )
+      .output(z.object({ items: z.array(BotThreadSummarySchema), nextCursor: Id.optional() })),
+    create: oc
+      .input(z.object({ botId: Id, title: threadTitle.optional() }))
+      .output(BotThreadSummarySchema),
+    rename: oc.input(namedThread.extend({ title: threadTitle })).output(BotThreadSummarySchema),
+    archive: oc
+      .input(namedThread)
+      .output(z.object({ ok: z.literal(true), archivedAt: z.string() })),
+    restore: oc.input(namedThread).output(BotThreadSummarySchema),
     actionInbox: oc.input(z.void()).output(
       z.object({
         decide: z.array(inboxAction),

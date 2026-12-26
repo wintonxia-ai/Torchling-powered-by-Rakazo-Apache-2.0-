@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { RouterDeps } from "../router.js";
 import { createRouter } from "../router.js";
 
-function fixture() {
+function fixture(project?: { member: boolean }) {
   const actor = {
     userId: "user-1",
     spaceId: "space-1",
@@ -14,15 +14,28 @@ function fixture() {
   } satisfies Actor;
   const bot = {
     id: "bot-1",
-    userId: actor.userId,
+    userId: project ? "former-creator" : actor.userId,
     spaceId: actor.spaceId,
-    archivedAt: new Date(),
-    thread: { id: "thread-1" },
+    archivedAt: project ? null : new Date(),
+    threads: [
+      {
+        id: "thread-1",
+        botId: "bot-1",
+        isHome: true,
+        groupId: null,
+        helperBotId: null,
+        externalConversationId: null,
+        userId: project ? "former-creator" : "user-1",
+        spaceId: "space-1",
+      },
+    ],
     computer: null,
   };
   const findBot = vi.fn(
     async ({ where }: { where: { id: string; spaceId: string; archivedAt?: null } }) => {
-      return where.id === bot.id && where.spaceId === bot.spaceId && where.archivedAt === undefined
+      return where.id === bot.id &&
+        where.spaceId === bot.spaceId &&
+        (where.archivedAt === undefined || bot.archivedAt === null)
         ? bot
         : null;
     },
@@ -46,8 +59,22 @@ function fixture() {
     spaceSettingOverride: { findUnique: vi.fn(async () => null) },
     userModelRoleChoice: { findMany: vi.fn(async () => []) },
     deploymentSettings: { findUnique: vi.fn(async () => null) },
-    $queryRaw: vi.fn(async () => []),
-    spaceMember: { count: vi.fn(async () => 1), findUnique: vi.fn(async () => null) },
+    $queryRaw: vi.fn(async (parts: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = parts.join("?");
+      if (project && sql.includes("visible_workspaces")) {
+        // Simulate project_read_only = true. A write must fail even for a member.
+        if (sql.includes("project_read_only") && values.includes(true)) return [];
+        return [{ id: actor.spaceId, kind: "project", manager: false }];
+      }
+      if (sql.includes('SELECT "nextMessageSeq"')) return [{ nextMessageSeq: 2 }];
+      if (sql.includes("FROM thread_reads")) return [{ unread: true, lastReadSeq: 0, woke: false }];
+      return [];
+    }),
+    threadRead: { update: vi.fn(), upsert: vi.fn() },
+    spaceMember: {
+      count: vi.fn(async () => 1),
+      findUnique: vi.fn(async () => (project?.member ? { id: "member" } : null)),
+    },
     message: { findMany: findMessages },
     event: { findFirst: vi.fn(async () => null) },
     run: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
@@ -70,11 +97,41 @@ function fixture() {
     if (!response) throw new Error("no response");
     return { status: response.status, body: await response.json() };
   }
-  return { actor, call, findBot, findMessages };
+  return { actor, call, findBot, findMessages, prisma };
 }
 
 // IsolationError is opaque at the RPC boundary. Access is denied before any history reads or writes.
 describe("archived thread read authorization", () => {
+  it("updates only personal read state on an archived bot", async () => {
+    const { call, prisma } = fixture();
+    expect((await call("threads/markRead", { botId: "bot-1" })).status).toBe(200);
+    expect(prisma.threadRead.update).toHaveBeenCalledOnce();
+  });
+  it("lets the only remaining member read and snooze a read-only project but not stop a run", async () => {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+    try {
+      const { call, prisma } = fixture({ member: true });
+      const ref = { botId: "bot-1" };
+      const until = new Date(Date.now() + 3600000).toISOString();
+      expect((await call("threads/markRead", ref)).status).toBe(200);
+      expect((await call("threads/snooze", { ...ref, until })).status).toBe(200);
+      expect(prisma.threadRead.update).toHaveBeenCalledOnce();
+      expect(prisma.threadRead.upsert).toHaveBeenCalledOnce();
+      expect(prisma.spaceMember.count).not.toHaveBeenCalled();
+      expect(prisma.spaceMember.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { spaceId_userId: { spaceId: "space-1", userId: "user-1" } },
+        }),
+      );
+      expect((await call("threads/stop", ref)).status).toBe(500);
+      const former = fixture({ member: false });
+      expect((await former.call("threads/markRead", ref)).status).toBe(500);
+      expect(former.prisma.threadRead.update).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it.each(["threads/get", "threads/messages"])(
     "%s reads the owned archived history",
     async (proc) => {
@@ -107,7 +164,6 @@ describe("archived thread read authorization", () => {
     ["threads/clear", { botId: "bot-1" }],
     ["threads/stop", { botId: "bot-1" }],
     ["threads/followUp", { botId: "bot-1", text: "Cannot run" }],
-    ["threads/markRead", { botId: "bot-1" }],
     ["computer/boot", { botId: "bot-1" }],
   ])("%s still rejects an archived bot", async (proc, input) => {
     const { call, findBot } = fixture();

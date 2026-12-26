@@ -35,7 +35,7 @@ export async function prepareOrganization({
   const { rows } = await db.query<{ leader: string; thread: string; count: number }>(
     `SELECT a.leader,t.id AS thread,(SELECT count(*)::int FROM torchling_governance.ai_org_members m WHERE m.ai_org=a.id) AS count
  FROM torchling_governance.ai_organizations a JOIN public.bots b ON b.id=a.leader AND b."spaceId"=a.space_id AND b."userId"=a.owner_id AND b."archivedAt" IS NULL
- JOIN public.threads t ON t."botId"=b.id AND t."userId"=b."userId" AND t."spaceId"=a.space_id AND t."groupId" IS NULL AND t."externalConversationId" IS NULL
+ JOIN public.threads t ON t."botId"=b.id AND t."isHome"=true AND t."userId"=b."userId" AND t."spaceId"=a.space_id AND t."groupId" IS NULL AND t."externalConversationId" IS NULL
  WHERE a.id=$1::uuid AND a.org=$2 AND a.owner_id=$3 AND a.space_id=$4 AND a.request_id=$5::uuid AND a.space_id=current_setting('app.space_id',true)`,
     [teamId, s.orgId, s.userId, plannedSpaceId, row.id],
   );

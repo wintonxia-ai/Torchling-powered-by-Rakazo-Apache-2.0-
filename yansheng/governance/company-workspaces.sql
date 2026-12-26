@@ -237,7 +237,7 @@ BEGIN
    AND "archivedAt" IS NULL FOR SHARE;
  IF NOT FOUND THEN RAISE EXCEPTION '请选择本人私人空间内的可用 Bot'; END IF;
  INSERT INTO public.threads(id,"spaceId","userId","botId") VALUES(gen_random_uuid()::text,NEW.space,NEW.uid,NEW.main_bot)
-   ON CONFLICT("botId") DO NOTHING;
+   ON CONFLICT ("botId") WHERE "botId" IS NOT NULL AND "isHome" = true DO NOTHING;
  RETURN NEW;
 END;$$;
 CREATE OR REPLACE TRIGGER bind_main_bot BEFORE INSERT OR UPDATE OF main_bot,uid,space ON torchling_governance.personal_workspaces

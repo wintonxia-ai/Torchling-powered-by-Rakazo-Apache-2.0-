@@ -228,7 +228,16 @@ export async function contextStatus(
     const thread =
       channel === "thread"
         ? await db.thread.findFirstOrThrow({
-            where: { id: conversation, spaceId, userId, botId, groupId: null },
+            where: {
+              ...(conversation ? { id: conversation } : { isHome: true }),
+              ...(compact ? { archivedAt: null } : {}),
+              spaceId,
+              userId,
+              botId,
+              groupId: null,
+              helperBotId: null,
+              externalConversationId: null,
+            },
             select: {
               historyCompactedUpToSeq: true,
               historyCompactionGeneration: true,

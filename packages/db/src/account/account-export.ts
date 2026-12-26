@@ -268,6 +268,9 @@ async function* spaceRecords(
         botId: true,
         groupId: true,
         helperBotId: true,
+        isHome: true,
+        title: true,
+        archivedAt: true,
         historyCompactedUpToSeq: true,
         historyCompactionSummary: true,
         createdAt: true,
@@ -275,7 +278,12 @@ async function* spaceRecords(
     });
     for (const thread of threads) {
       threadIds.add(thread.id);
-      yield { type: "thread", ...thread, createdAt: iso(thread.createdAt) };
+      yield {
+        type: "thread",
+        ...thread,
+        archivedAt: isoOrNull(thread.archivedAt),
+        createdAt: iso(thread.createdAt),
+      };
       for (let seq = -1; ; ) {
         const messages = await prisma.message.findMany({
           where: { threadId: thread.id, seq: { gt: seq } },

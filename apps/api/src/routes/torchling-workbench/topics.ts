@@ -70,6 +70,7 @@ export async function topics(
       ? await db.thread.findFirst({
           where: {
             id: conversation,
+            ...(change ? { archivedAt: null } : {}),
             userId,
             spaceId,
             botId,

@@ -107,6 +107,9 @@ export const AccountExportRecordSchema = z.discriminatedUnion("type", [
     groupId: Id.nullable(),
     /** Absent from archives written before helpers had threads. */
     helperBotId: Id.nullable().optional(),
+    isHome: z.boolean().optional(),
+    title: z.string().max(120).nullable().optional(),
+    archivedAt: IsoDate.nullable().optional(),
     historyCompactedUpToSeq: z.number().int().nullable(),
     historyCompactionSummary: z.string().nullable(),
     createdAt: IsoDate,

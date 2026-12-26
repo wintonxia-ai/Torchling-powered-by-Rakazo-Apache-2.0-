@@ -2,6 +2,7 @@ import type { RealtimeFanout } from "@rakazo/adapter-kit";
 import { isPendingTakeoverComputer, takeoverComputerSettledState } from "@rakazo/core";
 import { draftRecordingsOfLeaseInTransaction } from "../bots/teaching-recordings.js";
 import type { Prisma, PrismaClient } from "../database/client.js";
+import { runAsSystemInTransaction } from "../database/row-security.js";
 import { THREAD_LOCK_TRANSACTION_OPTIONS } from "../database/transaction-retry.js";
 import { publishSpaceChange } from "../spaces/space-changes.js";
 import { notifyRealtime } from "./event-stream.js";
@@ -195,22 +196,24 @@ export async function releaseUserControl(
     const notices = drafted.flatMap((ended) =>
       "seq" in ended ? [{ threadId: ended.threadId, seq: ended.seq }] : [],
     );
-    const bot = input.botId
-      ? await tx.bot.findFirst({
-          where: { id: input.botId, spaceId: input.spaceId },
-          select: { thread: { select: { id: true } } },
-        })
-      : null;
-    if (input.botId && bot?.thread) {
-      const event = await appendEventInTransaction(tx, {
-        spaceId: input.spaceId,
-        threadId: bot.thread.id,
-        botId: input.botId,
-        type: "computer.takeover.released",
-        payload: { holder: "none", leaseId: input.leaseId, reason: input.reason },
-      });
-      notices.push({ threadId: event.threadId, seq: event.seq });
-    }
+    const botId = input.botId;
+    if (botId)
+      await runAsSystemInTransaction(
+        tx,
+        "notify all waiting chats after releasing a verified computer lease",
+        async () => {
+          for (const threadId of await takeoverThreadIds(tx, input.spaceId, botId)) {
+            const event = await appendEventInTransaction(tx, {
+              spaceId: input.spaceId,
+              threadId,
+              botId,
+              type: "computer.takeover.released",
+              payload: { holder: "none", leaseId: input.leaseId, reason: input.reason },
+            });
+            notices.push({ threadId: event.threadId, seq: event.seq });
+          }
+        },
+      );
     return { notices };
   }, THREAD_LOCK_TRANSACTION_OPTIONS);
   if (!committed) return false;
@@ -297,4 +300,24 @@ export async function settleReleasedTakeoverCardsInTransaction(
     lastSeq = updated.seq;
   }
   return lastSeq;
+}
+
+/** One event per affected chat, in stable lock order, including Home even when idle. */
+export async function takeoverThreadIds(
+  tx: Pick<Prisma.TransactionClient, "thread">,
+  spaceId: string,
+  botId: string,
+) {
+  const threads = await tx.thread.findMany({
+    where: {
+      spaceId,
+      OR: [
+        { botId, isHome: true },
+        { runs: { some: { spaceId, botId, status: "waiting_takeover" } } },
+      ],
+    },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+  return threads.map((t) => t.id);
 }

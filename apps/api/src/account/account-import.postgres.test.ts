@@ -12,7 +12,7 @@ import { LocalAgentHomeStore } from "@rakazo/adapters";
 import type { AccountExportRecord, Actor } from "@rakazo/contracts";
 import { PAGE_SOURCE_MAX_BYTES } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
-import { asSystem, createDb, createOrganizationForUser } from "@rakazo/db";
+import { asSystem, createDb, createOrganizationForUser, readAccountExport } from "@rakazo/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AccountImportError, importAccount } from "./account-import.js";
 import {
@@ -136,6 +136,30 @@ function sourceRecords(): AccountExportRecord[] {
       replyToMessageId: "src-msg-1",
       replyQuote: "the secret plan",
       replyQuotes: [{ messageId: "src-msg-1", quote: "the secret plan" }],
+      createdAt: at,
+    },
+    {
+      type: "thread",
+      id: "src-topic",
+      botId: "src-bot-child",
+      isHome: false,
+      title: "Old project",
+      archivedAt: at,
+      groupId: null,
+      historyCompactedUpToSeq: null,
+      historyCompactionSummary: null,
+      createdAt: at,
+    },
+    {
+      type: "message",
+      id: "src-topic-message",
+      threadId: "src-topic",
+      seq: 0,
+      role: "user",
+      blocks: [{ kind: "text", text: "topic context" }],
+      botId: null,
+      replyToMessageId: null,
+      replyQuote: null,
       createdAt: at,
     },
     {
@@ -448,7 +472,7 @@ describePostgres("account import (PostgreSQL)", () => {
 
     const bots = await system.bot.findMany({
       where: { spaceId },
-      include: { thread: true, computer: true },
+      include: { threads: true, computer: true },
     });
     const child = bots.find((bot) => bot.name === "Scout")!;
     const parent = bots.find((bot) => bot.name === "Chief")!;
@@ -465,7 +489,34 @@ describePostgres("account import (PostgreSQL)", () => {
     expect(child.sectionId).toBe(section.id);
     expect(child.computer).not.toBeNull();
 
-    const thread = child.thread!;
+    const thread = child.threads.find((t) => t.isHome)!;
+    const topic = child.threads.find((t) => !t.isHome)!;
+    expect(topic).toMatchObject({
+      title: "Old project",
+      archivedAt: new Date(at),
+      nextMessageSeq: 1,
+    });
+    expect(
+      (await system.message.findFirstOrThrow({ where: { threadId: topic.id } })).blocks,
+    ).toEqual([{ kind: "text", text: "topic context" }]);
+    const exported = (await readAccountExport(prisma, userId)).spaces.find(
+      (s) => s.id === spaceId,
+    )!;
+    const histories: AccountExportRecord[] = [];
+    for await (const record of exported.records())
+      if (record.type === "thread" || record.type === "message") histories.push(record);
+    expect(histories).toContainEqual(
+      expect.objectContaining({
+        type: "thread",
+        id: topic.id,
+        isHome: false,
+        title: "Old project",
+        archivedAt: new Date(at).toISOString(),
+      }),
+    );
+    expect(histories).toContainEqual(
+      expect.objectContaining({ type: "message", threadId: topic.id }),
+    );
     expect(thread).toMatchObject({
       nextMessageSeq: 2,
       historyCompactionSummary: "summary of the secret plan",
@@ -527,7 +578,8 @@ describePostgres("account import (PostgreSQL)", () => {
       );
     expect(Object.fromEntries(files)).toEqual({
       "notes/today.md": Buffer.from("hello").toString("hex"),
-      "bin/blob": "00ff01 +x",
+      // NTFS does not round-trip the POSIX executable bit.
+      "bin/blob": process.platform === "win32" ? "00ff01" : "00ff01 +x",
     });
 
     const group = await system.chatGroup.findFirstOrThrow({

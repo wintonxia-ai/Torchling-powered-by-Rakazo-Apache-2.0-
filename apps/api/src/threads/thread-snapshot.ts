@@ -11,6 +11,7 @@ import {
 import type { Prisma, PrismaClient } from "@rakazo/db";
 import {
   botRunStatuses,
+  contentEncryptionOf,
   managedDesktop,
   resolveManagedDesktopComputerId,
   spaceIsShared,
@@ -50,7 +51,18 @@ export async function threadSnapshot(
         : target.bot.computer?.id;
     const core = await deps.prisma.$transaction(
       async (tx) => {
-        await tx.$queryRaw`SELECT id FROM threads WHERE id = ${target.threadId} FOR SHARE`;
+        const metadata = await tx.$queryRaw<
+          Array<{
+            id: string;
+            userId: string;
+            spaceId: string;
+            isHome: boolean;
+            title: string | null;
+            archivedAt: Date | null;
+          }>
+        >`SELECT id,"userId","spaceId","isHome",title,"archivedAt" FROM threads WHERE id = ${target.threadId} FOR SHARE`;
+        const [meta] =
+          (await contentEncryptionOf(deps.prisma)?.openRows("Thread", metadata)) ?? metadata;
         const [messagePage, last, activeRuns, busyOrFailed, shared, computer, work] =
           await Promise.all([
             loadMessagePage(tx, target.threadId, undefined, THREAD_MESSAGE_PAGE_SIZE),
@@ -144,6 +156,7 @@ export async function threadSnapshot(
               })
             : [];
         return {
+          meta,
           messagePage,
           sourceMessageId:
             currentRun?.trigger === "user" && currentRun.userId === viewerId
@@ -170,6 +183,9 @@ export async function threadSnapshot(
     return {
       botId: target.botId,
       threadId: target.threadId,
+      isHome: core.meta?.isHome,
+      title: core.meta?.title,
+      archivedAt: core.meta?.archivedAt?.toISOString() ?? null,
       cursor: core.last?.seq ?? -1,
       messages: messagesWithLiveEvents(
         core.messagePage.messages.map((m) =>

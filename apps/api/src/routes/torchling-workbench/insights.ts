@@ -175,8 +175,8 @@ export async function inspect(
   const gate = () =>
     selected.mode === "supervision" ? management(pool, org, sid, input.bot) : true;
   if (section === "context" && !(await gate())) return null;
-  const resolve = async () =>
-    (
+  const resolve = async () => {
+    const result = (
       await pool.query<Lens>("SELECT * FROM torchling_governance.workbench_lens($1,$2,$3,$4)", [
         org,
         sid,
@@ -184,13 +184,30 @@ export async function inspect(
         assignment,
       ])
     ).rows[0];
+    if (!result || result.resource !== selected.space) return null;
+    if (!input.thread || input.thread === result.thread_id) return result;
+    if (assignment || !result.owned || !result.thread_id) return null;
+    const id = input.thread;
+    const topic = await runAsTenant({ userId, spaceId: result.resource }, () =>
+      prisma.thread.findFirst({
+        where: {
+          id,
+          botId: input.bot,
+          spaceId: result.resource,
+          userId,
+          isHome: false,
+          groupId: null,
+          helperBotId: null,
+          externalConversationId: null,
+          ...(change ? { archivedAt: null } : {}),
+        },
+        select: { id: true },
+      }),
+    );
+    return topic ? { ...result, thread_id: topic.id } : null;
+  };
   const lens = await resolve();
-  if (
-    !lens ||
-    lens.resource !== selected.space ||
-    (input.thread && input.thread !== lens.thread_id)
-  )
-    return null;
+  if (!lens) return null;
   const scope = { org, userId, spaceId: lens.resource, botId: input.bot };
   const business = { userId, spaceId: lens.business };
   const load = async () => {

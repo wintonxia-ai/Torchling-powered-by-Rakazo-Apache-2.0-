@@ -42,6 +42,8 @@ import {
   findDefaultVoiceCredential,
   findModelCredential,
   findModelCredentialById,
+  homeThreadOf,
+  homeThreadSelect,
   isRecordNotFound,
   listApprovalRules,
   listAuditEvents,
@@ -300,11 +302,11 @@ export function accountRoutes(ctx: RouterContext) {
           const bots = await runAsSystem("restyle the user's own bots in all their spaces", () =>
             deps.prisma.bot.findMany({
               where: { userId, avatarSetPinned: false, avatarSet: { not: botAvatarSet } },
-              select: { id: true, spaceId: true, thread: { select: { id: true } } },
+              select: { id: true, spaceId: true, ...homeThreadSelect({ id: true }) },
             }),
           );
           for (const bot of bots) {
-            const threadId = bot.thread?.id;
+            const threadId = homeThreadOf(bot)?.id;
             if (!threadId) continue;
             // A newer save changed the default again: its own pass owns the remaining bots.
             const current = await deps.prisma.user.findUniqueOrThrow({

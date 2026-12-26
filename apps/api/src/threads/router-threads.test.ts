@@ -23,7 +23,18 @@ describe("thread answer delivery", () => {
       bot: {
         findFirst: vi.fn().mockResolvedValue({
           id: "bot-1",
-          thread: { id: "thread-1" },
+          threads: [
+            {
+              id: "thread-1",
+              botId: "bot-1",
+              isHome: true,
+              groupId: null,
+              helperBotId: null,
+              externalConversationId: null,
+              userId: "user-1",
+              spaceId: "workspace-1",
+            },
+          ],
           computer: null,
         }),
       },
@@ -115,7 +126,18 @@ describe("answers the server can't save", () => {
       bot: {
         findFirst: vi.fn().mockResolvedValue({
           id: "bot-1",
-          thread: { id: "thread-1" },
+          threads: [
+            {
+              id: "thread-1",
+              botId: "bot-1",
+              isHome: true,
+              groupId: null,
+              helperBotId: null,
+              externalConversationId: null,
+              userId: "user-1",
+              spaceId: "workspace-1",
+            },
+          ],
           computer: null,
         }),
       },
@@ -168,7 +190,18 @@ describe("secret request dismissal", () => {
       bot: {
         findFirst: vi.fn().mockResolvedValue({
           id: "bot-1",
-          thread: { id: "thread-1" },
+          threads: [
+            {
+              id: "thread-1",
+              botId: "bot-1",
+              isHome: true,
+              groupId: null,
+              helperBotId: null,
+              externalConversationId: null,
+              userId: "user-1",
+              spaceId: "workspace-1",
+            },
+          ],
           computer: null,
         }),
       },
@@ -363,7 +396,18 @@ describe("thread stream authorization", () => {
       bot: {
         findFirst: vi.fn().mockResolvedValue({
           id: "bot-1",
-          thread: { id: "thread-1" },
+          threads: [
+            {
+              id: "thread-1",
+              botId: "bot-1",
+              isHome: true,
+              groupId: null,
+              helperBotId: null,
+              externalConversationId: null,
+              userId: "user-1",
+              spaceId: "workspace-1",
+            },
+          ],
           computer: null,
         }),
       },
@@ -533,9 +577,22 @@ describe("threads.answerCall and threads.declineCall", () => {
     const tx = {
       $queryRaw: vi.fn(async () => []),
       bot: {
-        findFirst: vi
-          .fn()
-          .mockResolvedValue({ id: "bot-1", thread: { id: "thread-1" }, computer: null }),
+        findFirst: vi.fn().mockResolvedValue({
+          id: "bot-1",
+          threads: [
+            {
+              id: "thread-1",
+              botId: "bot-1",
+              isHome: true,
+              groupId: null,
+              helperBotId: null,
+              externalConversationId: null,
+              userId: "user-1",
+              spaceId: "space-1",
+            },
+          ],
+          computer: null,
+        }),
       },
       message: {
         findUnique: vi.fn().mockResolvedValue({
@@ -690,9 +747,22 @@ describe("threads.endCall", () => {
     } as never;
     const prisma = {
       bot: {
-        findFirst: vi
-          .fn()
-          .mockResolvedValue({ id: "bot-1", thread: { id: "thread-1" }, computer: null }),
+        findFirst: vi.fn().mockResolvedValue({
+          id: "bot-1",
+          threads: [
+            {
+              id: "thread-1",
+              botId: "bot-1",
+              isHome: true,
+              groupId: null,
+              helperBotId: null,
+              externalConversationId: null,
+              userId: "user-1",
+              spaceId: "space-1",
+            },
+          ],
+          computer: null,
+        }),
       },
       // No bot-placed call behind this one: only the caller's own hang-up runs.
       message: { findUnique: vi.fn().mockResolvedValue(null) },

@@ -1,6 +1,6 @@
 import type { MessageAuthor, MessageBlock, ReplyQuote, ToolHistory } from "@rakazo/contracts";
 import { ReplyQuotesSchema } from "@rakazo/contracts";
-import { splitToolHistory } from "@rakazo/core";
+import { ClientError, plainTextFromMarkdown, splitToolHistory } from "@rakazo/core";
 import type { PrismaClient } from "../database/client.js";
 import { Prisma } from "../database/client.js";
 import { readJsonColumn } from "../database/json-column.js";
@@ -368,8 +368,30 @@ export async function createThreadMessageInTransaction(
   const thread = await tx.thread.update({
     where: { id: input.threadId },
     data: { nextMessageSeq: { increment: 1 } },
-    select: { nextMessageSeq: true, spaceId: true },
+    select: { nextMessageSeq: true, spaceId: true, isHome: true, title: true, archivedAt: true },
   });
+  // The sequence increment holds the row lock until this message commits.
+  if (input.role === "user" && thread.isHome === false) {
+    if (thread.archivedAt)
+      throw new ClientError("CONFLICT", "该专题会话已归档，请先恢复后再继续对话");
+    if (thread.title === null) {
+      const text = input.blocks
+        .flatMap((block) => (block.kind === "text" ? [block.text] : []))
+        .join(" ")
+        .replace(/^\[\[external_mail:[^\]]+\]\]\s*/u, "")
+        .trim();
+      if (text) {
+        const clean = plainTextFromMarkdown(text).replace(/\s+/gu, " ").trim();
+        const title = Array.from(clean || text.replace(/\s+/gu, " "))
+          .slice(0, 28)
+          .join("");
+        await tx.thread.updateMany({
+          where: { id: input.threadId, isHome: false, title: null },
+          data: { title },
+        });
+      }
+    }
+  }
   await assertRunCanWriteHistory(tx, input.runId, {
     allowCancelled: input.allowCancelledRun,
     lease: input.lease,

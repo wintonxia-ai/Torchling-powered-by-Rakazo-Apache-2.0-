@@ -75,7 +75,8 @@ CREATE TABLE space_members(id text PRIMARY KEY,"organizationId" text,"spaceId" t
 CREATE TABLE space_setting_overrides("spaceId" text,"userId" text,setting text,PRIMARY KEY("spaceId","userId",setting));
 CREATE TABLE bots(id text PRIMARY KEY,"spaceId" text,"userId" text,name text,color text,"updatedAt" timestamptz,
   "createdAt" timestamptz DEFAULT now(),"crossSpaceCommunication" boolean,"archivedAt" timestamptz);
-CREATE TABLE threads(id text PRIMARY KEY,"spaceId" text,"userId" text,"botId" text UNIQUE);
+CREATE TABLE threads(id text PRIMARY KEY,"spaceId" text,"userId" text,"botId" text,"isHome" boolean NOT NULL DEFAULT true);
+CREATE UNIQUE INDEX "threads_botId_home_key" ON threads("botId") WHERE "botId" IS NOT NULL AND "isHome";
 CREATE TABLE organization_model_connections(id text PRIMARY KEY);
 CREATE TABLE usage_records(id text PRIMARY KEY,"spaceId" text);
 CREATE TABLE torchling_governance.principals(principal_id uuid,owner_id uuid,organization_id text,

@@ -29,7 +29,7 @@ const baseBot = {
   memoryScope: null as string | null,
   createdAt: new Date("2026-08-19T00:00:00.000Z"),
   updatedAt: new Date("2026-08-19T00:00:00.000Z"),
-  thread: { id: "thread-1", reads: [{ unread: false }], messages: [], runs: [] },
+  threads: [{ id: "thread-1", reads: [{ unread: false }], messages: [], runs: [] }],
   runs: [],
   computer: null,
 };
@@ -92,7 +92,7 @@ describe("createRepos.listBots", () => {
           ["one", "two"].map((id) => ({
             ...baseBot,
             id,
-            thread: { ...baseBot.thread, id: `thread-${id}`, messages: [] },
+            threads: [{ ...baseBot.threads[0], id: `thread-${id}`, messages: [] }],
           })),
         ),
       },
@@ -123,7 +123,7 @@ describe("createRepos.listBots", () => {
         findMany: vi.fn(async () => [
           {
             ...baseBot,
-            thread: { ...baseBot.thread, messages: [] },
+            threads: [{ ...baseBot.threads[0], messages: [] }],
           },
         ]),
       },
@@ -135,6 +135,7 @@ describe("createRepos.listBots", () => {
       },
       $queryRaw: vi
         .fn()
+        .mockResolvedValueOnce([])
         .mockResolvedValueOnce([])
         .mockResolvedValueOnce([
           {
@@ -181,14 +182,14 @@ describe("createRepos.listBots", () => {
       },
       select: { id: true, trigger: true },
     });
-    expect(prisma.$queryRaw).toHaveBeenCalledTimes(4);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(5);
   });
 
   it("keeps bot-to-bot run output out of sidebar previews", async () => {
     const findMany = vi.fn(async () => [
       {
         ...baseBot,
-        thread: { ...baseBot.thread, messages: [] },
+        threads: [{ ...baseBot.threads[0], messages: [] }],
       },
     ]);
     const prisma = {
@@ -241,7 +242,7 @@ describe("createRepos.listBots", () => {
         findMany: vi.fn(async () => [
           {
             ...baseBot,
-            thread: { ...baseBot.thread, messages: [] },
+            threads: [{ ...baseBot.threads[0], messages: [] }],
           },
         ]),
       },
@@ -329,6 +330,7 @@ describe("createRepos.listBots", () => {
     const queryRaw = vi
       .fn()
       .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([
         {
           threadId: "thread-1",
@@ -355,7 +357,7 @@ describe("createRepos.listBots", () => {
     await expect(createRepos(prisma as unknown as PrismaClient).listBots(actor)).resolves.toEqual([
       expect.objectContaining({ preview: "Older visible answer" }),
     ]);
-    expect(queryRaw.mock.calls[2]?.[0].values).toEqual([["thread-1"], [20], 16]);
+    expect(queryRaw.mock.calls[3]?.[0].values).toEqual([["thread-1"], [20], 16]);
   });
 
   it("uses a visible message from the fourth older window for preview", async () => {
@@ -367,7 +369,7 @@ describe("createRepos.listBots", () => {
         blocks: [{ kind: "text", text: `peer ${seq}` }],
       },
     ]);
-    const queryRaw = vi.fn().mockResolvedValueOnce([]);
+    const queryRaw = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([]);
     for (const page of pages) queryRaw.mockResolvedValueOnce(page);
     queryRaw.mockResolvedValueOnce([
       {
@@ -386,7 +388,7 @@ describe("createRepos.listBots", () => {
     await expect(createRepos(prisma as unknown as PrismaClient).listBots(actor)).resolves.toEqual([
       expect.objectContaining({ preview: "Fourth-window answer" }),
     ]);
-    expect(queryRaw).toHaveBeenCalledTimes(6);
+    expect(queryRaw).toHaveBeenCalledTimes(7);
   });
 
   it("loads the first candidate alone, then the rest of the page in one read", async () => {
@@ -414,6 +416,7 @@ describe("createRepos.listBots", () => {
       $queryRaw: vi
         .fn()
         .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
         .mockResolvedValueOnce([
           outline("prompt", 5, ["delivery"]),
           outline("empty", 4, ["text"]),
@@ -440,7 +443,7 @@ describe("createRepos.listBots", () => {
           {
             ...baseBot,
             updatedAt: new Date("2026-08-21T09:00:00.000Z"),
-            thread: { ...baseBot.thread, messages: [] },
+            threads: [{ ...baseBot.threads[0], messages: [] }],
           },
         ]),
       },
@@ -487,11 +490,13 @@ describe("createRepos.listSpaceBotsForSpaces", () => {
         sectionId: null,
         updatedAt: new Date("2026-08-20T00:00:00.000Z"),
         parentBotId: null,
-        thread: {
-          id: "thread-2",
-          reads: [{ unread: true, snoozedUntil: new Date("2026-08-21T09:00:00.000Z") }],
-          runs: [{ id: "run-failed", status: "failed" }],
-        },
+        threads: [
+          {
+            id: "thread-2",
+            reads: [{ unread: true, snoozedUntil: new Date("2026-08-21T09:00:00.000Z") }],
+            runs: [{ id: "run-failed", status: "failed" }],
+          },
+        ],
         runs: [{ status: "running", threadId: "group-thread" }],
       },
     ]);
@@ -499,6 +504,7 @@ describe("createRepos.listSpaceBotsForSpaces", () => {
       bot: { findMany },
       $queryRaw: vi
         .fn()
+        .mockResolvedValueOnce([{ botId: "bot-2", id: "thread-2", unread: true }])
         .mockResolvedValueOnce([{ id: "run-failed", threadId: "thread-2", status: "failed" }])
         .mockResolvedValueOnce([
           {
@@ -539,8 +545,10 @@ describe("createRepos.listSpaceBotsForSpaces", () => {
       },
     ]);
     const query = findMany.mock.calls[0]![0];
-    expect(query.select.thread).toEqual(
+    expect(query.select.threads).toEqual(
       expect.objectContaining({
+        where: { isHome: true },
+        take: 1,
         select: expect.not.objectContaining({
           messages: expect.anything(),
         }),
@@ -607,7 +615,7 @@ it("finds incoming calls independently of the sidebar message window", async () 
     bot: {
       findMany: vi.fn(async () => [
         baseBot,
-        { ...baseBot, id: "bot-2", thread: { ...baseBot.thread, id: "thread-2" } },
+        { ...baseBot, id: "bot-2", threads: [{ ...baseBot.threads[0], id: "thread-2" }] },
       ]),
     },
     message: { findMany: messageQuery },

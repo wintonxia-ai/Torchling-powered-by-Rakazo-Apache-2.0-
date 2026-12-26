@@ -31,6 +31,7 @@ import { BotSectionNameConflictError, IsolationError } from "../database/scope.j
 import { withTransactionRetry } from "../database/transaction-retry.js";
 import { companyWorkspaceOrg } from "../spaces/company-workspace.js";
 import { lockSpaceForContentCreation } from "../spaces/spaces.js";
+import { homeThreadInclude, homeThreadSelect, withHomeThread } from "../threads/home-thread.js";
 import { createThreadMessageInTransaction } from "../threads/messages.js";
 import { withNewestThreadMessages } from "../threads/preview-messages.js";
 import {
@@ -43,6 +44,25 @@ import {
 import { readStateFor, snoozedUntilFor, unreadFor } from "../threads/thread-reads.js";
 import { chooseBotAvatar } from "./bot-avatar-choice.js";
 import { botThreadPreviews } from "./bot-previews.js";
+
+/** The roster opens Home, but its activity and unread dot include the viewer's active topics. */
+async function rosterActivity(prisma: PrismaClient, bots: { id: string }[], userId: string) {
+  const ids = bots.map((b) => b.id);
+  if (!ids.length) return new Map<string, { id: string; unread: boolean }>();
+  const rows = await prisma.$queryRaw<Array<{ botId: string; id: string; unread: boolean }>>`
+    SELECT DISTINCT ON (t."botId") t."botId",t.id,
+      bool_or(coalesce(r.unread,false)) OVER(PARTITION BY t."botId") unread
+    FROM public.threads t JOIN public.bots b ON b.id=t."botId" AND b."spaceId"=t."spaceId"
+    LEFT JOIN public.thread_reads r ON r."threadId"=t.id AND r."userId"=${userId}
+    LEFT JOIN LATERAL (
+      SELECT "createdAt",seq FROM public.messages WHERE "threadId"=t.id ORDER BY seq DESC LIMIT 1
+    ) m ON true
+    WHERE t."botId"=ANY(${ids}::text[]) AND t."archivedAt" IS NULL
+      AND (t."isHome" OR t."userId"=${userId}) AND t."groupId" IS NULL
+      AND t."helperBotId" IS NULL AND t."externalConversationId" IS NULL
+    ORDER BY t."botId",m."createdAt" DESC NULLS LAST,m.seq DESC,t."isHome" DESC,t.id`;
+  return new Map(rows.map((row) => [row.botId, row]));
+}
 
 function isBotCreateConflict(error: unknown, clientId?: string): boolean {
   if (!isUniqueViolation(error)) return false;
@@ -210,13 +230,20 @@ export function createRepos(
         sectionId: true,
         updatedAt: true,
         parentBotId: true,
-        thread: { select: { id: true, reads: readStateFor(userId) } },
+        ...homeThreadSelect({ id: true, reads: readStateFor(userId) }),
         runs: activeRunSelection,
       },
       orderBy: [{ pinned: "desc" }, { position: "asc" }, { createdAt: "asc" }],
     });
-    const bots = await withNewestThreadMessages(prisma, await withLatestBotRuns(prisma, rows), 1);
-    return bots.map((bot) => {
+    const activity = await rosterActivity(prisma, rows, userId);
+    const bots = await withLatestBotRuns(prisma, rows.map(withHomeThread));
+    const newest = await withNewestThreadMessages(
+      prisma,
+      bots.map((b) => ({ thread: activity.get(b.id) ?? b.thread })),
+      1,
+    );
+    return bots.map((bot, index) => {
+      const message = newest[index]?.thread?.messages[0];
       if (!bot.thread) throw new IsolationError("Bot is missing its thread");
       const activeRun = primaryActiveRun(bot.runs);
       return {
@@ -229,14 +256,14 @@ export function createRepos(
         notifyOnFinish: bot.notifyOnFinish,
         pinned: bot.pinned,
         sectionId: bot.sectionId,
-        unread: unreadFor(bot.thread),
+        unread: activity.get(bot.id)?.unread ?? unreadFor(bot.thread),
         snoozedUntil: snoozedUntilFor(bot.thread),
         parentBotId: bot.parentBotId,
-        preview: previewFromBlocks(bot.thread.messages[0]?.blocks),
+        preview: previewFromBlocks(message?.blocks),
         status: activeRun?.status ?? "idle",
         threadStatus: threadRunStatus(bot.runs, bot.thread.id),
         runErrorId: rosterRunErrorId(bot.thread.runs[0], activeRun),
-        updatedAt: rosterUpdatedAt(bot.thread.messages[0], bot.updatedAt).toISOString(),
+        updatedAt: rosterUpdatedAt(message, bot.updatedAt).toISOString(),
       };
     });
   }
@@ -247,20 +274,25 @@ export function createRepos(
   ): Promise<Bot[]> {
     const bots = await withLatestBotRuns(
       prisma,
-      await prisma.bot.findMany({
-        where: {
-          id: options.botId,
-          spaceId: actor.spaceId,
-          archivedAt: options.archived ? { not: null } : null,
-        },
-        omit: { instructionHistory: options.botId === undefined },
-        include: {
-          thread: { include: { reads: readStateFor(actor.userId) } },
-          runs: activeRunSelection,
-          computer: { select: { scope: true } },
-        },
-        orderBy: [{ pinned: "desc" }, { position: "asc" }, { createdAt: "asc" }],
-      }),
+      (
+        await prisma.bot.findMany({
+          where: {
+            id: options.botId,
+            spaceId: actor.spaceId,
+            archivedAt: options.archived ? { not: null } : null,
+          },
+          omit: { instructionHistory: options.botId === undefined },
+          include: {
+            threads: {
+              ...homeThreadInclude.threads,
+              include: { reads: readStateFor(actor.userId) },
+            },
+            runs: activeRunSelection,
+            computer: { select: { scope: true } },
+          },
+          orderBy: [{ pinned: "desc" }, { position: "asc" }, { createdAt: "asc" }],
+        })
+      ).map(withHomeThread),
     );
     const threadIds = bots.flatMap((bot) => (bot.thread ? [bot.thread.id] : []));
     const callMessages =
@@ -285,20 +317,27 @@ export function createRepos(
           })
         : [];
     const callsByThread = new Map(callMessages.map((message) => [message.threadId, message]));
-    const { previews, newestAt } = await botThreadPreviews(prisma, threadIds);
+    const activity = await rosterActivity(prisma, bots, actor.userId);
+    const { previews, newestAt } = await botThreadPreviews(
+      prisma,
+      bots.flatMap((b) => activity.get(b.id)?.id ?? b.thread?.id ?? []),
+    );
     return bots.map((bot) => {
       const threadId = bot.thread?.id;
+      const latest = activity.get(bot.id);
+      const previewId = latest?.id ?? threadId;
       const activeRun = primaryActiveRun(bot.runs);
       const mapped = mapBot(
         bot,
-        (threadId && previews.get(threadId)) || "",
+        (previewId && previews.get(previewId)) || "",
         activeRun?.status ?? "idle",
         rosterRunErrorId(bot.thread?.runs[0], activeRun),
-        (threadId && newestAt.get(threadId)) || bot.updatedAt,
+        (previewId && newestAt.get(previewId)) || bot.updatedAt,
         ringingCall(threadId && callsByThread.has(threadId) ? [callsByThread.get(threadId)!] : []),
       );
       return {
         ...mapped,
+        unread: latest?.unread ?? mapped.unread,
         threadStatus: threadRunStatus(bot.runs, mapped.threadId),
         ...(options.botId !== undefined && botHistory(bot)),
       };
@@ -446,10 +485,10 @@ export function createRepos(
           spaceId: actor.spaceId,
           ...(options.includeArchived ? {} : { archivedAt: null }),
         },
-        include: { thread: true, computer: true },
+        include: { ...homeThreadInclude, computer: true },
       });
       if (!bot) throw new IsolationError();
-      return bot;
+      return withHomeThread(bot);
     },
 
     async createBot(
@@ -601,6 +640,7 @@ export function createRepos(
             data: {
               spaceId: actor.spaceId,
               botId: created.id,
+              isHome: true,
               userId: actor.userId,
             },
           });
@@ -631,7 +671,13 @@ export function createRepos(
           await input.seed?.(tx, created.id);
           return tx.bot.findFirstOrThrow({
             where: { id: created.id },
-            include: { thread: { include: { reads: readStateFor(actor.userId) } }, computer: true },
+            include: {
+              threads: {
+                ...homeThreadInclude.threads,
+                include: { reads: readStateFor(actor.userId) },
+              },
+              computer: true,
+            },
           });
         });
 
@@ -644,7 +690,13 @@ export function createRepos(
               spawnKey,
             },
           },
-          include: { thread: { include: { reads: readStateFor(actor.userId) } }, computer: true },
+          include: {
+            threads: {
+              ...homeThreadInclude.threads,
+              include: { reads: readStateFor(actor.userId) },
+            },
+            computer: true,
+          },
         });
       };
 
@@ -678,7 +730,7 @@ export function createRepos(
           }
         }
       }
-      return { ...mapBot(bot), ...botHistory(bot) };
+      return { ...mapBot(withHomeThread(bot)), ...botHistory(bot) };
     },
 
     async reorderBots(actor: Actor, botIds: string[]): Promise<void> {
@@ -762,13 +814,16 @@ export function createRepos(
             return tx.bot.findFirstOrThrow({
               where: { id: botId },
               include: {
-                thread: { include: { reads: readStateFor(actor.userId) } },
+                threads: {
+                  ...homeThreadInclude.threads,
+                  include: { reads: readStateFor(actor.userId) },
+                },
                 computer: true,
               },
             });
           }),
         );
-        return { ...mapBot(updated), ...botHistory(updated) };
+        return { ...mapBot(withHomeThread(updated)), ...botHistory(updated) };
       }
       if (!bot.computer) throw new IsolationError();
       const kind = bot.computer.kind;
@@ -797,11 +852,17 @@ export function createRepos(
           return tx.bot.update({
             where: { id: botId },
             data: { computerId: computer.id },
-            include: { thread: { include: { reads: readStateFor(actor.userId) } }, computer: true },
+            include: {
+              threads: {
+                ...homeThreadInclude.threads,
+                include: { reads: readStateFor(actor.userId) },
+              },
+              computer: true,
+            },
           });
         }),
       );
-      return { ...mapBot(updated), ...botHistory(updated) };
+      return { ...mapBot(withHomeThread(updated)), ...botHistory(updated) };
     },
   };
 }

@@ -308,7 +308,7 @@ export async function studio(tx: Tx, org: string, session: Session, op: z.infer<
                   fleetManagement: false,
                   crossSpaceCommunication: false,
                   dailyCheckIns: false,
-                  thread: { create: base },
+                  threads: { create: { ...base, isHome: true } },
                 },
                 select: { id: true },
               })

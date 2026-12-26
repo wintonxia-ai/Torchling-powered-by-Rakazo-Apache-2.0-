@@ -3,6 +3,7 @@ import type { Pool, PoolClient, PrismaClient } from "@rakazo/db";
 import {
   appendEventInTransaction,
   createThreadMessageInTransaction,
+  ensureHomeThread,
   recordAuditEvent,
   runAsTenant,
 } from "@rakazo/db";
@@ -103,7 +104,7 @@ async function resolveAuthorizedInternalBot(
       FROM public.bots b
       JOIN public.spaces s ON s.id = b."spaceId" AND s."organizationId" = $1
       LEFT JOIN public.threads t
-        ON t."botId" = b.id AND t."spaceId" = b."spaceId"
+        ON t."botId"=b.id AND t."isHome"=true AND t."spaceId" = b."spaceId"
         AND t."groupId" IS NULL AND t."externalConversationId" IS NULL
       LEFT JOIN torchling_governance.a_bot_torchlink_bindings l
         ON l.org_id = $1 AND l.space_id = b."spaceId" AND l.host_bot_id = b.id
@@ -132,15 +133,10 @@ function defaultDeliverInternalThread(prisma: PrismaClient): DeliverInternalThre
       prisma.$transaction(async (tx) => {
         let threadId = bot.threadId;
         if (!threadId) {
-          const thread = await tx.thread.upsert({
-            where: { botId: bot.id },
-            update: {},
-            create: {
-              spaceId: scope.spaceId,
-              botId: bot.id,
-              userId: scope.userId,
-            },
-            select: { id: true, spaceId: true },
+          const thread = await ensureHomeThread(tx, {
+            spaceId: scope.spaceId,
+            botId: bot.id,
+            userId: scope.userId,
           });
           if (thread.spaceId !== scope.spaceId) {
             throw new Error("CROSS_SPACE_THREAD_MISMATCH");

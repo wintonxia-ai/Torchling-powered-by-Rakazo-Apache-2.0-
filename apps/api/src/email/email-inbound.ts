@@ -10,6 +10,8 @@ import type { EmailAttachment, ThreadEvents } from "@rakazo/db";
 import {
   appendEventInTransaction,
   createThreadMessageInTransaction,
+  homeThreadOf,
+  homeThreadSelect,
   isUniqueViolation,
   SpaceDeletionInProgressError,
   spacePaused,
@@ -90,14 +92,15 @@ export async function receiveBotEmail(deps: EmailInboundDeps, recipient: string,
           spaceId: true,
           userId: true,
           archivedAt: true,
-          thread: { select: { id: true } },
+          ...homeThreadSelect({ id: true }),
           space: { select: { pausedAt: true } },
         },
       },
     },
   });
   const bot = claimed?.bot;
-  if (!bot || bot.archivedAt || !bot.thread) return ignored("no such bot");
+  const thread = homeThreadOf(bot);
+  if (!bot || !thread || bot.archivedAt) return ignored("no such bot");
   dropped.botId = bot.id;
   if (bot.space.pausedAt) return paused();
   // A routine takes the owner's address as given: it starts only that owner's own bot, and servers
@@ -206,7 +209,7 @@ export async function receiveBotEmail(deps: EmailInboundDeps, recipient: string,
     if (!email.authenticated && sender === ownerEmail && addressed) {
       await noteUnverifiedOwnerMail(
         deps,
-        { id: bot.id, spaceId: bot.spaceId, threadId: bot.thread.id },
+        { id: bot.id, spaceId: bot.spaceId, threadId: thread.id },
         target,
       );
     }
@@ -247,7 +250,7 @@ export async function receiveBotEmail(deps: EmailInboundDeps, recipient: string,
 
   return deliverWebhookEvent(
     deps,
-    { bot: { id: bot.id, spaceId: bot.spaceId, userId: bot.userId }, threadId: bot.thread.id },
+    { bot: { id: bot.id, spaceId: bot.spaceId, userId: bot.userId }, threadId: thread.id },
     {
       prompt,
       attachmentBlocks: artifacts.map(({ id, name, mimeType, size }) => ({

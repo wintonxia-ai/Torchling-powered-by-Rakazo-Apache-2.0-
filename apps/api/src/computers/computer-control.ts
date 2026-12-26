@@ -30,7 +30,9 @@ import {
   managedDesktop,
   recordComputerRunEnd,
   resolveManagedDesktopComputer,
+  runAsSystem,
   spaceIsShared,
+  takeoverThreadIds,
 } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import type { RouterDeps } from "../router.js";
@@ -483,15 +485,20 @@ export async function takeComputerControl(
     });
     throw error;
   }
-  if (bot.thread) {
-    await deps.events.append({
-      spaceId: actor.spaceId,
-      threadId: bot.thread.id,
-      botId: bot.id,
-      type: "computer.takeover.granted",
-      payload: { leaseId },
-    });
-  }
+  await runAsSystem(
+    "notify all waiting chats after granting a verified computer lease",
+    async () => {
+      for (const threadId of await takeoverThreadIds(deps.prisma, actor.spaceId, bot.id)) {
+        await deps.events.append({
+          spaceId: actor.spaceId,
+          threadId,
+          botId: bot.id,
+          type: "computer.takeover.granted",
+          payload: { leaseId },
+        });
+      }
+    },
+  );
   scheduleComputerSleep(deps.jobs, computerId);
   return { leaseId, expiresAt: expiresAt.toISOString() };
 }

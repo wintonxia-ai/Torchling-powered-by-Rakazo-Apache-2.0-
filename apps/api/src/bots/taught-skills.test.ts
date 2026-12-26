@@ -33,7 +33,7 @@ it("refuses a skill test run on an archived bot without creating a task or run",
     bot: {
       findUnique: vi.fn(async () => ({
         id: "bot-1",
-        thread: { id: "thread-1" },
+        threads: [{ id: "thread-1", isHome: true }],
         archivedAt: new Date(),
       })),
     },
@@ -58,7 +58,7 @@ it("refuses to start a teaching session on an archived bot before touching its c
       findFirst: vi.fn(async () => ({
         id: "bot-1",
         spaceId: "space-1",
-        thread: { id: "thread-1" },
+        threads: [{ id: "thread-1", isHome: true }],
         computer: { id: "computer-1" },
         archivedAt: new Date(),
       })),
@@ -84,7 +84,9 @@ it("starts a skill test run even when waking it fails", async () => {
         playbook: null,
       })),
     },
-    bot: { findUnique: vi.fn(async () => ({ id: "bot-1", thread: { id: "thread-1" } })) },
+    bot: {
+      findUnique: vi.fn(async () => ({ id: "bot-1", threads: [{ id: "thread-1", isHome: true }] })),
+    },
     task: { create: vi.fn(async () => ({ id: "task-1" })) },
     run: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {

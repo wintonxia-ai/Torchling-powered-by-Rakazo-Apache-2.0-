@@ -34,6 +34,8 @@ import { organicAvatarFamily, STOPPED_HELPER_RESULT } from "@rakazo/core";
 import {
   createRepos,
   createSpaceForMember,
+  homeThreadOf,
+  homeThreadSelect,
   InvalidSpaceNameError,
   Prisma,
   parseComputerMode,
@@ -639,16 +641,25 @@ class AccountImporter implements ArchiveSink {
         return;
       }
       case "thread": {
-        if (record.helperBotId) {
-          // A helper's thread is one of many per bot, so it gets a new row rather than the bot's.
-          const helperBotId = space.bots.get(record.helperBotId)?.id;
-          if (!helperBotId) throw missingRecord();
+        if (record.helperBotId || record.isHome === false) {
+          const topic = record.isHome === false;
+          if (record.groupId || (topic ? !record.botId || record.helperBotId : record.botId))
+            throw unreadable();
+          const id = space.bots.get((topic ? record.botId : record.helperBotId)!)?.id;
+          if (!id) throw missingRecord();
           if (space.ids.has(record.id)) throw unreadable();
           const thread = await prisma.thread.create({
             data: {
               spaceId,
               userId,
-              helperBotId,
+              ...(topic
+                ? {
+                    botId: id,
+                    isHome: false,
+                    title: record.title ?? null,
+                    archivedAt: record.archivedAt ? new Date(record.archivedAt) : null,
+                  }
+                : { helperBotId: id }),
               historyCompactedUpToSeq: record.historyCompactedUpToSeq,
               historyCompactionSummary: record.historyCompactionSummary,
               createdAt: new Date(record.createdAt),
@@ -928,13 +939,14 @@ class AccountImporter implements ArchiveSink {
         });
       },
     });
-    const { computer, thread } = await this.deps.prisma.bot.findUniqueOrThrow({
+    const { computer, threads } = await this.deps.prisma.bot.findUniqueOrThrow({
       where: { id: bot.id },
       select: {
         computer: { select: { homeKey: true, scope: true } },
-        thread: { select: { id: true } },
+        ...homeThreadSelect({ id: true }),
       },
     });
+    const thread = homeThreadOf({ threads });
     if (!computer || !thread) throw new Error("Imported bot is missing its computer or thread");
     space.ids.set(record.id, bot.id);
     space.bots.set(record.id, {
