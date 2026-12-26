@@ -118,7 +118,9 @@ export function listInboxGroups(signal?: AbortSignal): Promise<InboxList> {
 }
 
 export function candidates(spaceId: string) {
-  return request<Pick<Options, "humans" | "bots">>("/candidates", undefined, spaceId);
+  return request<
+    Pick<Options, "humans" | "bots"> & { spaceKind: "shared" | "project"; mainBotId?: string }
+  >("/candidates", undefined, spaceId);
 }
 export function setBotsPaused(id: string, paused: boolean) {
   return request<{ paused: boolean }>(`/${enc(id)}/pause`, {

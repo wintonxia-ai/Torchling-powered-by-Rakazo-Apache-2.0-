@@ -28,7 +28,7 @@ import { debugSignal, useDebugAccess } from "../stage-a/schedule/debug-session";
 import { retryDirectory, sameSession, verificationTimeout } from "./access-retry";
 import { createArtifactActivity } from "./artifact-activity";
 import type { Directory } from "./directory";
-import { workingSpaces } from "./directory";
+import { overviewSpaces, workingSpaces } from "./directory";
 import { EnterpriseAccess } from "./enterprise-access";
 import { botLabels } from "./file-spaces/labels";
 import {
@@ -171,6 +171,18 @@ function stillVerified(
     previous.spaceId === spaceId &&
     (previous.directory === data ||
       (!lostAccess(previous.directory, data) && !lostAccess(data, previous.directory)))
+  );
+}
+
+// The list already authorizes its cross-space read server-side. Do not block
+// a fresh navigation on a remembered single-space bootstrap. Details and
+// explicitly bound work links keep their existing identity checks.
+function isTaskOverview(route: string, params: URLSearchParams) {
+  return (
+    route === "tasks/goals" ||
+    route === "tasks/meetings" ||
+    ((route === "tasks" || route === "tasks/list") &&
+      !["work", "workId", "quick", "spaceId", "space"].some((key) => params.get(key)))
   );
 }
 
@@ -339,6 +351,7 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
             s.kind === "project",
         )
       : undefined;
+  const aggregate = isTaskOverview(route, params);
   const choices = messageSpaces
     ? legacyAiOrgGroup
       ? [
@@ -349,7 +362,9 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
         ]
       : messageSpaces
     : data
-      ? workingSpaces(data)
+      ? aggregate
+        ? overviewSpaces(data)
+        : workingSpaces(data)
       : [];
   if (route === "mail" && data) {
     const shared = data.spaces.find((s) => s.kind === "shared" && s.id === params.get("spaceId"));
@@ -369,7 +384,10 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
   const defaultSpace = messageSpaces
     ? (messageSpaces.find((s) => s.kind === "shared") ?? messageSpaces[0])?.id
     : home;
-  const requested = target ?? selected ?? defaultSpace;
+  const requested =
+    aggregate && !choices.some((space) => space.id === selected)
+      ? (choices.find((s) => s.kind === "private")?.id ?? choices[0]?.id)
+      : (target ?? selected ?? defaultSpace);
   const activeSpaceId =
     choices.find(
       (s) =>
@@ -503,7 +521,8 @@ export function ActiveSpace({ children }: { children: ReactNode }) {
   const narrow = route === "manage/debug" && debugView && !data.admin;
   const settings = route.startsWith("settings/");
   const local = settings || narrow || route === "workbench" || route === "tasks/workflows";
-  const explicitScope = route === "capability/harness" || route === "mail";
+  const aggregate = isTaskOverview(route, params);
+  const explicitScope = route === "capability/harness" || route === "mail" || aggregate;
   const [bound, bind] = useState<string | null>();
   const [retryState, setRetryState] = useState<{ spaceId: string | null; count: number }>({
     spaceId: null,
@@ -551,7 +570,8 @@ export function ActiveSpace({ children }: { children: ReactNode }) {
       discardPrimedBootstrap(prime);
     };
   }, [activeSpaceId, data, verified, revision, local, explicitScope, sharedGroup]);
-  if (sharedGroup) return <SpaceRpcProvider spaceId={null}>{children}</SpaceRpcProvider>;
+  if (sharedGroup || (aggregate && !activeSpaceId))
+    return <SpaceRpcProvider spaceId={null}>{children}</SpaceRpcProvider>;
   if (settings || (local && (narrow || activeSpaceId || route === "workbench" || data.admin)))
     return <SpaceRpcProvider spaceId={undefined}>{children}</SpaceRpcProvider>;
   // Private links have already been normalized. An explicit missing space

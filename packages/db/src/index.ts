@@ -125,4 +125,5 @@ export {
 export * from "./threads/thread-takeover.js";
 export * from "./threads/tool-questions.js";
 export * from "./threads/unread-inbox-chats.js";
+export * from "./torchling/service-topics.js";
 export * from "./torchling/torchlink-outbox.js";

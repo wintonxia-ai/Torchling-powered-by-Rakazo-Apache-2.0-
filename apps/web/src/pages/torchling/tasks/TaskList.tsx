@@ -543,21 +543,6 @@ export function OverviewRow({
     >
       <span className="grid min-w-0 gap-2">
         <span className="flex flex-wrap items-center gap-2">
-          {personal && (
-            <Checkbox
-              className="relative z-10"
-              checked={done}
-              disabled={toggle.pending}
-              aria-label={
-                done
-                  ? `重开任务：${previewText(item.title)}`
-                  : `完成任务：${previewText(item.title)}`
-              }
-              onCheckedChange={() => {
-                if (!toggle.pending) toggle.run();
-              }}
-            />
-          )}
           <WorkCodes work={item} />
           {pending && (
             <Button
@@ -580,14 +565,31 @@ export function OverviewRow({
             <span>所属任务 {item.parentRef.taskNo}</span>
           )}
         </span>
-        <button
-          type="button"
-          ref={focus ? focusTask : undefined}
-          onClick={onOpen}
-          className="text-start text-body font-medium after:absolute after:inset-0 after:rounded-xl focus-visible:after:outline-2 focus-visible:after:outline-ring"
-        >
-          {previewText(item.title)}
-        </button>
+        <span className="flex items-start gap-2.5">
+          {personal && (
+            <Checkbox
+              className="relative z-10 mt-0.5 shrink-0"
+              checked={done}
+              disabled={toggle.pending}
+              aria-label={
+                done
+                  ? `重开任务：${previewText(item.title)}`
+                  : `完成任务：${previewText(item.title)}`
+              }
+              onCheckedChange={() => {
+                if (!toggle.pending) toggle.run();
+              }}
+            />
+          )}
+          <button
+            type="button"
+            ref={focus ? focusTask : undefined}
+            onClick={onOpen}
+            className="min-w-0 break-words text-start text-body font-medium after:absolute after:inset-0 after:rounded-xl focus-visible:after:outline-2 focus-visible:after:outline-ring"
+          >
+            {previewText(item.title)}
+          </button>
+        </span>
         {live.statusNote ? (
           <span className="flex items-center gap-1 text-muted-foreground">
             {live.followupRoutineId ? <Clock className="size-3.5 shrink-0" aria-hidden /> : null}

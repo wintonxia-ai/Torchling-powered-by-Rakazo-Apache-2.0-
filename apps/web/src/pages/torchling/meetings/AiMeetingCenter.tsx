@@ -1,12 +1,9 @@
-import { deadlineSignal, readBoundedJsonResponse } from "@rakazo/core";
 import { Button, SectionHeading, toast } from "@rakazo/ui-web";
-import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, FolderOpen, List, MessagesSquare } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { ConfirmIdentityDialog } from "../../../components/account/ConfirmIdentityDialog";
-import { recheckSessionOnUnauthorized } from "../../../lib/query/rpc";
-import { navigationKey, reportNavigationStatus } from "../../../shell-v3/navigation-cache";
+import { overviewSpaces } from "../../../shell-v3/directory";
 import { useWorkspaceOptional } from "../../../shell-v3/workspace-context";
 import {
   HistoryLiveMeetingsTab,
@@ -19,7 +16,7 @@ import { TasksModuleShell, tasksModuleChip } from "../tasks/TasksModuleShell";
 import { convertDecisionToQuickWork } from "../tasks/wave5/work-overview-api";
 import { AiMeetingRoom } from "./AiMeetingRoom";
 import type { Decision, Detail, Listing, Meeting, Scope } from "./client";
-import { center, status, titles, useMeetings } from "./client";
+import { center, status, titles, useMeetingListing, useMeetings } from "./client";
 import { MeetingPreFlightCard } from "./MeetingPreFlightCard";
 
 function Ledger({
@@ -187,105 +184,38 @@ export function AiMeetingCenter(scope: Scope) {
   const tab = params.get("tab") ?? "review";
   const ledger = tab === "decisions";
   const liveHistory = tab === "live";
-  const selectedSpaces = params.getAll("scope");
+  const directory = workspace
+    ? overviewSpaces(workspace.data)
+    : [{ id: scope.space, name: "当前空间" }];
+  const selection = params
+    .getAll("scope")
+    .filter((id) => directory.some((space) => space.id === id));
   const view = params.get("layout") === "spaces" ? "spaces" : "list";
   const stat = params.get("stat") ?? "all";
   const filters = new URLSearchParams(params);
   for (const key of [...filters.keys()])
-    if (!["q", "spaceId", "templateKind", "cursor", "view"].includes(key)) filters.delete(key);
-  filters.set("spaceId", scope.space);
-  const q = useMeetings<Listing>(scope, `?${filters}`);
-  const spaces = workspace?.data.spaces ?? [{ id: scope.space, name: "当前空间" }];
-  const cross = useQuery({
-    queryKey: [
-      "torchling",
-      "ai-meetings-overview",
-      scope.uid,
-      navigationKey(scope.uid, scope.space),
-      selectedSpaces.join(","),
-      params.get("q") ?? "",
-    ],
-    enabled: !!workspace && !id,
-    gcTime: 0,
-    retry: false,
-    queryFn: async ({ signal }) => {
-      const targets = selectedSpaces.length
-        ? spaces.filter((space) => selectedSpaces.includes(space.id))
-        : spaces;
-      const pages = await Promise.all(
-        targets.map(async (space) => {
-          try {
-            const limit = deadlineSignal(20000, signal);
-            const response = await fetch(
-              `/api/v1/torchling/ai-meetings?${new URLSearchParams({
-                spaceId: space.id,
-                ...(params.get("q") ? { q: params.get("q") ?? "" } : {}),
-              })}`,
-              {
-                signal: limit,
-                headers: { "x-rakazo-space-id": space.id },
-                cache: "no-store",
-                credentials: "same-origin",
-                mode: "same-origin",
-                redirect: "error",
-              },
-            );
-            if (response.status === 401) {
-              recheckSessionOnUnauthorized(401);
-              reportNavigationStatus(401);
-              throw Object.assign(Error("登录已过期，请重新登录。"), { status: 401 });
-            }
-            if (response.status === 403) {
-              reportNavigationStatus(403);
-              throw Object.assign(Error("无法读取或提交会议，请核对权限和内容"), { status: 403 });
-            }
-            const listing = await readBoundedJsonResponse<Listing & { ok?: boolean }>(
-              response,
-              4 * 1024 * 1024,
-              limit,
-            );
-            if (!response.ok || listing.ok === false) return null;
-            return { space, listing };
-          } catch (error) {
-            if (
-              error instanceof Error &&
-              ("status" in error || /登录已过期|核对权限/.test(error.message))
-            )
-              throw error;
-            return null;
-          }
-        }),
-      );
-      const items = pages.flatMap((page) =>
-        page
-          ? page.listing.items.map((item) => ({
-              ...item,
-              spaceName: page.space.name,
-            }))
-          : [],
-      );
-      return {
-        items,
-        counts: {
-          runningMeetings: items.filter((item) => item.status === "running").length,
-          pendingMeMeetings: pages.reduce(
-            (sum, page) => sum + (page?.listing.counts.pendingMeMeetings ?? 0),
-            0,
-          ),
-          pendingMyDecisions: pages.reduce(
-            (sum, page) => sum + (page?.listing.counts.pendingMyDecisions ?? 0),
-            0,
-          ),
-        },
-        degraded: pages.some((page) => !page),
-      };
-    },
-  });
+    if (!["q", "templateKind", "cursor", "view"].includes(key)) filters.delete(key);
+  if (workspace) {
+    for (const id of selection) filters.append("spaceId", id);
+  } else filters.set("spaceId", scope.space);
+  const q = useMeetingListing<Listing & { visibleSpaces?: { id: string }[] }>(
+    scope,
+    filters,
+    workspace ? directory.map((space) => space.id) : undefined,
+    !id && !liveHistory && !!directory.length,
+  );
+  const listing = q.isError ? undefined : q.data;
+  const spaces = directory.filter(
+    (space) => !listing?.visibleSpaces || listing.visibleSpaces.some((s) => s.id === space.id),
+  );
+  const selectedSpaces = selection.filter((id) => spaces.some((space) => space.id === id));
   useLayoutEffect(() => {
     if (!id && scroll.current) scroll.current.scrollTop = offset.current;
   }, [id]);
   if (id) {
     const roomSpace = params.get("spaceId") || scope.space;
+    if (!directory.some((space) => space.id === roomSpace))
+      return <Link to={center}>返回会议列表</Link>;
     return (
       <Room key={id} id={id} scope={{ uid: scope.uid, space: roomSpace }} back={center + query} />
     );
@@ -298,9 +228,11 @@ export function AiMeetingCenter(scope: Scope) {
     offset.current = 0;
     set(next, { replace: true });
   }
-  const listing = workspace ? (cross.isError ? undefined : cross.data) : q.data;
   const counts = listing?.counts;
-  const sourceItems = listing?.items ?? [];
+  const sourceItems = (listing?.items ?? []).map((item) => ({
+    ...item,
+    spaceName: spaces.find((space) => space.id === item.space_id)?.name,
+  }));
   const items = sourceItems.filter((meeting) => {
     if (ledger && !meeting.decisions.length) return false;
     if (stat === "running") return meeting.status === "running";
@@ -310,9 +242,12 @@ export function AiMeetingCenter(scope: Scope) {
       return meeting.decisions.some((decision) => decision.status === "pending_approval");
     return true;
   });
-  const loading = workspace ? cross.isPending : q.isPending;
-  const failed = workspace ? cross.isError : q.isError;
-  const launchSpace = selectedSpaces.length === 1 ? selectedSpaces[0] : scope.space;
+  const loading = !liveHistory && q.isPending && !!directory.length;
+  const failed = q.isError || !directory.length;
+  const launchSpace =
+    selectedSpaces.length === 1
+      ? selectedSpaces[0]
+      : (spaces.find((s) => s.id === scope.space)?.id ?? spaces[0]?.id);
   const historySpaceIds = selectedSpaces.length ? selectedSpaces : spaces.map((space) => space.id);
   return (
     <main
@@ -324,7 +259,9 @@ export function AiMeetingCenter(scope: Scope) {
         scopeLabel={selectedSpaces.length ? `已选 ${selectedSpaces.length} 个空间` : "全部可见空间"}
         count={loading ? undefined : items.length}
         unit="项"
-        primary={<LaunchRoundtable scope={{ uid: scope.uid, space: launchSpace ?? scope.space }} />}
+        primary={
+          launchSpace ? <LaunchRoundtable scope={{ uid: scope.uid, space: launchSpace }} /> : null
+        }
         statsLabel="决议状态概览"
         stats={[
           {
@@ -437,7 +374,6 @@ export function AiMeetingCenter(scope: Scope) {
                   scope={scope}
                   refresh={() => {
                     void q.refetch();
-                    void cross.refetch();
                   }}
                   onOpen={() => {
                     offset.current = scroll.current?.scrollTop ?? 0;
@@ -454,7 +390,6 @@ export function AiMeetingCenter(scope: Scope) {
             scope={scope}
             refresh={() => {
               void q.refetch();
-              void cross.refetch();
             }}
             onOpen={() => {
               offset.current = scroll.current?.scrollTop ?? 0;

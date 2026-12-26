@@ -1,6 +1,12 @@
 import type { Actor } from "@rakazo/contracts";
 import type { Pool } from "@rakazo/db";
-import { companyWorkspaceOrg, projectChatAccessSql } from "@rakazo/db";
+import {
+  companyWorkspaceOrg,
+  projectChatAccessSql,
+  serviceNonce,
+  serviceTopic,
+  serviceTopicSql,
+} from "@rakazo/db";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { requestBodyLimit } from "../http/request-body-limit.js";
@@ -25,7 +31,7 @@ export const reviewBotScope = `EXISTS (SELECT FROM torchling_governance.bot_dm d
  WHERE dm.org=c.org AND dm.bot=c.bot AND torchling_governance.gov_review_scope(c.org,u.id,dm.id))`;
 const auditFlags = { reviewer: true, canSend: false, readOnly: true } as const;
 const send = z.strictObject({
-  nonce: z.uuid(),
+  nonce: z.uuid().refine((value) => value[14] !== "8"),
   regenerate: z
     .string()
     .regex(/^[1-9][0-9]{0,17}$/)
@@ -58,6 +64,7 @@ async function messages(
   before?: string,
   cutoff?: string | null,
   joined?: string | null,
+  threadId?: string,
 ) {
   if (!conversation) return [];
   return (
@@ -67,9 +74,9 @@ async function messages(
        (SELECT left(CASE WHEN t.reply_answer THEN q.answer ELSE q.prompt END,120)
           FROM torchling_governance.bot_dm_turn q WHERE q.conversation=t.conversation AND q.seq=t.reply_to AND ($3::timestamptz IS NULL OR (q.created_at<$3 AND q.created_at>=$4)) AND NOT torchling_governance.workbench_hidden('service',q.conversation::text,q.seq::text)) AS quote
        FROM torchling_governance.bot_dm_turn t
-       WHERE conversation=$1 AND ($3::timestamptz IS NULL OR (created_at<$3 AND created_at>=$4)) AND NOT torchling_governance.workbench_hidden('service',conversation::text,seq::text) AND ($2::bigint IS NULL OR seq<$2)
+       WHERE conversation=$1 AND ($3::timestamptz IS NULL OR (created_at<$3 AND created_at>=$4)) AND NOT torchling_governance.workbench_hidden('service',conversation::text,seq::text) AND ($2::bigint IS NULL OR seq<$2) AND ($5::text IS NULL OR ${serviceTopicSql}=$5)
        ORDER BY seq DESC LIMIT 60`,
-      [conversation, before ?? null, cutoff ?? null, joined ?? null],
+      [conversation, before ?? null, cutoff ?? null, joined ?? null, threadId ?? null],
     )
   ).rows.reverse();
 }
@@ -139,6 +146,13 @@ export function mountCompanyPrivateChat(
                 throw error;
               })
             : null;
+        const threadId = action === "mine" ? c.req.query("threadId") : undefined;
+        if (
+          threadId !== undefined &&
+          (c.req.queries("threadId")?.length !== 1 ||
+            (threadId !== "home" && !serviceTopic.test(threadId)))
+        )
+          return c.json({ error: "话题无效" }, 400);
         const before = c.req.query("before");
         if (before && !/^[1-9][0-9]{0,17}$/.test(before)) return c.json({ error: "页码无效" }, 400);
         const publicAccess = `SELECT s.id AS space,b.name,b.description,b.color,b."avatarSet",b."archivedAt" AS archived,g.responsibilities,g.collaboration,g.example,coalesce(g.revision,0) AS revision,
@@ -448,13 +462,14 @@ export function mountCompanyPrivateChat(
                 [org, bot, uid],
               )
             ).rows[0].id;
+            const nonce = serviceNonce(data.data.nonce, threadId);
             const reply = data.data.reply;
             if (data.data.regenerate) {
               const original = await tx.query(
-                `SELECT 1 FROM torchling_governance.bot_dm_turn
-               WHERE conversation=$1 AND seq=$2 AND prompt=$3 AND state='failed'
+                `SELECT 1 FROM torchling_governance.bot_dm_turn t
+               WHERE conversation=$1 AND seq=$2 AND prompt=$3 AND state='failed' AND ${serviceTopicSql}=$4
                AND NOT torchling_governance.workbench_hidden('service',conversation::text,seq::text)`,
-                [convo, data.data.regenerate, data.data.text],
+                [convo, data.data.regenerate, data.data.text, threadId ?? "home"],
               );
               if (!original.rowCount || reply) return await refuse();
             }
@@ -462,8 +477,8 @@ export function mountCompanyPrivateChat(
               reply &&
               !(
                 await tx.query(
-                  "SELECT 1 FROM torchling_governance.bot_dm_turn WHERE conversation=$1 AND seq=$2 AND NOT torchling_governance.workbench_hidden('service',conversation::text,seq::text) AND (NOT $3 OR (state='done' AND answer IS NOT NULL))",
-                  [convo, reply.id, reply.answer],
+                  `SELECT 1 FROM torchling_governance.bot_dm_turn t WHERE conversation=$1 AND seq=$2 AND ${serviceTopicSql}=$4 AND NOT torchling_governance.workbench_hidden('service',conversation::text,seq::text) AND (NOT $3 OR (state='done' AND answer IS NOT NULL))`,
+                  [convo, reply.id, reply.answer, threadId ?? "home"],
                 )
               ).rowCount
             ) {
@@ -473,12 +488,12 @@ export function mountCompanyPrivateChat(
             // Public service and shared project Bots always use administrator-configured model routing, never per-user chat_reply_choice overrides.
             await tx.query(
               "INSERT INTO torchling_governance.bot_dm_turn(conversation,nonce,prompt,reply_to,reply_answer,model_connection) VALUES($1,$2,$3,$4,$5,NULL) ON CONFLICT(conversation,nonce) DO NOTHING",
-              [convo, data.data.nonce, data.data.text, reply?.id ?? null, reply?.answer ?? false],
+              [convo, nonce, data.data.text, reply?.id ?? null, reply?.answer ?? false],
             );
             const t = (
               await tx.query(
                 "SELECT seq::text AS id,prompt,answer,state,created_at AS \"createdAt\" FROM torchling_governance.bot_dm_turn WHERE conversation=$1 AND nonce=$2 AND reply_to IS NOT DISTINCT FROM $3::bigint AND reply_answer=$4 AND NOT torchling_governance.workbench_hidden('service',conversation::text,seq::text)",
-                [convo, data.data.nonce, reply?.id ?? null, reply?.answer ?? false],
+                [convo, nonce, reply?.id ?? null, reply?.answer ?? false],
               )
             ).rows[0];
             if (t?.prompt !== data.data.text) {
@@ -538,7 +553,23 @@ export function mountCompanyPrivateChat(
             await tx.query("COMMIT");
             return c.json({ uid, items: found.rows });
           }
-          const turns = await messages(tx, d.rows[0]?.id, before, cutoff, joined);
+          // Legacy readers, retired history and audit keep their original projection.
+          const selected = historyOnly ? undefined : threadId;
+          const turns = await messages(tx, d.rows[0]?.id, before, cutoff, joined, selected);
+          const topics =
+            selected && d.rows[0] && !before
+              ? (
+                  await tx.query(
+                    `SELECT DISTINCT ON (topic) topic AS id, title, "updatedAt" FROM (
+                SELECT ${serviceTopicSql} AS topic, seq, left(prompt,32) AS title, created_at AS "updatedAt"
+                FROM torchling_governance.bot_dm_turn t WHERE conversation=$1
+                AND substr(t.nonce::text,15,1)='8'
+                AND NOT torchling_governance.workbench_hidden('service',conversation::text,seq::text)
+              ) visible ORDER BY topic,seq DESC`,
+                    [d.rows[0].id],
+                  )
+                ).rows
+              : undefined;
           if (granted.archived && !before && !turns.length) return await refuse();
           const presence = c.req.query("view") === "presence" && !before;
           if (!presence && turns.length && !reason && (granted.project || live?.register)) {
@@ -595,6 +626,8 @@ export function mountCompanyPrivateChat(
           }
           return c.json({
             turns,
+            threadId: selected,
+            topics,
             uid,
             bot,
             hasHistory: historyOnly || turns.length > 0,

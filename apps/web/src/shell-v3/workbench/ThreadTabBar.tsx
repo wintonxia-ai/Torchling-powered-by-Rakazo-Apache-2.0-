@@ -13,8 +13,22 @@ function writeError(error: unknown, fallback: string) {
   toast.error(error instanceof Error && error.message ? error.message : fallback);
 }
 
+type TabItem = Pick<
+  BotThreadSummary,
+  "id" | "isHome" | "title" | "updatedAt" | "status" | "unread" | "archivedAt"
+>;
+type ThreadSource =
+  | { rpc: RpcClient; navigate: (path: string) => void; focusComposer: () => void; service?: never }
+  | {
+      rpc?: never;
+      focusComposer?: never;
+      navigate?: never;
+      service: { topics: TabItem[]; select: (id?: string) => void; create: () => void };
+    };
+
 export function ThreadTabBar({
   rpc,
+  service,
   botId,
   homeThreadId,
   routeThreadId,
@@ -23,15 +37,12 @@ export function ThreadTabBar({
   onRestored,
   activityKey,
 }: {
-  rpc: RpcClient;
   botId: string;
   homeThreadId?: string;
   routeThreadId?: string;
-  navigate: (path: string) => void;
-  focusComposer: () => void;
   onRestored?: () => void;
   activityKey?: string;
-}) {
+} & ThreadSource) {
   const slotActive = useKeepAliveActive();
   const [items, setItems] = useState<BotThreadSummary[]>([]);
   const [creating, setCreating] = useState(false);
@@ -67,7 +78,7 @@ export function ThreadTabBar({
     if (renaming) renameInput.current?.focus();
   }, [renaming]);
   useEffect(() => {
-    if (!slotActive) return;
+    if (!slotActive || !rpc) return;
     const started = botId;
     let cancelled = false;
     void bestEffort(
@@ -80,11 +91,12 @@ export function ThreadTabBar({
       cancelled = true;
     };
   }, [activityKey, botId, routeThreadId, rpc, slotActive]);
-  const home = items.find((item) => item.isHome);
-  const topics = items
+  const visible = service?.topics ?? items;
+  const home = visible.find((item) => item.isHome);
+  const topics = visible
     .filter((item) => !item.isHome && !item.archivedAt)
     .sort((left, right) => (right.updatedAt ?? "").localeCompare(left.updatedAt ?? ""));
-  const archived = items.filter((item) => !item.isHome && item.archivedAt);
+  const archived = visible.filter((item) => !item.isHome && item.archivedAt);
   const viewingArchived = archived.find((item) => item.id === routeThreadId);
   const history = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -97,7 +109,12 @@ export function ThreadTabBar({
   function stillHere(started: string) {
     return alive.current && botIdRef.current === started;
   }
+  function select(id?: string) {
+    if (service) service.select(id);
+    else navigate(workbenchChatPath(botId, id, homeId));
+  }
   async function createThread() {
+    if (service) return service.create();
     if (creating) return;
     const started = botId;
     setCreating(true);
@@ -105,7 +122,7 @@ export function ThreadTabBar({
       const created = await rpc.threads.create({ botId });
       if (!stillHere(started)) return;
       setItems((current) => [created, ...current.filter((item) => item.id !== created.id)]);
-      navigate(workbenchChatPath(botId, created.id, homeId));
+      select(created.id);
       focusComposer();
     } catch (error) {
       if (stillHere(started)) writeError(error, "新建专题会话失败，请稍后重试");
@@ -114,6 +131,7 @@ export function ThreadTabBar({
     }
   }
   async function renameThread(threadId: string, title: string) {
+    if (!rpc) return;
     const started = botId;
     try {
       const next = await rpc.threads.rename({ botId, threadId, title });
@@ -124,6 +142,7 @@ export function ThreadTabBar({
     }
   }
   async function archiveThread(threadId: string) {
+    if (!rpc) return;
     const started = botId;
     try {
       await rpc.threads.archive({ botId, threadId });
@@ -133,12 +152,13 @@ export function ThreadTabBar({
           row.id === threadId ? { ...row, archivedAt: new Date().toISOString() } : row,
         ),
       );
-      navigate(workbenchChatPath(botId));
+      select();
     } catch (error) {
       if (stillHere(started)) writeError(error, "归档失败，请稍后重试");
     }
   }
   async function restoreThread(threadId: string) {
+    if (!rpc) return;
     const started = botId;
     try {
       const next = await rpc.threads.restore({ botId, threadId });
@@ -178,7 +198,7 @@ export function ThreadTabBar({
                 ? "bg-secondary text-foreground"
                 : "text-muted-foreground hover:bg-secondary/70"
             }`}
-            onClick={() => navigate(workbenchChatPath(botId))}
+            onClick={() => select()}
           >
             <Home className="size-3.5" aria-hidden />
             主聊天
@@ -218,7 +238,7 @@ export function ThreadTabBar({
                   <button
                     type="button"
                     className="min-w-0 truncate"
-                    onClick={() => navigate(workbenchChatPath(botId, item.id, homeId))}
+                    onClick={() => select(item.id)}
                   >
                     {threadTabLabel(item)}
                   </button>
@@ -236,7 +256,7 @@ export function ThreadTabBar({
                     data-status="unread"
                   />
                 ) : null}
-                {active ? (
+                {active && !service ? (
                   <>
                     <button
                       type="button"
@@ -312,7 +332,7 @@ export function ThreadTabBar({
                         type="button"
                         className="min-w-0 flex-1 truncate text-left text-label"
                         onClick={() => {
-                          navigate(workbenchChatPath(botId, item.id, homeId));
+                          select(item.id);
                           setHistoryOpen(false);
                         }}
                       >

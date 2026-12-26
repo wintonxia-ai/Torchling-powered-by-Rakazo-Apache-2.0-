@@ -21,9 +21,7 @@ import { useSave } from "../lib/query/query";
 import { withSpaceHeaders } from "../lib/query/rpc";
 import { useEventListener } from "../lib/use-event-listener";
 import { MemberAvatar } from "../pages/settings/MemberAvatar";
-import { CompanyPrivateChat } from "../pages/shell/chat/CompanyPrivateChat";
 import type { PublicGuide } from "../pages/shell/chat/PublicBotGuide";
-import type { Turn } from "../pages/shell/chat/private-chat/history";
 import type { ConversationEntry, MessageFilter } from "../pages/torchling/bot-entries";
 import { ConversationPanel, useConversationPanel } from "../pages/torchling/ConversationPanel";
 import { Dialogue } from "../pages/torchling/Dialogue";
@@ -47,6 +45,7 @@ import type { Space } from "./directory";
 import { SpaceSwitcher } from "./Embedded";
 import { useKeepAliveActive, useKeepAliveRouteSnapshot } from "./KeepAliveHost";
 import { authorizedList, keepScopedData } from "./navigation-cache";
+import { ServiceChat } from "./ServiceChat";
 import { historyReason, useAccountHistory, useServiceStatus } from "./service-status";
 import { Divider, directoryStyle, PaneLayout } from "./workbench/columns";
 import { CompanionDirectory, CompanionSession } from "./workbench/companion-session";
@@ -325,18 +324,14 @@ export function Messages() {
   const [botMeta, setBotMeta] = useState<{
     bot: string;
     guide: PublicGuide | null;
-    turns: Turn[];
   } | null>(null);
   useEffect(() => {
     compose(false);
     setBotMeta(null);
   }, [activeSpaceId]);
-  const onBotMeta = useCallback(
-    (meta: { bot: string; guide: PublicGuide | null; turns: Turn[] }) => {
-      setBotMeta(meta);
-    },
-    [],
-  );
+  const onBotMeta = useCallback(({ bot, guide }: { bot: string; guide: PublicGuide | null }) => {
+    setBotMeta({ bot, guide });
+  }, []);
   const onAccess = useCallback(
     (bot: string, allowed: boolean, retiredHistory?: boolean) => {
       const key = accessKey(bot);
@@ -789,8 +784,10 @@ export function Messages() {
                     bot={active.id}
                   />
                 )}
-                <CompanyPrivateChat
-                  key={active.id}
+                <ServiceChat
+                  key={JSON.stringify([uid, activeSpaceId, active.id])}
+                  params={params}
+                  change={set}
                   bot={active.id}
                   hasPreview={!!active.summary}
                   retired={active.retired}
@@ -872,8 +869,6 @@ export function Messages() {
                 {(() => {
                   const activeGuide =
                     active.kind === "bot" && botMeta?.bot === active.id ? botMeta.guide : null;
-                  const activeTurns =
-                    active.kind === "bot" && botMeta?.bot === active.id ? botMeta.turns : undefined;
                   const canInspectService = Boolean(
                     active.kind === "bot" &&
                       (data.admin ||
@@ -994,17 +989,12 @@ export function Messages() {
                         !blocked.has(accessKey(active.id)) &&
                         (canInspectService ? (
                           <ServiceContext
-                            onJump={() => {
-                              if (panel.compact) panel.setOpen(false);
-                            }}
                             key={active.id}
                             uid={uid}
                             bot={active.id}
                             projectId={active.projectId}
                             admin={data.admin}
                             guide={activeGuide}
-                            turns={activeTurns}
-                            summary={active.summary}
                           />
                         ) : (
                           <PublicBotServiceSummary
@@ -1012,8 +1002,6 @@ export function Messages() {
                             bot={active.id}
                             projectId={active.projectId}
                             guide={activeGuide}
-                            turns={activeTurns}
-                            summary={active.summary}
                           />
                         ))
                       )}

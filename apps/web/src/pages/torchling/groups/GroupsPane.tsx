@@ -1023,7 +1023,12 @@ export function CreateGroupDialog({
     retry: false,
     gcTime: 0,
   });
-  const candidateKind = (choices.data as { spaceKind?: string } | undefined)?.spaceKind;
+  const candidateKind = choices.data?.spaceKind;
+  const data = useWorkspaceOptional()?.data;
+  const me = data?.people.find((p) => p.id === uid);
+  const identity =
+    me && "externalBot" in me ? me.externalBot : data?.bots.find((bot) => bot.isMain);
+  const mainBotId = data ? data.uid === uid && identity?.id : choices.data?.mainBotId;
   const [selected, select] = useState<InviteInput[]>([]);
   const toggle = (kind: InviteInput["kind"], targetId: string) =>
     select((prev) => {
@@ -1115,7 +1120,7 @@ export function CreateGroupDialog({
                     ? choices.data?.humans
                     : i === 1
                       ? middle
-                      : bots.filter((b) => b.botKind === "private")) ?? []
+                      : bots.filter((b) => b.botKind === "private" && b.id === mainBotId)) ?? []
                 }
                 selectedId={selected.filter((x) => x.kind === kind).map((x) => x.targetId)}
                 onSelect={(id) => toggle(kind, id)}

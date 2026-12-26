@@ -1,6 +1,8 @@
 import type { BotAvatarSet } from "@rakazo/contracts";
+import { supportsGoalsAndMeetings } from "@rakazo/contracts";
 
 export type Person = {
+  externalBot?: { id: string; name: string; identityClass: "personal_external" } | null;
   id: string;
   name: string;
   image?: string | null;
@@ -66,6 +68,10 @@ export function workingSpaces(data: Directory) {
   return data.spaces.filter(
     (s) => s.kind === "private" || s.kind === "project" || s.kind === "ai-organization",
   );
+}
+
+export function overviewSpaces(data: Directory) {
+  return data.spaces.filter(supportsGoalsAndMeetings);
 }
 export function nativeManager(space: Pick<Space, "nativeManager" | "manager">) {
   return (space.nativeManager ?? space.manager) === true;

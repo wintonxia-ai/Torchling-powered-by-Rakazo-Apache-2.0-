@@ -5,6 +5,7 @@ import { createReplyStream, redactOutput } from "@rakazo/contracts/node/stream-d
 import type { Scope, StreamFrame } from "@rakazo/contracts/stage-a";
 import { StreamFrameSchema } from "@rakazo/contracts/stage-a";
 import type { PoolClient } from "@rakazo/db";
+import { serviceTopicSql } from "@rakazo/db";
 import { postSandbox } from "./post-ledger.js";
 export type PrivateLive = {
   claim(
@@ -127,6 +128,8 @@ export function classifyPrivateFailure(error: unknown, providerStatus?: number):
   return "failed";
 }
 type ClaimedTurn = {
+  topic: string;
+  mixed_summary: boolean;
   seq: string;
   conversation: string;
   prompt: string;
@@ -217,6 +220,8 @@ export async function runPrivateChats(
         const row = (
           await tx.query<ClaimedTurn>(
             `SELECT t.seq,t.conversation,t.prompt,t.model_connection,d.bot,d.member_id,d.org,d.rolling_summary,d.compacted_seq,
+      ${serviceTopicSql} AS topic, EXISTS (SELECT FROM torchling_governance.bot_dm_turn x WHERE x.conversation=t.conversation
+        AND x.seq<=d.compacted_seq AND substr(x.nonce::text,15,1)='8') AS mixed_summary,
       bound."spaceId" AS space FROM torchling_governance.bot_dm_turn t
       JOIN torchling_governance.bot_dm d ON d.id=t.conversation JOIN public.bots bound ON bound.id=d.bot WHERE t.seq>$1 AND t.state='pending' AND NOT EXISTS
       (SELECT 1 FROM torchling_governance.bot_dm_turn earlier WHERE earlier.conversation=t.conversation AND earlier.seq<t.seq AND earlier.state='pending')
@@ -287,19 +292,30 @@ export async function runPrivateChats(
           let chunk = 0;
           try {
             if (bot && answer === null) {
+              // The legacy rolling summary belongs to the whole DM. Never use
+              // it in topics, or at home if it could include a topic turn.
+              const useSummary = row.topic === "home" && !row.mixed_summary;
               const previous = (
                 await pool.query(
                   `SELECT seq::text AS id,prompt,answer FROM (SELECT seq,prompt,answer FROM torchling_governance.bot_dm_turn t
-         WHERE conversation=$1 AND seq<$2 AND ($6::bigint IS NULL OR seq>$6) AND state='done' AND NOT EXISTS(
+         WHERE conversation=$1 AND seq<$2 AND ${serviceTopicSql}=$7 AND ($6::bigint IS NULL OR seq>$6) AND state='done' AND NOT EXISTS(
          SELECT FROM torchling_governance.own_workbench_exclusions x WHERE x.org=$3 AND x.uid=$4 AND x.bot=$5
           AND x.channel='service' AND x.conversation=t.conversation::text AND x.topic=t.seq::text AND x.excluded)
          ORDER BY seq DESC LIMIT 60) h ORDER BY seq`,
-                  [row.conversation, row.seq, row.org, row.member_id, row.bot, row.compacted_seq],
+                  [
+                    row.conversation,
+                    row.seq,
+                    row.org,
+                    row.member_id,
+                    row.bot,
+                    useSummary ? row.compacted_seq : null,
+                    row.topic,
+                  ],
                 )
               ).rows;
               const history = turnHistory(previous, new Set());
               historyTurns = history.length / 2;
-              if (row.rolling_summary?.trim())
+              if (useSummary && row.rolling_summary?.trim())
                 history.unshift({
                   role: "assistant",
                   content: `历史对话摘要（仅供参考）\n${row.rolling_summary}`,

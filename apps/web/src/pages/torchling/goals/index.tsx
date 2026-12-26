@@ -8,6 +8,7 @@ import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { TargetDocuments } from "../../../components/doc-host/DocumentReferencesDrawer";
 import { Notice } from "../../../components/Notice";
 import { useSave } from "../../../lib/query/query";
+import { overviewSpaces } from "../../../shell-v3/directory";
 import { botConversation } from "../../../shell-v3/registry";
 import { useWorkspace } from "../../../shell-v3/workspace-context";
 import { displayCode, displayText } from "../connected/wave5/schedule-work-api";
@@ -211,13 +212,16 @@ function GoalPageView() {
   const overview = useGoalsOverview();
   const queryClient = useQueryClient();
   const selectedGoal = overview.data?.goals.find((goal) => goal.id === id);
-  const space = selectedGoal?.spaceId ?? params.get("spaceId") ?? activeSpaceId ?? "";
-  const { key, list, detail } = useGoals(id, space);
+  const spaces = overview.data?.visibleSpaces ?? overviewSpaces(data);
+  const requested = selectedGoal?.spaceId ?? params.get("spaceId") ?? activeSpaceId;
+  const space = spaces.find((s) => s.id === requested)?.id ?? "";
+
+  const { key, list, detail } = useGoals(id, overview.data ? space : "");
   const filter = (params.get("status") as GoalStatus | "all" | null) ?? "all";
   const q = params.get("q") ?? "";
   const view =
     params.get("view") === "board" || params.get("view") === "spaces" ? params.get("view") : "list";
-  const selectedSpaces = params.getAll("scope");
+  const selectedSpaces = params.getAll("scope").filter((id) => spaces.some((s) => s.id === id));
   const gapOnly = params.get("gap") === "1";
   const [picker, setPicker] = useState(false);
   const [deleting, setDeleting] = useState<{
@@ -304,17 +308,11 @@ function GoalPageView() {
         </Button>
       </Notice>
     );
-  if (id && (list.isError || detail.isError))
+  if (id && ((!space && !overview.isPending) || list.isError || detail.isError))
     return (
       <Notice tone="error">
-        {list.error?.message ?? detail.error?.message}
-        <Button
-          variant="ghost"
-          onClick={() => {
-            set({ spaceId: space });
-            void list.refetch();
-          }}
-        >
+        {list.error?.message ?? detail.error?.message ?? "目标所在空间不可用。"}
+        <Button variant="ghost" onClick={() => set({})}>
           返回列表
         </Button>
       </Notice>
@@ -377,7 +375,6 @@ function GoalPageView() {
         </div>
       </main>
     );
-  const spaces = overview.data?.visibleSpaces ?? data.spaces ?? [];
   const scopeLabel = selectedSpaces.length
     ? `已选 ${selectedSpaces.length} 个空间`
     : "全部可见空间";

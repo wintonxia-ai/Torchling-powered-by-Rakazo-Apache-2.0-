@@ -69,6 +69,8 @@ import { CreateGroupDialog, GroupsPane } from "./GroupsPane";
 import { refreshHead } from "./live";
 
 const request = vi.fn<typeof fetch>();
+const workspace = vi.fn();
+vi.mock("../../../shell-v3/workspace-context", () => ({ useWorkspaceOptional: () => workspace() }));
 
 function okList(items: unknown[] = [], invitations: unknown[] = []) {
   return Response.json({
@@ -181,6 +183,7 @@ function renderAtGroup() {
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   request.mockReset();
+  workspace.mockReset();
   vi.stubGlobal("fetch", request);
   vi.stubGlobal("crypto", { randomUUID: () => "test-req-id" });
   queryClient = new QueryClient({
@@ -824,38 +827,62 @@ it.each([
   },
 );
 
-it("keeps three columns in a project space and pins the project assistant first", async () => {
-  request.mockResolvedValueOnce(
-    Response.json({
-      spaceKind: "project",
-      humans: [{ id: "u3", name: "王芳" }],
-      bots: [
-        { id: "proj", name: "本项目助手甲", botKind: "project" },
-        { id: "pub", name: "公共岗乙", botKind: "public" },
-        { id: "priv", name: "私人丙", botKind: "private" },
-      ],
-    }),
-  );
-  await act(async () =>
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <CreateGroupDialog uid="u1" spaceId="qa-proj" onClose={() => {}} onCreated={() => {}} />
-      </QueryClientProvider>,
-    ),
-  );
-  await flush();
-  expect(container.textContent).toContain("项目助手与公共岗");
-  expect(container.textContent).not.toContain("本组织 Bot");
-  const middle = [...container.querySelectorAll("h3")].find((node) =>
-    node.textContent?.includes("项目助手与公共岗"),
-  )?.parentElement;
-  const labels = [...(middle?.querySelectorAll("button") ?? [])].map((node) => node.textContent);
-  expect(labels[0]).toContain("本项目助手甲");
-  expect(labels[0]).toContain("本项目助手");
-  expect(labels[1]).toContain("公共岗乙");
-  expect(container.textContent).toContain("同事");
-  expect(container.textContent).toContain("我的私人 Bot");
-});
+it.each(["priv", "sub", null])(
+  "keeps the project assistant first and only shows the bound private identity %s",
+  async (id) => {
+    const user =
+      id === "priv"
+        ? { id: "u1" }
+        : {
+            id: "u1",
+            externalBot: id && { id, name: "换绑助手", identityClass: "personal_external" },
+          };
+    workspace.mockReturnValue({
+      data: {
+        uid: "u1",
+        people: [{ id: "u2", externalBot: { id: "priv" } }, user],
+        bots: [{ id: "priv", isMain: true }],
+      },
+    });
+
+    request.mockResolvedValueOnce(
+      Response.json({
+        spaceKind: "project",
+        humans: [{ id: "u3", name: "王芳" }],
+        bots: [
+          { id: "proj", name: "本项目助手甲", botKind: "project" },
+          { id: "pub", name: "公共岗乙", botKind: "public" },
+          { id: "sub", name: "普通私人副助手", botKind: "private" },
+          { id: "seat", name: "组织席位", botKind: "ai-organization" },
+          { id: "priv", name: "私人丙", botKind: "private" },
+        ],
+        mainBotId: "priv",
+      }),
+    );
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <CreateGroupDialog uid="u1" spaceId="qa-proj" onClose={() => {}} onCreated={() => {}} />
+        </QueryClientProvider>,
+      ),
+    );
+    await flush();
+    expect(container.textContent).toContain("项目助手与公共岗");
+    expect(container.textContent).not.toContain("本组织 Bot");
+    const middle = [...container.querySelectorAll("h3")].find((node) =>
+      node.textContent?.includes("项目助手与公共岗"),
+    )?.parentElement;
+    const labels = [...(middle?.querySelectorAll("button") ?? [])].map((node) => node.textContent);
+    expect(labels[0]).toContain("本项目助手甲");
+    expect(labels[0]).toContain("本项目助手");
+    expect(labels[1]).toContain("公共岗乙");
+    expect(container.textContent?.includes("私人丙")).toBe(id === "priv");
+    expect(container.textContent?.includes("普通私人副助手")).toBe(id === "sub");
+    expect(container.textContent).not.toContain("组织席位");
+    expect(container.textContent).toContain("同事");
+    expect(container.textContent).toContain("我的私人 Bot");
+  },
+);
 
 it("drops the private AI organization seat branch and keeps colleague columns", async () => {
   request.mockResolvedValueOnce(

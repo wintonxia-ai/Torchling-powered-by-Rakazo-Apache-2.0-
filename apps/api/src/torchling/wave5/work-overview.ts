@@ -1,8 +1,6 @@
+import type { Wave5WorkItem, Wave5WorkOverview } from "@rakazo/contracts";
+import { supportsGoalsAndMeetings } from "@rakazo/contracts";
 import { z } from "zod";
-import type {
-  Wave5WorkItem,
-  Wave5WorkOverview,
-} from "../../../../../packages/contracts/src/torchling-wave5-work.js";
 import { authorizeReadOnly, bindSpace, workReader } from "../../routes/torchling-work/access.js";
 import type { Context, State } from "../../routes/torchling-work/model.js";
 import { check } from "../../routes/torchling-work/model.js";
@@ -59,7 +57,8 @@ type Summary = Omit<
   goal_id: string | null;
   goal_no: string | null;
 };
-export async function visibleSpaces(ctx: Context) {
+type DirectoryContext = Pick<Context, "tx" | "org" | "userId">;
+export async function visibleSpaces(ctx: DirectoryContext) {
   return (
     await ctx.tx.query<{ id: string; name: string; kind: string }>(
       `SELECT v.id,v.kind,s.name FROM torchling_governance.visible_workspaces($1,$2) v JOIN public.spaces s ON s.id=v.id AND s."organizationId"=$1 ORDER BY v.id`,
@@ -67,6 +66,33 @@ export async function visibleSpaces(ctx: Context) {
     )
   ).rows;
 }
+// Check explicit IDs against the full directory before narrowing it. An unknown
+// space must never turn a scoped read into an unrestricted one.
+export async function goalAndMeetingSpaces(
+  ctx: DirectoryContext & { spaceId: string },
+  requested?: string[],
+  personal = false,
+) {
+  const directory = (await visibleSpaces(ctx)).filter(
+    (space) => !personal || space.kind === "private",
+  );
+  check(!requested || requested.every((id) => directory.some((space) => space.id === id)), 403);
+  const available = directory.filter(supportsGoalsAndMeetings);
+  // Project lifecycle RLS requires binding each space before checking its archive flag.
+  const projects = available.filter((s) => s.kind === "project");
+  const archived = new Set<string>();
+  const sql = "SELECT 1 WHERE torchling_governance.project_read_only($1,$2)";
+  try {
+    for (const { id } of projects) {
+      await bindSpace(ctx.tx, { ...ctx, spaceId: id });
+      if ((await ctx.tx.query(sql, [ctx.org, id])).rowCount) archived.add(id);
+    }
+  } finally {
+    if (projects.length) await bindSpace(ctx.tx, ctx);
+  }
+  return available.filter((s) => !archived.has(s.id));
+}
+
 export function allowedActions(
   state: State,
   owner: boolean,

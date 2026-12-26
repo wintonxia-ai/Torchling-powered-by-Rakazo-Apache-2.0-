@@ -50,6 +50,7 @@ let host: HTMLDivElement;
 let root: ReturnType<typeof createQueryRoot>;
 let hasHistory: boolean;
 let projectHistory: boolean;
+let activePublic: boolean;
 const request = vi.fn();
 const inboxPath = "/api/torchling/groups/inbox";
 const organization = { id: "ai-team", name: "终验组", kind: "ai-organization" as const };
@@ -76,6 +77,7 @@ beforeEach(() => {
   messageSpaces = undefined;
   hasHistory = true;
   projectHistory = false;
+  activePublic = false;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: query.includes("min-width"),
@@ -117,6 +119,17 @@ beforeEach(() => {
       invited = false;
       return Response.json({ ok: true });
     }
+    if (url === "/api/torchling/groups/tlg_team")
+      return Response.json({
+        me: { id: "me" },
+        space: data.spaces[0],
+        group: { ...group, groupId: "tlg_team", spaceId: "team", name: "项目协作群" },
+        permissions: { canSend: true },
+        members: [],
+        pending: [],
+      });
+    if (url.startsWith("/api/torchling/groups/tlg_team/messages"))
+      return Response.json({ items: [], nextBeforeSeq: null });
     if (url === "/api/torchling/groups/tlg_ai")
       return Response.json({
         me: { id: "me" },
@@ -132,7 +145,8 @@ beforeEach(() => {
           ? { messageId: "tlm_sent", seq: 1 }
           : { items: [], nextBeforeSeq: null },
       );
-    const path = url.replace("/api/v1/torchling/", "");
+    const threadId = new URL(url, "https://test.example").searchParams.get("threadId");
+    const path = url.replace("/api/v1/torchling/", "").split("?threadId=")[0]!;
     if (path === "file-spaces/overview")
       return Response.json({
         uid: "me",
@@ -230,12 +244,22 @@ beforeEach(() => {
         reviewer: false,
         representative: false,
       });
-    if (path === "company-bots/pm/private-chat")
+    if (
+      path === "company-bots/pm/private-chat" ||
+      (activePublic && path === "company-bots/open/private-chat")
+    )
       return Response.json({
         canSend: true,
         canUpload: true,
-        turns: [turn],
-        project: true,
+        turns:
+          threadId === "home"
+            ? [turn]
+            : threadId === "12345678-1234"
+              ? [{ ...turn, text: "演示新方案" }]
+              : [],
+        topics: [{ id: "12345678-1234", title: "演示话题", updatedAt: turn.createdAt }],
+        threadId,
+        project: path === "company-bots/pm/private-chat",
         guide: {
           description: "协助推进本项目交付",
           color: "blue",
@@ -300,6 +324,17 @@ async function ready(text: string) {
     { timeout: 3000 },
   );
 }
+it("keeps group conversations outside service thread navigation", async () => {
+  await start("/w/messages?group=tlg_team&spaceId=team");
+  await vi.waitFor(async () => {
+    await act(flush);
+    expect(request.mock.calls.some(([url]) => String(url).includes("/tlg_team/messages"))).toBe(
+      true,
+    );
+  });
+  expect(host.querySelector('[data-testid="thread-tab-bar"]')).toBeNull();
+});
+
 it("hides private AI organization groups and invitations from the message inbox", async () => {
   data.spaces.push(organization);
   await start();
@@ -389,6 +424,40 @@ it.each(["team", null])(
         expect(new Headers(options?.headers).has("x-rakazo-space-id")).toBe(false);
   },
 );
+it.each(["pm", "open"])(
+  "switches %s service topics in Messages with separate home, new and history reads",
+  async (bot) => {
+    activePublic = bot === "open";
+    await start("/w/messages?bot=" + bot + "&spaceId=team");
+    await ready("上个月的排期");
+    const bar = () => host.querySelector('[data-testid="thread-tab-bar"]')!;
+    const location = () => new URLSearchParams(host.querySelector("output")!.textContent!);
+    const press = async (test: string) =>
+      act(async () =>
+        bar()
+          .querySelector<HTMLButtonElement>('[data-testid="thread-tab-' + test + '"]')!
+          .click(),
+      );
+    expect(bar().textContent).toMatch(/主聊天.*新建.*历史/);
+    expect(host.textContent).not.toContain("历史话题");
+    await press("create");
+    await ready("新会话");
+    expect(location().get("threadId")).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}$/);
+    expect(host.querySelector('[role="log"]')?.textContent).not.toContain("上个月的排期");
+    await press("history");
+    const history = document.querySelector('[data-testid="thread-tab-history-popover"]')!;
+    await act(async () =>
+      [...history.querySelectorAll("button")].find((b) => b.textContent === "演示话题")!.click(),
+    );
+    await ready("演示新方案");
+    expect(location().get("threadId")).toBe("12345678-1234");
+    await press("home");
+    await ready("上个月的排期");
+    expect(location().toString()).toBe("bot=" + bot + "&spaceId=team");
+    expect(request.mock.calls.some(([url]) => String(url).includes("/rpc/threads/"))).toBe(false);
+  },
+);
+
 it("opens a project assistant with BotAvatar and the 项目助手 badge", async () => {
   await start();
   await ready("在岗助手");

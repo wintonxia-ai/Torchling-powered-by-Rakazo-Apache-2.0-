@@ -50,7 +50,7 @@ import {
 import { detail, list, options } from "./reads.js";
 import { authorize, bots, createGroup, lockGroup, member } from "./store.js";
 
-type Operation = (ctx: Context) => Promise<unknown>;
+type Operation = (ctx: Context, sessionId?: string) => Promise<unknown>;
 type GroupOperation = (ctx: Context, g: Group) => Promise<unknown>;
 
 async function transact<T>(
@@ -195,7 +195,7 @@ export function mountTorchlingGroups(
   jobPool: Pool,
   origin: string,
   prisma: PrismaClient,
-  requestSession: (request: Request) => Promise<{ actor: Actor } | null>,
+  requestSession: (request: Request) => Promise<{ actor: Actor; sessionId?: string } | null>,
   _events: RouterDeps["events"],
   runtime?: DiscussionRuntime,
 ) {
@@ -307,7 +307,9 @@ export function mountTorchlingGroups(
   });
   api.use("*", requestBodyLimit(64 * 1024));
   const authenticated =
-    (run: (identity: Identity, c: HttpContext, body: unknown) => Promise<unknown>): Handler =>
+    (
+      run: (identity: Identity, c: HttpContext, body: unknown, sid?: string) => Promise<unknown>,
+    ): Handler =>
     async (c) => {
       try {
         check(
@@ -321,7 +323,7 @@ export function mountTorchlingGroups(
         check(userId && spaceId && (space === undefined || space === spaceId), 403);
         const body = await input(c, webOrigin);
         const result = await runAsTenant(session.actor, () =>
-          run({ org, spaceId, userId }, c, body),
+          run({ org, spaceId, userId }, c, body, session.sessionId),
         );
         return c.json(result);
       } catch (error) {
@@ -332,7 +334,7 @@ export function mountTorchlingGroups(
     };
   const cursorPath = "/:groupId/cursor";
   const handle = (prepare: (c: HttpContext, body: unknown) => Operation) =>
-    authenticated((identity, c, body) => {
+    authenticated((identity, c, body, sid) => {
       const op = prepare(c, body);
       const write = c.req.method === "POST" && !routePath(c).endsWith(cursorPath);
       return transact(
@@ -341,7 +343,7 @@ export function mountTorchlingGroups(
         identity,
         (ctx) => {
           if (write) check(!ctx.aiOrganization, 403);
-          return op(ctx);
+          return op(ctx, sid);
         },
         dispatch,
       );
@@ -411,30 +413,39 @@ export function mountTorchlingGroups(
     "/candidates",
     handle((_, query) => {
       parse(empty, query);
-      return async (ctx) => {
+      return async (ctx, sessionId) => {
         check(ctx.createScope, 403);
-        const humans = (
-          await ctx.tx.query(
-            "SELECT id,name FROM torchling_governance.group_people($1,$2,NULL) WHERE id<>$3 ORDER BY name,id",
-            [ctx.org, ctx.spaceId, ctx.userId],
-          )
-        ).rows;
-        const bots = (
-          await ctx.tx.query(
-            'SELECT id,name,kind AS "botKind" FROM torchling_discussion.candidates($1,$2)',
-            [ctx.org, ctx.spaceId],
-          )
-        ).rows;
+        const params = [ctx.org, ctx.spaceId, ctx.userId];
+        const { rows: humans } = await ctx.tx.query(
+          "SELECT id,name FROM torchling_governance.group_people($1,$2,NULL) WHERE id<>$3 ORDER BY name,id",
+          params,
+        );
+        const probe =
+          "SELECT 1 WHERE to_regprocedure('torchling_governance.external_bot_directory(text,text)') IS NOT NULL";
+        const external = sessionId && (await ctx.tx.query(probe)).rowCount;
+        // An empty directory binding is authoritative. Never retry it with main_bot.
+        const allowed = external
+          ? "SELECT bot_id FROM torchling_governance.external_bot_directory($1, $4) WHERE owner_id = $3 LIMIT 1"
+          : "SELECT main_bot FROM torchling_governance.personal_workspaces WHERE org=$1 AND uid=$3";
+        type Choice = { id: string; name: string; botKind: string; is_main: boolean | null };
+        const { rows: choices } = await ctx.tx.query<Choice>(
+          `SELECT id,name,kind AS "botKind",id=(${allowed}) AS is_main FROM torchling_discussion.candidates($1,$2)`,
+          external ? [...params, sessionId] : params,
+        );
+        const mainBotId = choices.find((b) => b.botKind === "private" && b.is_main === true)?.id;
+        const bots = choices
+          .filter((b) => b.botKind === "public" || (b.botKind === "private" && b.id === mainBotId))
+          .map(({ id, name, botKind }) => ({ id, name, botKind }));
         if (ctx.projectSpace) {
-          const project = await ctx.tx.query(
+          const { rows: project } = await ctx.tx.query(
             `SELECT DISTINCT p.bot AS id,p.name,'project' AS "botKind" FROM (
    ${projectAssistantsSql} AND torchling_governance.bot_principal_active($1,b.id)
  ) p ORDER BY p.name, p.bot`,
-            [ctx.org, ctx.spaceId, ctx.userId],
+            params,
           );
-          bots.unshift(...project.rows);
+          bots.unshift(...project);
         }
-        return { spaceKind: ctx.projectSpace ? "project" : "shared", humans, bots };
+        return { spaceKind: ctx.projectSpace ? "project" : "shared", humans, bots, mainBotId };
       };
     }),
   );

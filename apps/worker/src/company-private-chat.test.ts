@@ -68,6 +68,10 @@ it.each([
     const stop = new AbortController();
     const turn = {
       seq: "1",
+      topic: project ? "abcdef01-2345" : "home",
+      mixed_summary: !project,
+      rolling_summary: "其他话题摘要",
+      compacted_seq: "10",
       conversation: "dm",
       prompt: "hello",
       model_connection: selected,
@@ -81,7 +85,11 @@ it.each([
       provider: "openai-compatible",
       modelId: "deepseek-chat",
     };
-    const query = async (sql: string) => {
+    const query = async (sql: string, params?: unknown[]) => {
+      if (sql.includes("own_workbench_exclusions")) {
+        expect(sql).toContain("left(t.nonce::text,13)");
+        expect(params?.slice(-2)).toEqual([null, turn.topic]);
+      }
       if (sql.includes("FOR UPDATE OF t")) return { rows: [turn] };
       if (sql.includes("platform_reply_models"))
         return { rows: path === "scripted" ? [] : [connection] };
@@ -153,6 +161,7 @@ it.each([
       callId: path === "unmeasured" ? "dm:1:unmeasured" : "dm:1:1",
     });
     expect(dispatch.mock.calls[0]?.[2].model.billing).toBe(billing);
+    expect(JSON.stringify(dispatch.mock.calls[0]?.[2])).not.toContain("其他话题摘要");
   },
 );
 

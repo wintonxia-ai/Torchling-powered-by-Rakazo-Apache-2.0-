@@ -6,13 +6,14 @@ import { promptDataConsent } from "../../../../lib/calls/voice-consent";
 import { useSave } from "../../../../lib/query/query";
 import type { ReplyTarget } from "../MessageTools";
 import type { Turn } from "./history";
-import { ChatRequestError, ConsentCancelled, consentStatus, request } from "./history";
+import { ChatRequestError, ConsentCancelled, consentStatus, request, threadUrl } from "./history";
 
 type Input = { nonce: string; text: string; regenerate?: string };
 export type Receipt = { uid: string; bot: string; conversationId: string; turn: Turn };
 
 export function usePrivateSend({
   url,
+  threadId,
   projectId,
   signal,
   reply,
@@ -20,6 +21,7 @@ export function usePrivateSend({
   onFailed,
 }: {
   url: string;
+  threadId?: string;
   projectId?: string;
   signal: AbortSignal;
   reply?: ReplyTarget;
@@ -43,7 +45,7 @@ export function usePrivateSend({
       });
       signal.throwIfAborted();
       return request<Receipt>(
-        url,
+        threadUrl(url, threadId),
         {
           ...input,
           reply:

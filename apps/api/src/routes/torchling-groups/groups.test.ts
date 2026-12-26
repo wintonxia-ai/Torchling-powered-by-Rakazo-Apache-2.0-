@@ -94,6 +94,7 @@ function http(
   loggedIn = true,
   who = actor,
   kind: "shared" | "project" | "ai-organization" = "shared",
+  sessionId?: string,
 ) {
   vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
   vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", org);
@@ -143,7 +144,7 @@ function http(
     { connect } as unknown as Pool,
     origin,
     {} as PrismaClient,
-    async () => (loggedIn ? { actor: who } : null),
+    async () => (loggedIn ? { actor: who, sessionId } : null),
     events,
   );
   const post = (url: string, data: unknown, headers: Record<string, string> = {}) =>
@@ -219,6 +220,61 @@ describe("group HTTP isolation", () => {
     ).toBe(400);
     expect(connect).not.toHaveBeenCalled();
   });
+  it.each([
+    [undefined, false, "main"],
+    ["sid", false, "main"],
+    ["sid", true, "sub"],
+    ["sid", true, null],
+  ] as const)(
+    "limits private group choices for session %s, installed %s, binding %s",
+    async (sessionId, installed, binding) => {
+      const { app } = http(
+        (sql, v) => {
+          if (sql.includes("FROM torchling_governance.group_people")) return [];
+          if (
+            sql.includes(
+              "to_regprocedure('torchling_governance.external_bot_directory(text,text)')",
+            )
+          ) {
+            expect(sessionId).toBe("sid");
+            return installed ? 1 : 0;
+          }
+          if (!sql.includes("FROM torchling_discussion.candidates")) return unexpected(sql);
+          if (installed) {
+            expect(sql).toContain(
+              "SELECT bot_id FROM torchling_governance.external_bot_directory($1, $4) WHERE owner_id = $3 LIMIT 1",
+            );
+            expect(sql).not.toContain("main_bot");
+            expect(v).toEqual([org, spaceId, userId, "sid"]);
+          } else {
+            expect(sql).toContain(
+              "SELECT main_bot FROM torchling_governance.personal_workspaces WHERE org=$1 AND uid=$3",
+            );
+            expect(sql).not.toContain("external_bot_directory");
+            expect(v).toEqual([org, spaceId, userId]);
+          }
+          return [
+            { id: "sub", botKind: "private", is_main: binding === "sub" },
+            { id: "seat", botKind: "ai-organization", is_main: false },
+            { id: "main", botKind: "private", is_main: binding === "main" },
+            { id: "approved", botKind: "public", is_main: false },
+          ];
+        },
+        true,
+        actor,
+        "shared",
+        sessionId,
+      );
+      const result = await app.request(root + "/candidates");
+      expect(result.status).toBe(200);
+      const data = await result.json();
+      expect(data.mainBotId).toBe(binding ?? undefined);
+      expect(data.bots).toMatchObject(
+        binding ? [{ id: binding }, { id: "approved" }] : [{ id: "approved" }],
+      );
+    },
+  );
+
   it("puts the active project assistant first, keeps shared choices, and admits only group_bots on creation", async () => {
     const project = { ...bot, bot_kind: "project", share_id: null, can_invite: false };
     const respond: Respond = (sql, v) => {

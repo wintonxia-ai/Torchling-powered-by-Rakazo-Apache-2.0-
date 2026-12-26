@@ -2,12 +2,8 @@ import type { GoalCommand, GoalDetail, GoalDirectory, GoalDraft } from "@rakazo/
 import { deadlineSignal, readBoundedJsonResponse } from "@rakazo/core";
 import { useQuery } from "@tanstack/react-query";
 import { recheckSessionOnUnauthorized } from "../../../lib/query/rpc";
-import {
-  authorizedList,
-  keepScopedData,
-  navigationKey,
-  reportNavigationStatus,
-} from "../../../shell-v3/navigation-cache";
+import { overviewSpaces } from "../../../shell-v3/directory";
+import { authorizedList, keepScopedData, navigationKey } from "../../../shell-v3/navigation-cache";
 import { useWorkspace } from "../../../shell-v3/workspace-context";
 
 import { assertSpace } from "../connected/wave5/schedule-work-api";
@@ -73,7 +69,6 @@ export async function requestGoal<T>(
     headers: { "content-type": "application/json", "x-rakazo-space-id": space },
   });
   if (response.status === 401) recheckSessionOnUnauthorized(401);
-  if (response.status === 401 || response.status === 403) reportNavigationStatus(response.status);
   if (!response.ok && (response.status === 503 || response.status === 409)) {
     const detail = await response.json().catch(() => null);
     throw Object.assign(
@@ -115,7 +110,6 @@ export async function deleteGoal(space: string, id: string, signal?: AbortSignal
     headers: { "content-type": "application/json", "x-rakazo-space-id": space },
   });
   if (response.status === 401) recheckSessionOnUnauthorized(401);
-  if (response.status === 401 || response.status === 403) reportNavigationStatus(response.status);
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
     throw Error(
@@ -152,27 +146,6 @@ function goalRequestStatus(error: unknown) {
   return undefined;
 }
 
-function isAuthFailure(error: unknown) {
-  const status = goalRequestStatus(error);
-  if (status === 401 || status === 403) return true;
-  return error instanceof Error && /无权|登录已过期/.test(error.message);
-}
-
-async function loadSpaceBots(spaces: { id: string; name: string }[], signal: AbortSignal) {
-  const pages = await Promise.all(
-    spaces.map(async (space) => {
-      try {
-        const page = await requestGoal<GoalPage>(space.id, null, undefined, signal);
-        return page;
-      } catch (error) {
-        if (isAuthFailure(error)) throw error;
-        return null;
-      }
-    }),
-  );
-  return pages.flatMap((page) => page?.bots ?? []);
-}
-
 async function fetchGoalsOverview(signal: AbortSignal) {
   const limit = deadlineSignal(20000, signal);
   const response = await fetch("/api/torchling/goals/overview", {
@@ -185,7 +158,6 @@ async function fetchGoalsOverview(signal: AbortSignal) {
   });
   if (response.status === 401) recheckSessionOnUnauthorized(401);
   if (response.status === 401 || response.status === 403) {
-    reportNavigationStatus(response.status);
     throw Object.assign(
       Error(response.status === 401 ? "登录已过期，请重新登录。" : "无权访问目标列表。"),
       { status: response.status },
@@ -199,9 +171,15 @@ async function fetchGoalsOverview(signal: AbortSignal) {
 export function useGoalsOverview() {
   const { data, activeSpaceId } = useWorkspace();
   const uid = data.uid;
-  const spaces = (data.spaces ?? []).map((space) => ({ id: space.id, name: space.name }));
+  const spaces = overviewSpaces(data);
   return useQuery({
-    queryKey: ["torchling", "goals-overview", uid, navigationKey(uid, activeSpaceId)],
+    queryKey: [
+      "torchling",
+      "goals-overview",
+      uid,
+      navigationKey(uid, activeSpaceId),
+      spaces.map((s) => s.id),
+    ],
     gcTime: 0,
     staleTime: 0,
     retry: false,
@@ -211,14 +189,12 @@ export function useGoalsOverview() {
       const overview = await fetchGoalsOverview(signal);
       if (overview) {
         if (overview.uid && overview.uid !== uid) throw Error("账号已变化");
-        const bots = overview.bots?.length
-          ? overview.bots
-          : await loadSpaceBots(
-              overview.visibleSpaces.length ? overview.visibleSpaces : spaces,
-              signal,
-            );
+        const bots = overview.bots ?? [];
         return {
           ...overview,
+          visibleSpaces: spaces.filter((space) =>
+            overview.visibleSpaces.some((s) => s.id === space.id),
+          ),
           bots,
           goals: overview.goals.map((goal) => ({
             ...goal,
@@ -226,22 +202,18 @@ export function useGoalsOverview() {
           })),
         };
       }
-      const targets = spaces.length
-        ? spaces
-        : activeSpaceId
-          ? [{ id: activeSpaceId, name: "当前空间" }]
-          : [];
       const pages = await Promise.all(
-        targets.map(async (space) => {
+        spaces.map(async (space) => {
           try {
             const page = await requestGoal<GoalPage>(space.id, null, undefined, signal);
-            return { space, page };
+            return page.spaceId === space.id ? { space, page } : null;
           } catch (error) {
-            if (isAuthFailure(error)) throw error;
+            if (signal.aborted || goalRequestStatus(error) === 401) throw error;
             return null;
           }
         }),
       );
+      if (spaces.length && !pages.some(Boolean)) throw Error("无法读取目标，请核对空间权限。");
       const bots = pages.flatMap((entry) => entry?.page.bots ?? []);
       const goals = pages.flatMap((entry) =>
         entry
@@ -274,14 +246,14 @@ export function useGoalsOverview() {
 
 export function useGoals(id?: string, spaceOverride?: string) {
   const { data, activeSpaceId } = useWorkspace();
-  const space = spaceOverride || activeSpaceId || "";
+  const space = spaceOverride ?? activeSpaceId ?? "";
   const key = ["torchling", "goals", data.uid, space];
   const list = useQuery({
     ...authorizedList,
     placeholderData: keepScopedData(data.uid, space),
     refetchOnWindowFocus: "always" as const,
     queryKey: [...key, "list"],
-    enabled: !!space,
+    enabled: !!id && !!space,
     queryFn: async ({ signal }) => {
       const page = await requestGoal<GoalPage>(space, null, undefined, signal);
       if (page.spaceId !== space) throw Error("空间已变更");

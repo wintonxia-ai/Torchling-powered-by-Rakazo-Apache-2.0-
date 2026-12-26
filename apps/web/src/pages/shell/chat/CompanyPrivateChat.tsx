@@ -37,7 +37,7 @@ import type { ReplyTarget } from "./MessageTools";
 import { Dictate, ReplyPreview } from "./MessageTools";
 import type { PublicGuide } from "./PublicBotGuide";
 import { PublicBotGuide } from "./PublicBotGuide";
-import type { HistoryPage, Turn } from "./private-chat/history";
+import type { HistoryPage, ServiceTopic, Turn } from "./private-chat/history";
 import { AccessDenied, ChatUnavailable, history, RoleChanged } from "./private-chat/history";
 import { useMessageScroll } from "./private-chat/use-message-scroll";
 import type { Receipt } from "./private-chat/use-private-send";
@@ -185,6 +185,8 @@ function Review({ url, bot }: AuditProps) {
   );
 }
 type ChatProps = {
+  threadId?: string;
+  threadTabs?: (topics: ServiceTopic[]) => ReactNode;
   hasPreview?: boolean;
   retired?: boolean;
   onAccess?: (bot: string, allowed: boolean, retiredHistory?: boolean) => void;
@@ -201,7 +203,7 @@ export function CompanyPrivateChat(props: ChatProps) {
   const space = useBoundSpaceId();
   return (
     <ChatSession
-      key={JSON.stringify([uid, space, props.projectId, props.bot])}
+      key={JSON.stringify([uid, space, props.projectId, props.bot, props.threadId])}
       {...props}
       uid={uid}
     />
@@ -252,7 +254,7 @@ function ChatSession({ uid, onAccess, ...props }: ChatProps & { uid: string | nu
     background.current = request;
     const signal = AbortSignal.any([grant.signal, request.signal]);
     try {
-      const next = await history(url, signal, props.projectId);
+      const next = await history(url, signal, props.projectId, props.threadId);
       if (signal.aborted) return;
       onAccess?.(
         props.bot,
@@ -273,14 +275,14 @@ function ChatSession({ uid, onAccess, ...props }: ChatProps & { uid: string | nu
             : new ChatUnavailable("无法读取私聊，请重试。"),
         );
     }
-  }, [url, stop, props.projectId, onAccess, props.bot]);
+  }, [url, stop, props.projectId, onAccess, props.bot, props.threadId]);
   const refresh = useCallback(() => {
     // Each operation belongs to the history check that authorized it.
     current.current?.abort();
     setChecking(true);
     const ac = new AbortController();
     current.current = ac;
-    void history(url, ac.signal, props.projectId).then(
+    void history(url, ac.signal, props.projectId, props.threadId).then(
       (data) => {
         if (ac.signal.aborted) return;
         setChecking(false);
@@ -300,7 +302,7 @@ function ChatSession({ uid, onAccess, ...props }: ChatProps & { uid: string | nu
         );
       },
     );
-  }, [url, stop, props.projectId, onAccess, props.bot]);
+  }, [url, stop, props.projectId, onAccess, props.bot, props.threadId]);
   useLayoutEffect(() => {
     refresh();
     return () => current.current?.abort();
@@ -481,6 +483,8 @@ function SharedLedger({ uid, bot }: { uid: string; bot: string }) {
   return home ? <PublicLedger ctx={{ uid, home, bot }} /> : null;
 }
 function ActiveChat({
+  threadId,
+  threadTabs,
   receipt,
   retired,
   projectId,
@@ -570,6 +574,7 @@ function ActiveChat({
         url + (before ? `?before=${encodeURIComponent(before)}` : ""),
         AbortSignal.any([jump, signal]),
         projectId,
+        threadId,
       );
       if (r.conversationId !== page.conversationId) throw new AccessDenied();
       return { turns: r.turns, before: r.turns.length === 60 ? r.turns[0]?.id : undefined };
@@ -600,7 +605,8 @@ function ActiveChat({
     else toast.error(errorText(error, fallback));
   }
   const earlier = useSave<string, HistoryPage>({
-    save: (before) => history(`${url}?before=${encodeURIComponent(before)}`, signal, projectId),
+    save: (before) =>
+      history(`${url}?before=${encodeURIComponent(before)}`, signal, projectId, threadId),
     onFailed: (error) => handleFailure(error, "无法读取更早消息"),
     onSaved: (r) => {
       if (signal.aborted) return;
@@ -661,6 +667,7 @@ function ActiveChat({
   }
   const send = usePrivateSend({
     url,
+    threadId,
     signal,
     reply,
     projectId,
@@ -834,6 +841,7 @@ function ActiveChat({
           </Button>
         )}
       </ChatHeader>
+      {!restriction && panel === "chat" && threadTabs?.(page.topics ?? [])}
       {!restriction && goalContext && panel === "chat" && (
         <GoalPrompt
           botId={bot}
@@ -935,7 +943,7 @@ function ActiveChat({
                         stream: streaming,
                         partial,
                         edit: async (id) => {
-                          const current = await history(url, signal, projectId).catch(
+                          const current = await history(url, signal, projectId, threadId).catch(
                             (error: Error) => {
                               handleFailure(error, "无法核对原消息");
                               throw error;

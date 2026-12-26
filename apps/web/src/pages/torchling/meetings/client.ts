@@ -1,9 +1,11 @@
+import { deadlineSignal, readBoundedJsonResponse } from "@rakazo/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { meetingRate, yuan } from "../../../../../../packages/contracts/src/ai-meetings/currency";
 import type { Meeting, Template } from "../../../../../../packages/contracts/src/ai-meetings/types";
 import { useSave } from "../../../lib/query/query";
-import { authorizedList, keepScopedData } from "../../../shell-v3/navigation-cache";
+import { recheckSessionOnUnauthorized } from "../../../lib/query/rpc";
+import { authorizedList, keepScopedData, navigationKey } from "../../../shell-v3/navigation-cache";
 import { useLiveRefresh } from "../../../stage-a/live/transport";
 
 export type {
@@ -93,6 +95,55 @@ export async function request<T>(
   if (!res.ok || !data.ok) throw Error(errors[data.code] ?? "无法读取或提交会议，请核对权限和内容");
   return data;
 }
+export function useMeetingListing<T>(
+  { uid, space }: Scope,
+  filters: URLSearchParams,
+  directory: string[] | undefined,
+  enabled: boolean,
+) {
+  const client = useQueryClient();
+  const path = filters.toString();
+  const key = [
+    "torchling",
+    "ai-meetings-overview",
+    uid,
+    navigationKey(uid, space),
+    directory,
+    path,
+  ];
+  const listing = useQuery({
+    queryKey: key,
+    enabled,
+    gcTime: 0,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const limit = deadlineSignal(20000, signal);
+      const response = await fetch(prefix + (path ? "?" + path : ""), {
+        signal: limit,
+        headers: directory ? undefined : { "x-rakazo-space-id": space },
+        cache: "no-store",
+        credentials: "same-origin",
+        mode: "same-origin",
+        redirect: "error",
+      });
+      if (response.status === 401) recheckSessionOnUnauthorized(401);
+      if (!response.ok) throw Error("无法读取会议");
+      const result = await readBoundedJsonResponse<T & { ok?: boolean }>(
+        response,
+        4 * 1024 * 1024,
+        limit,
+      );
+      if (result.ok === false) throw Error("无法读取会议");
+      return result;
+    },
+  });
+  useLiveRefresh(
+    () => enabled && listing.refetch(),
+    () => client.removeQueries({ queryKey: key }),
+  );
+  return listing;
+}
+
 export function useMeetings<T>({ uid, space }: Scope, path: string) {
   const key = ["torchling", uid, "ai-meetings", space, path];
   const client = useQueryClient();

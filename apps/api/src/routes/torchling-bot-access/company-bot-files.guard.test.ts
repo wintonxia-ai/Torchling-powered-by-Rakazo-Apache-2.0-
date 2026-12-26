@@ -10,7 +10,10 @@ import { allowedFile, deniedFile } from "./fixture.test-support.js";
 import type { BotFileAccessRow, BotFileSummary } from "./model.js";
 
 // The company route resolves its tenant from the environment; the fixture serves one enterprise.
-vi.mock("@rakazo/db", () => ({ companyWorkspaceOrg: () => "org-a" }));
+vi.mock("@rakazo/db", async (original) => ({
+  ...(await original<typeof import("@rakazo/db")>()),
+  companyWorkspaceOrg: () => "org-a",
+}));
 vi.mock("../company-chat-model-consent.js", () => ({
   companyChatConsent: () => {
     throw new Error("No model access in the route fixture");
@@ -71,7 +74,9 @@ function fixture(options: { admin?: boolean; applicant?: boolean; canSend?: bool
       state.lastPrompt = String(args[2]);
       return rows();
     }
-    if (sql.startsWith("SELECT seq::text AS id,prompt FROM"))
+    if (sql.startsWith("SELECT DISTINCT ON (topic)"))
+      return rows({ id: "abcdef01-2345", title: "历史测试" });
+    if (sql.startsWith("SELECT seq::text AS id,prompt,answer,state,"))
       return rows({ id: "2", prompt: state.lastPrompt });
     if (sql.startsWith("SELECT seq::text AS id, prompt AS text"))
       return rows({ id: "1", text: "earlier turn", answer: "earlier answer", state: "done" });
@@ -316,6 +321,42 @@ describe("a granted member keeps list, search and read", () => {
     await expectRefused(await get(f.app, "/files/not-a-uuid"), 404, []);
     expect(f.calls.some((call) => call.sql.includes("/* t52:file-access */"))).toBe(false);
   });
+});
+
+it("binds service topic history, pagination and replay to the admitted DM", async () => {
+  const f = fixture();
+  const id = "abcdef01-2345";
+  const url = "?threadId=" + id;
+  const res = await get(f.app, url);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({ threadId: id, topics: [{ id }] });
+  await get(f.app, url + "&before=12");
+  const reads = f.calls.filter((call) =>
+    call.sql.startsWith("SELECT seq::text AS id, prompt AS text"),
+  );
+  expect(reads.map((r) => r.params)).toEqual([
+    ["conversation-1", null, null, null, id],
+    ["conversation-1", "12", null, null, id],
+  ]);
+  expect(reads[0]?.sql).toContain("left(t.nonce::text,13)");
+  expect(f.calls.find((call) => call.sql.startsWith("SELECT DISTINCT ON (topic)"))?.sql).toContain(
+    "workbench_hidden",
+  );
+  for (let i = 0; i < 2; i++) {
+    const sent = await f.app.request(base + url, {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({ nonce: F1, text: "测试" }),
+    });
+    expect(sent.status).toBe(202);
+  }
+  expect(
+    f.calls
+      .filter((c) => c.sql.startsWith("INSERT INTO torchling_governance.bot_dm_turn"))
+      .map((c) => c.params[1]),
+  ).toEqual(Array(2).fill(id + "-8111-8111-111111111111"));
+  expect((await get(f.app, "?threadId=other")).status).toBe(400);
+  expect((await get(fixture({ canSend: false }).app, url)).status).toBe(403);
 });
 
 describe("a file denial does not revoke the conversation", () => {

@@ -10,14 +10,12 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useReplyProfile } from "../../lib/models/reply-model";
 import { useSave } from "../../lib/query/query";
 import type { PublicGuide } from "../../pages/shell/chat/PublicBotGuide";
-import type { Turn } from "../../pages/shell/chat/private-chat/history";
 import { Timestamp } from "../../pages/torchling/ConversationPanel";
 import type { HistoryAction } from "../../pages/torchling/history-jump";
 import { historyAction } from "../../pages/torchling/history-jump";
 import {
   extractPublicBotSkills,
   formatPublicModelPolicy,
-  PublicBotHistoryList,
   PublicBotReadOnlyCards,
   usePublicBotComposerSkills,
 } from "./public-bot-details";
@@ -623,18 +621,12 @@ export function ServiceContext({
   projectId,
   admin = false,
   guide,
-  turns,
-  summary,
-  onJump,
 }: {
-  onJump?: () => void;
   uid: string;
   bot: string;
   projectId?: string;
   admin?: boolean;
   guide?: PublicGuide | null;
-  turns?: readonly Turn[];
-  summary?: string;
 }) {
   const focus: Focus = { uid, bot, project: projectId, service: true };
   const query = useInsight<Runtime>(focus, "context");
@@ -665,31 +657,6 @@ export function ServiceContext({
         modelLabel={formatPublicModelPolicy(model.label, runtime?.audit.model)}
         standardVersion={standardVersion}
       />
-      {runtime ? (
-        <section aria-label="历史话题" data-testid="public-bot-history" className="space-y-2 pt-1">
-          <div className="flex items-center gap-1.5">
-            <History aria-hidden className="size-4 text-tone-gold" />
-            <SectionHeading variant="title">历史话题</SectionHeading>
-          </div>
-          {runtime.topics.length ? (
-            <div className="ms-1 border-s ps-3">
-              {runtime.topics.map((t) => (
-                <TopicCard
-                  key={t.id}
-                  item={t}
-                  focus={focus}
-                  conversation={runtime.conversationId ?? ""}
-                  onJump={onJump}
-                />
-              ))}
-            </div>
-          ) : (
-            <p className="text-label text-muted-foreground">首轮问答完成后会在这里归纳话题。</p>
-          )}
-        </section>
-      ) : (
-        <PublicBotHistoryList turns={turns} summary={summary} />
-      )}
       {admin && runtime && (
         <details
           data-testid="admin-tech-diagnostics"

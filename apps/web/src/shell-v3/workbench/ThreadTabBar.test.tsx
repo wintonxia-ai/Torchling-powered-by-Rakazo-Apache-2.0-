@@ -81,7 +81,9 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function renderBar(overrides: Partial<Parameters<typeof ThreadTabBar>[0]> = {}) {
+async function renderBar(
+  overrides: Partial<Extract<Parameters<typeof ThreadTabBar>[0], { rpc: RpcClient }>> = {},
+) {
   const rpc = (overrides.rpc as RpcClient | undefined) ?? rpcStub();
   const navigate = vi.fn();
   const focusComposer = vi.fn();

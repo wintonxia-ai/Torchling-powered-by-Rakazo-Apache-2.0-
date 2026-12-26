@@ -270,14 +270,10 @@ export function PublicBotServiceSummary({
   bot,
   projectId,
   guide,
-  turns,
-  summary,
 }: {
   bot: string;
   projectId?: string;
   guide?: PublicGuide | null;
-  turns?: readonly Turn[];
-  summary?: string;
 }) {
   const model = useReplyProfile(bot, projectId ?? null);
   const composerSkills = usePublicBotComposerSkills(bot, true);
@@ -292,7 +288,6 @@ export function PublicBotServiceSummary({
         skills={skills}
         modelLabel={formatPublicModelPolicy(model.label)}
       />
-      <PublicBotHistoryList turns={turns} summary={summary} />
     </div>
   );
 }

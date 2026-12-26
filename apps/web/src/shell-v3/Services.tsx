@@ -7,6 +7,7 @@ import { AiMeetingCenter } from "../pages/torchling/meetings/AiMeetingCenter";
 import { TasksPage } from "../pages/torchling/tasks";
 import { CrossOrganizationWorkflows } from "../pages/torchling/workflows";
 import { WorkflowManager } from "../pages/workflows/workflow-manager";
+import { overviewSpaces } from "./directory";
 import { Embedded, ModuleTabs, SpaceSwitcher, useWorkspaceBots } from "./Embedded";
 import { navigationKey, usePageScroll } from "./navigation-cache";
 import { capabilities, tasks } from "./registry";
@@ -30,19 +31,33 @@ export function Services({ section, tab }: { section: "capability" | "tasks"; ta
   const bot = data.bots.find((b) => b.isMain)?.id;
   const root = `/w/${section}`;
   const list = task && active === "list";
+  const aggregate = task && (active === "goals" || active === "meetings");
   const scroll = usePageScroll(data.uid, activeSpaceId, section + "/" + active);
   const identity = JSON.stringify(navigationKey(data.uid, activeSpaceId));
   if (enterprise && (params.has("spaceId") || params.has("space")))
     return <Navigate replace to="/w/tasks/workflows" />;
-  if (task && !enterprise && ((!list && !params.has("spaceId")) || (tab && active !== tab))) {
+  if (aggregate) {
+    const spaces = overviewSpaces(data);
+    const q = new URLSearchParams(params);
+    for (const key of ["spaceId", "space", "scope"]) {
+      const ids = params.getAll(key);
+      const valid = ids.filter((id) => spaces.some((space) => space.id === id));
+      if (valid.length === ids.length && (key === "scope" || ids.length <= 1)) continue;
+      q.delete(key);
+      if (key === "scope") for (const id of valid) q.append(key, id);
+    }
+    if (q.toString() !== params.toString())
+      return <Navigate replace to={{ pathname: location.pathname, search: q.toString() }} />;
+  }
+  if (list && tab && active !== tab) {
     const q = new URLSearchParams(params);
     if (!q.has("spaceId") && activeSpaceId) q.set("spaceId", activeSpaceId);
-    if (tab && active !== tab) q.set("workId", tab);
+    q.set("workId", tab);
     return (
       <Navigate
         replace
         to={{
-          pathname: active === "meetings" ? location.pathname : `${root}/${active}`,
+          pathname: `${root}/${active}`,
           search: q.toString(),
         }}
       />
@@ -87,11 +102,11 @@ export function Services({ section, tab }: { section: "capability" | "tasks"; ta
           projectId={data.spaces.find((s) => s.id === activeSpaceId && s.kind === "project")?.id}
         />
       )}
-      {active === "meetings" && activeSpaceId && (
+      {active === "meetings" && (
         <AiMeetingCenter
           key={JSON.stringify([data.uid, activeSpaceId])}
           uid={data.uid}
-          space={activeSpaceId}
+          space={activeSpaceId ?? ""}
         />
       )}
       {active === "goals" && <Goals key={activeSpaceId} />}

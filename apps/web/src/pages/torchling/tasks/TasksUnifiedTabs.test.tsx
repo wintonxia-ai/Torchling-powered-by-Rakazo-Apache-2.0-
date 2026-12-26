@@ -8,6 +8,7 @@ import { QueryUserProvider } from "../../../lib/query/query";
 import { createQueryRoot } from "../../../lib/query/query-root.test-support";
 import { SpaceRpcProvider } from "../../../lib/query/space-rpc";
 import type { Directory } from "../../../shell-v3/directory";
+import { bindNavigationSession, navigationAccess } from "../../../shell-v3/navigation-cache";
 import { Goals } from "../goals";
 import { AiMeetingCenter } from "../meetings/AiMeetingCenter";
 import { QuickDetail } from "./QuickForm";
@@ -47,7 +48,7 @@ vi.mock("../../../stage-a/live/transport", () => ({
   useLiveRefresh: () => undefined,
 }));
 vi.mock("../../../shell-v3/KeepAliveHost", () => ({
-  useKeepAliveActive: () => true,
+  useKeepAliveActive: () => slotActive,
 }));
 vi.mock("../../../components/account/ConfirmIdentityDialog", async () => {
   const { useEffect } = await import("react");
@@ -67,6 +68,7 @@ vi.mock("../../../components/account/ConfirmIdentityDialog", async () => {
   };
 });
 
+let slotActive = true;
 const request = vi.fn<typeof fetch>();
 let host: HTMLDivElement;
 let root: ReturnType<typeof createQueryRoot>;
@@ -155,6 +157,7 @@ beforeEach(() => {
       disconnect() {}
     },
   );
+  slotActive = true;
   request.mockReset();
   vi.stubGlobal("fetch", request);
   host = document.createElement("div");
@@ -183,6 +186,20 @@ async function mount(node: ReactNode, path: string) {
   );
 }
 
+it("fetches the current task list before any KeepAlive slot activates", async () => {
+  slotActive = false;
+  request.mockImplementation(async (input) =>
+    String(input).includes("work-overview")
+      ? overview([personalTask()])
+      : Response.json({ ok: true, items: [], nextCursor: null }),
+  );
+  await mount(<TasksPage />, "/w/tasks/list");
+  expect(
+    request.mock.calls.filter(([url]) => String(url) === "/api/torchling/work-overview?limit=50"),
+  ).toHaveLength(1);
+  await vi.waitFor(() => expect(host.textContent).toContain("个人轻量任务"));
+  expect(host.textContent).not.toContain("正在加载任务");
+});
 it("unifies the three task tabs with shared shell, stats and space capsules", async () => {
   request.mockImplementation(async (input) => {
     const url = String(input);
@@ -282,7 +299,9 @@ it("lets personal lightweight tasks complete in one click and keeps collaborativ
   await mount(<TasksPage />, "/w/tasks/list");
   await vi.waitFor(() => expect(host.textContent).toContain("个人轻量任务"));
   expect(host.textContent).toContain("等待材料");
-  expect(host.querySelector('[aria-label="完成任务：个人轻量任务"]')).toBeTruthy();
+  const checkbox = host.querySelector('[aria-label="完成任务：个人轻量任务"]')!;
+  expect(checkbox.parentElement?.className).toContain("flex items-start gap-2.5");
+  expect(checkbox.parentElement?.querySelector("button")?.textContent).toBe("个人轻量任务");
   expect(host.querySelector('[aria-label="完成任务：多人协作任务"]')).toBeNull();
   expect(host.textContent).toContain("多人协作任务");
   await act(async () => {
@@ -520,7 +539,7 @@ it("opens cross-space meetings with spaceId and loads Ledger from the meeting sp
     if (url.includes("ai-meetings"))
       return Response.json({
         ok: true,
-        items: space === "team" ? [reviewMeeting("team", "项目评审会")] : [],
+        items: space === null ? [reviewMeeting("team", "项目评审会")] : [],
         counts: { runningMeetings: 0, pendingMeMeetings: 0, pendingMyDecisions: 1 },
         nextCursor: null,
       });
@@ -579,67 +598,76 @@ it("opens cross-space meetings with spaceId and loads Ledger from the meeting sp
   );
 });
 
-it("loads history live meetings for every visible space capsule", async () => {
-  const historySpaces: string[] = [];
-  request.mockImplementation(async (input, init) => {
-    const url = String(input);
-    const space = new Headers(init?.headers).get("x-rakazo-space-id") ?? "";
-    if (url.includes("/live-meetings/history")) {
-      historySpaces.push(space);
-      return Response.json({
-        meetings: [
-          {
-            meetingId: `${space}-live`,
-            meetingNumber: "012345678",
-            title: space === "team" ? "项目历史周会" : "个人历史周会",
-            spaceId: space,
-            hostUserId: "me",
-            groupId: null,
-            calendarEventId: null,
-            state: "ended",
-            scheduledAt: null,
-            startedAt: "2026-12-26T04:00:00Z",
-            endedAt: "2026-12-26T05:00:00Z",
-            humanCount: 2,
-            botCount: 1,
-            minutesFileId: null,
-          },
-        ],
-        nextCursor: null,
-      });
-    }
-    if (url.includes("ai-meetings"))
-      return Response.json({
-        ok: true,
-        items: [],
-        counts: { runningMeetings: 0, pendingMeMeetings: 0, pendingMyDecisions: 0 },
-        nextCursor: null,
-      });
-    return Response.json({ ok: true, items: [] });
-  });
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  await act(async () =>
-    root.render(
-      <QueryClientProvider client={client}>
-        <QueryUserProvider value="me">
-          <MemoryRouter initialEntries={["/w/tasks/meetings?tab=live"]}>
-            <AiMeetingCenter uid="me" space="home" />
-          </MemoryRouter>
-        </QueryUserProvider>
-      </QueryClientProvider>,
-    ),
-  );
-  await vi.waitFor(() => expect(host.textContent).toContain("项目历史周会"));
-  expect(host.textContent).toContain("个人历史周会");
-  expect(historySpaces).toEqual(expect.arrayContaining(["home", "team"]));
-});
+it.each([false, true])(
+  "loads available live history when one space is forbidden: %s",
+  async (denied) => {
+    bindNavigationSession("me", "org");
+    const before = navigationAccess();
+    const historySpaces: string[] = [];
+    request.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const space = new Headers(init?.headers).get("x-rakazo-space-id") ?? "";
+      if (url.includes("/live-meetings/history")) {
+        historySpaces.push(space);
+        if (denied && space === "team")
+          return Response.json({ code: "FORBIDDEN" }, { status: 403 });
+        return Response.json({
+          meetings: [
+            {
+              meetingId: `${space}-live`,
+              meetingNumber: "012345678",
+              title: space === "team" ? "项目历史周会" : "个人历史周会",
+              spaceId: space,
+              hostUserId: "me",
+              groupId: null,
+              calendarEventId: null,
+              state: "ended",
+              scheduledAt: null,
+              startedAt: "2026-12-26T04:00:00Z",
+              endedAt: "2026-12-26T05:00:00Z",
+              humanCount: 2,
+              botCount: 1,
+              minutesFileId: null,
+            },
+          ],
+          nextCursor: null,
+        });
+      }
+      if (url.includes("ai-meetings"))
+        return Response.json({
+          ok: true,
+          items: [],
+          counts: { runningMeetings: 0, pendingMeMeetings: 0, pendingMyDecisions: 0 },
+          nextCursor: null,
+        });
+      return Response.json({ ok: true, items: [] });
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <QueryUserProvider value="me">
+            <MemoryRouter initialEntries={["/w/tasks/meetings?tab=live"]}>
+              <AiMeetingCenter uid="me" space="home" />
+            </MemoryRouter>
+          </QueryUserProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    await vi.waitFor(() => expect(host.textContent).toContain("个人历史周会"));
+    expect(host.textContent).toContain(denied ? "部分空间的会议记录不可用" : "项目历史周会");
+    expect(request.mock.calls.some(([url]) => String(url).includes("/ai-meetings"))).toBe(false);
+    expect(navigationAccess()).toBe(before);
+    expect(historySpaces).toEqual(expect.arrayContaining(["home", "team"]));
+  },
+);
 
 it("shows a meeting error instead of the single-space cache after a cross 401", async () => {
   request.mockImplementation(async (input, init) => {
     const url = String(input);
     const space = new Headers(init?.headers).get("x-rakazo-space-id");
     if (url.includes("ai-meetings")) {
-      if (space === "team") return new Response(null, { status: 401 });
+      if (space === null) return new Response(null, { status: 401 });
       return Response.json({
         ok: true,
         items: [reviewMeeting("home", "单空间缓存会议")],
@@ -663,6 +691,38 @@ it("shows a meeting error instead of the single-space cache after a cross 401", 
   );
   await vi.waitFor(() => expect(host.textContent).toContain("会议暂不可用"));
   expect(host.textContent).not.toContain("单空间缓存会议");
+});
+
+it("keeps a successful space on a single 403 during the legacy fallback", async () => {
+  bindNavigationSession("me", "org");
+  const before = navigationAccess();
+  request.mockImplementation(async (input, init) => {
+    if (String(input).includes("/goals/overview")) return new Response(null, { status: 404 });
+    if (new Headers(init?.headers).get("x-rakazo-space-id") === "team")
+      return Response.json({ code: "FORBIDDEN" }, { status: 403 });
+    return Response.json({
+      spaceId: "home",
+      kind: "private",
+      bots: [],
+      goals: [{ id: "g", title: "仍可查看的目标", status: "active", total: 0, completed: 0 }],
+    });
+  });
+  await mount(<Goals />, "/w/tasks/goals");
+  await vi.waitFor(() => expect(host.textContent).toContain("仍可查看的目标"));
+  expect(navigationAccess()).toBe(before);
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it("shows a scoped refusal inside meetings and leaves navigation alone", async () => {
+  bindNavigationSession("me", "org");
+  const before = navigationAccess();
+  request.mockImplementation(async () => Response.json({ code: "FORBIDDEN" }, { status: 403 }));
+  await mount(<AiMeetingCenter uid="me" space="home" />, "/w/tasks/meetings?scope=team");
+  await vi.waitFor(() => expect(host.textContent).toContain("会议暂不可用"));
+  expect(request.mock.calls.map(([url]) => String(url))).toEqual([
+    "/api/v1/torchling/ai-meetings?spaceId=team",
+  ]);
+  expect(navigationAccess()).toBe(before);
 });
 
 it("rethrows a goals 401 from the overview fallback instead of an empty list", async () => {

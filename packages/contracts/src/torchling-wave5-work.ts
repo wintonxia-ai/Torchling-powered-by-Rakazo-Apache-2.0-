@@ -1,5 +1,25 @@
 import type { Wave5Mechanism } from "./torchling-wave5-collab.js";
 import type { WorkDecisionSummary } from "./torchling-work-decisions.js";
+export function supportsGoalsAndMeetings(space: {
+  kind?: string;
+  lifecycle?: { state?: string } | null;
+  archivedAt?: string | null;
+  archived?: boolean;
+  pausedAt?: string | null;
+  deletingAt?: string | null;
+  readOnly?: boolean;
+}) {
+  return (
+    (space.kind === "private" || space.kind === "project" || space.kind === "ai-organization") &&
+    space.lifecycle?.state !== "archived" &&
+    !space.archivedAt &&
+    !space.archived &&
+    !space.pausedAt &&
+    !space.deletingAt &&
+    !space.readOnly
+  );
+}
+
 export const wave5TaskPermissions = [
   "work_read",
   "work_schedule_read",

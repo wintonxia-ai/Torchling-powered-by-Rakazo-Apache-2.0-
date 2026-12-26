@@ -35,6 +35,7 @@ import { requestBodyLimit } from "../http/request-body-limit.js";
 import { authorizeReadOnly, bindSpace } from "../routes/torchling-work/access.js";
 import { WorkError } from "../routes/torchling-work/model.js";
 import type { mountWorkDecisions } from "./wave5/work-decisions-routes.js";
+import { goalAndMeetingSpaces } from "./wave5/work-overview.js";
 
 type Services = Pick<
   Parameters<typeof mountWorkDecisions>[1],
@@ -110,12 +111,7 @@ const meetingQuery = input.list.extend({
 
 export async function meetingsOverview(c: Context, q: z.infer<typeof meetingQuery>) {
   const { tx, org, userId } = c;
-  const { rows: spaces } = await tx.query<{ id: string; kind: string; name: string }>(
-    `SELECT v.id,v.kind,s.name FROM torchling_governance.visible_workspaces($1,$2) v
-     JOIN public.spaces s ON s.id=v.id AND s."organizationId"=$1 ORDER BY v.id`,
-    [org, userId],
-  );
-  ensure(!q.spaceId || q.spaceId.every((id) => spaces.some((s) => s.id === id)));
+  const spaces = await goalAndMeetingSpaces(c, q.spaceId);
   const active = spaces.filter((s) => !q.spaceId || q.spaceId.includes(s.id));
   const counts = { runningMeetings: 0, pendingMeMeetings: 0, pendingMyDecisions: 0 };
   type Page = Awaited<ReturnType<typeof catalog>>;
@@ -200,7 +196,9 @@ export function mountAiMeetings(app: Hono, d: Services) {
     );
     ensure(req.headers.get("cookie"));
     const s = await d.session(req);
-    ensure(s?.sessionId && s.actor.spaceId === req.headers.get("x-rakazo-space-id"));
+    const space = req.headers.get("x-rakazo-space-id");
+    const overview = req.method === "GET" && h.req.path === base;
+    ensure(s?.sessionId && ((overview && space === null) || s.actor.spaceId === space));
     if (req.method === "POST") {
       ensure(req.headers.get("origin") === d.origin);
       ensure(
@@ -362,15 +360,19 @@ export function mountAiMeetings(app: Hono, d: Services) {
       ensure(raw && typeof raw === "object" && "maxCostFen" in raw, 400, "INVALID_COST");
     return create(c, data, key);
   });
-  route("get", "", ({ c, h }) =>
-    meetingsOverview(
+  route("get", "", ({ c, h }) => {
+    const { spaceIds, ...query } = h.req.query();
+    ensure(spaceIds === undefined || query.spaceId === undefined, 400, "INVALID_INPUT");
+    return meetingsOverview(
       c,
       meetingQuery.parse({
-        ...h.req.query(),
-        spaceId: h.req.queries("spaceId")?.flatMap((s) => s.split(",")),
+        ...query,
+        spaceId: h.req
+          .queries(spaceIds === undefined ? "spaceId" : "spaceIds")
+          ?.flatMap((s) => s.split(",")),
       }),
-    ),
-  );
+    );
+  });
   route("get", "/:id", async ({ c, h }) => inspect(c, await find(c, id.parse(h.req.param("id")))));
   route("post", "/:id/start", async ({ c, raw, h, launch }) => {
     const q = input.start.parse(raw),

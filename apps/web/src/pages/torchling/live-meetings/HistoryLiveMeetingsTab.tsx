@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryUserId } from "../../../lib/query/query";
 import { convertDecisionToQuickWork } from "../tasks/wave5/work-overview-api";
-import { liveMeetingRequest, liveMeetingRoomPath } from "./client";
+import { LiveMeetingApiError, liveMeetingRequest, liveMeetingRoomPath } from "./client";
 
 type LiveDecision = {
   decisionId: string;
@@ -21,7 +21,7 @@ export function HistoryLiveMeetingsTab({
   spaceIds?: readonly string[];
 }) {
   const uid = useQueryUserId();
-  const idsKey = (spaceIds?.length ? [...spaceIds] : [spaceId]).join(",");
+  const idsKey = JSON.stringify(spaceIds ?? [spaceId]);
   const [meetings, setMeetings] = useState<LiveMeetingSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -31,10 +31,24 @@ export function HistoryLiveMeetingsTab({
   const convertingRef = useRef<string | null>(null);
   useEffect(() => {
     let active = true;
-    const ids = idsKey.split(",").filter(Boolean);
+    const ids: string[] = JSON.parse(idsKey);
+    const controller = new AbortController();
+    setError(null);
+    setMeetings([]);
+    setOpenId(null);
     void Promise.all(
       ids.map(async (id) => {
-        const data = await liveMeetingRequest(id, "history", {});
+        const data = await liveMeetingRequest(
+          id,
+          "history",
+          {},
+          undefined,
+          controller.signal,
+        ).catch((error: unknown) => {
+          if (error instanceof LiveMeetingApiError && error.status === 403) return null;
+          throw error;
+        });
+        if (!data) return null;
         return data.meetings.map((meeting) => ({
           ...meeting,
           spaceId: meeting.spaceId || id,
@@ -42,13 +56,16 @@ export function HistoryLiveMeetingsTab({
       }),
     )
       .then((groups) => {
-        if (active) setMeetings(groups.flat());
+        if (!active) return;
+        setMeetings(groups.flatMap((group) => group ?? []));
+        if (groups.includes(null)) setError("部分空间的会议记录不可用。");
       })
       .catch((err: unknown) => {
         if (active) setError(err instanceof Error ? err.message : "无法读取历史在线会议");
       });
     return () => {
       active = false;
+      controller.abort();
     };
   }, [idsKey]);
 

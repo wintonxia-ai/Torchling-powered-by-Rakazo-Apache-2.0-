@@ -64,7 +64,10 @@ export function consentStatus(url: string, signal: AbortSignal, projectId?: stri
   reads.set(signal, pending);
   return result;
 }
+export type ServiceTopic = { id: string; title: string; updatedAt: string };
 export type HistoryPage = {
+  threadId?: string;
+  topics?: ServiceTopic[];
   conversationId?: string;
   turns: Turn[];
   reviewer: boolean;
@@ -75,8 +78,24 @@ export type HistoryPage = {
   readOnly?: boolean;
   readOnlyReason?: "retired" | "suspended" | "revoked";
 };
-export async function history(url: string, signal: AbortSignal, projectId?: string) {
-  const page = await request<HistoryPage>(url, undefined, signal, "chat", projectId);
+export function threadUrl(url: string, threadId?: string) {
+  return threadId
+    ? url + (url.includes("?") ? "&" : "?") + "threadId=" + encodeURIComponent(threadId)
+    : url;
+}
+export async function history(
+  url: string,
+  signal: AbortSignal,
+  projectId?: string,
+  threadId?: string,
+) {
+  const page = await request<HistoryPage>(
+    threadUrl(url, threadId),
+    undefined,
+    signal,
+    "chat",
+    projectId,
+  );
   // Older servers can still include turns when permission has been withdrawn.
   if (
     page.canSend === false &&
@@ -87,6 +106,8 @@ export async function history(url: string, signal: AbortSignal, projectId?: stri
   )
     return page;
   if (page.canSend !== true) throw new ChatUnavailable("暂时无法确认会话权限，已暂停读取和发送。");
+  if (threadId && page.threadId !== threadId && (page.threadId || threadId !== "home"))
+    throw new ChatUnavailable("当前话题不可用，请返回主聊天。");
   return page;
 }
 export async function request<T>(

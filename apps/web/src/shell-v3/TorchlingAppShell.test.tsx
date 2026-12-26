@@ -28,6 +28,7 @@ import { TorchlingHome } from "../pages/torchling/Home";
 import { CustomerPortal } from "./CustomerPortal";
 import { connectedResponse } from "./connected.test-support";
 import type { Directory } from "./directory";
+import { navigationAccess } from "./navigation-cache";
 import { retiredSpaceTarget } from "./registry";
 import { TorchlingAppShell } from "./TorchlingAppShell";
 
@@ -58,7 +59,6 @@ vi.mock("../components/integrations/skills-dialog", () => ({ SkillsPanel: () => 
 vi.mock("../pages/plugins/PluginsOverlay", () => ({ PluginsPanel: () => null }));
 vi.mock("../pages/space/Board", () => ({ BoardPage: () => <p data-board="">看板</p> }));
 vi.mock("../pages/torchling/devices/DevicesPage", () => ({ DevicesPage: () => <p>设备绑定</p> }));
-vi.mock("../pages/torchling/tasks", () => ({ TasksPage: () => null }));
 vi.mock("../pages/Shell", async () => {
   const { WorkbenchList } = await import("./workbench/panels");
   return {
@@ -180,6 +180,34 @@ async function start(
           { kind: "project", bots: [{ id: "approved", status: "在岗" }] },
         ],
       });
+    if (url.startsWith("/api/torchling/work-overview?"))
+      return Response.json({
+        ok: true,
+        visibleSpaces: overrides.spaces ?? directory.spaces,
+        items: [],
+        needsMe: [],
+        groups: [],
+        counts: {
+          total: 0,
+          open: 0,
+          approved: 0,
+          pending_review: 0,
+          returned: 0,
+          mineDeduplicated: 0,
+          myOpenDecisions: 0,
+        },
+      });
+    if (url.startsWith("/api/v1/torchling/work-decisions?"))
+      return Response.json({ ok: true, items: [], nextCursor: null });
+    if (url === "/api/torchling/goals/overview" || url === "/api/v1/torchling/ai-meetings")
+      return Response.json({
+        ok: true,
+        uid: "member",
+        visibleSpaces: overrides.spaces,
+        goals: [],
+        items: [],
+        counts: { runningMeetings: 0, pendingMeMeetings: 0, pendingMyDecisions: 0 },
+      });
     if (url === "/api/torchling/groups/candidates") return Response.json({ humans: [], bots: [] });
     if (url === "/api/torchling/groups" || url === "/api/torchling/groups/inbox")
       return Response.json({
@@ -266,6 +294,74 @@ async function ready(selector: string, content?: string) {
     { timeout: 5000 },
   );
 }
+it.each(["list", "goals", "meetings"])(
+  "cold-starts %s without waiting for single-space bootstrap",
+  async (tab) => {
+    const stuck = prime.mockImplementation(() => new Promise(() => {}));
+    try {
+      await start("/w/tasks/" + tab, false, false, { spaces: directory.spaces });
+      await ready(
+        'nav[aria-label="任务分类"]',
+        tab === "list" ? "暂无任务" : tab === "goals" ? "暂无目标" : "暂无匹配的会议",
+      );
+      expect(stuck).not.toHaveBeenCalled();
+      if (tab === "list") {
+        const reads = request.mock.calls.filter(([url]) => String(url).includes("work-overview"));
+        expect(reads.map(([url]) => url)).toEqual(["/api/torchling/work-overview?limit=50"]);
+        expect(new Headers(reads[0]?.[1]?.headers).has("x-rakazo-space-id")).toBe(false);
+        expect(host.querySelector('[aria-label="任务状态概览"] strong')?.textContent).toBe("0");
+        expect(host.textContent).not.toContain("正在加载任务");
+      }
+    } finally {
+      stuck.mockReset();
+    }
+  },
+);
+it.each(["goals", "meetings"])(
+  "keeps task navigation on %s with stale URL and remembered scopes",
+  async (tab) => {
+    const spaces = [
+      ...directory.spaces,
+      { id: "p", kind: "project", name: "有效项目" },
+      { id: "shared", kind: "shared", name: "公共目录" },
+      { id: "paused", kind: "project", name: "归档项目", lifecycle: { state: "archived" } },
+    ];
+    sessionStorage.setItem(
+      "torchling:workspace-selection:member",
+      JSON.stringify({ module: "revoked" }),
+    );
+    const first = "/w/tasks/" + tab;
+    await start(first + "?spaceId=revoked&scope=shared&scope=paused", false, false, { spaces });
+    const check = async (path: string) => {
+      await ready(
+        'nav[aria-label="任务分类"]',
+        path.endsWith("goals") ? "暂无目标" : "暂无匹配的会议",
+      );
+      expect(router.state.location).toMatchObject({ pathname: path, search: "" });
+      expect(host.textContent).toContain("有效项目");
+      expect(host.textContent).not.toMatch(/访问权限已变化|公共目录|归档项目/);
+      expect(navigationAccess().blocked).toBeFalsy();
+    };
+    await check(first);
+    await act(async () => {
+      await router.navigate("/w/tasks/list?spaceId=home");
+    });
+    await ready('nav[aria-label="任务分类"]');
+    const second = "/w/tasks/" + (tab === "goals" ? "meetings" : "goals");
+    await act(async () =>
+      host.querySelector<HTMLAnchorElement>('a[href="' + second + '"]')!.click(),
+    );
+    await check(second);
+    const reads = request.mock.calls.filter(([url]) => /\/(goals|ai-meetings)/.test(url));
+    expect(reads.map(([url]) => url).sort()).toEqual([
+      "/api/torchling/goals/overview",
+      "/api/v1/torchling/ai-meetings",
+    ]);
+    for (const [, init] of reads)
+      expect(new Headers(init?.headers).has("x-rakazo-space-id")).toBe(false);
+  },
+);
+
 it("recognizes only retired space leaves and always targets the clean board path", () => {
   for (const base of ["w", "torchling"]) {
     for (const name of ["drive", "google-drive", "googleDrive", "gdrive"]) {

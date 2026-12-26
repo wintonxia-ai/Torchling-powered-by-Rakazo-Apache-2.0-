@@ -19,7 +19,7 @@ import {
 import { completeGoal, readiness } from "../../torchling/wave5/goal-evidence-complete.js";
 import { reminderTime } from "../../torchling/wave5/reminder-scheduler.js";
 import { gate, lockSerial } from "../../torchling/wave5/serial-allocator.js";
-import { visibleSpaces } from "../../torchling/wave5/work-overview.js";
+import { goalAndMeetingSpaces } from "../../torchling/wave5/work-overview.js";
 import {
   authorizeReadOnly,
   bindSpace,
@@ -192,8 +192,7 @@ const selection = z
 
 export async function goalsOverview(ctx: Context, spaceId?: string | string[], personal = false) {
   const requested = parse(selection, spaceId);
-  const spaces = (await visibleSpaces(ctx)).filter((s) => !personal || s.kind === "private");
-  check(!requested || requested.every((id) => spaces.some((s) => s.id === id)), 403);
+  const spaces = await goalAndMeetingSpaces(ctx, requested, personal);
   const goals = [];
   try {
     for (const space of spaces) {
@@ -203,8 +202,12 @@ export async function goalsOverview(ctx: Context, spaceId?: string | string[], p
         { org: ctx.org, userId: ctx.userId, spaceId: space.id },
         ctx.ring,
       );
-      for (const goal of await goalRows(scoped)) {
-        goals.push({ ...goal, spaceId: space.id, spaceName: space.name });
+      const rows = await goalRows(scoped);
+      if (!rows.length) continue;
+      const bots = (await candidates(scoped, null))?.bots ?? [];
+      for (const goal of rows) {
+        const botName = bots.find((bot) => bot.id === goal.botId)?.name;
+        goals.push({ ...goal, botName, spaceId: space.id, spaceName: space.name });
       }
     }
   } finally {

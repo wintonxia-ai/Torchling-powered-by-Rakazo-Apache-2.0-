@@ -7,7 +7,6 @@ import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { Notice } from "../../../../components/Notice";
 import { useQueryUserId, useSave } from "../../../../lib/query/query";
 import type { Directory } from "../../../../shell-v3/directory";
-import { useKeepAliveActive } from "../../../../shell-v3/KeepAliveHost";
 import { WorkApiError } from "../api";
 import { ConversationPickerModal } from "../ConversationPickerModal";
 import { useWorkDecisions } from "../decisions/decisions-api";
@@ -92,12 +91,13 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
   const depth = Math.min(1000, Math.max(1, Number(params.get("page")) || 1));
   const anchor = params.get("focus") ?? undefined;
   const [picker, choose] = useState(false);
-  const slotActive = useKeepAliveActive();
   const { pathname, state: locationState } = useLocation();
+  // Tasks render in the router outlet, outside the keep-alive slots.
+  const onList = /^\/w\/tasks(?:\/list)?\/?$/.test(pathname);
   const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!slotActive) choose(false);
-  }, [slotActive]);
+    if (!onList) choose(false);
+  }, [onList]);
   const request = new URLSearchParams({ limit: "50" });
   for (const space of spaces) request.append("spaceId", space);
   if (state) request.set("state", state);
@@ -105,12 +105,12 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
   if (source) request.set("externalSource", source);
   if (mine) request.set("mine", "true");
   const { data, error, reload, remaining, fetching } = useOverview(
-    slotActive && pathname.startsWith("/w/tasks") ? request.toString() : "",
+    onList ? request.toString() : "",
     depth,
     anchor,
   );
   const loading = fetching && !data?.items.length;
-  const inbox = useWorkDecisions({ status: "open", mine: true, spaces }, !error);
+  const inbox = useWorkDecisions({ status: "open", mine: true, spaces }, onList && !error);
   const count = inbox.error ? undefined : (data?.counts.myOpenDecisions ?? inbox.items.length);
   const [selected, select] = useState<string>();
   const [row, selectRow] = useState<OverviewItem>();

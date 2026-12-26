@@ -419,7 +419,7 @@ describe("Screen 3: Public Bot /w/messages right-side details purification", () 
     ).toEqual(["车位租赁办理", "费用报销指引"]);
   });
 
-  it("renders 3 minimalist read-only cards + 历史话题 with zero dev jargon for normal employees", () => {
+  it("renders 3 read-only cards without the legacy history panel with zero dev jargon for normal employees", () => {
     const client = new QueryClient();
     const html = renderToStaticMarkup(
       <MemoryRouter>
@@ -440,12 +440,12 @@ describe("Screen 3: Public Bot /w/messages right-side details purification", () 
       "自动路由（管理员设定）",
       "企业规范",
       "第 3 版",
-      "历史话题",
-      "如何申请地下车位月卡",
     ]) {
       expect(html).toContain(expected);
     }
     for (const forbidden of [
+      "历史话题",
+      "如何申请地下车位月卡",
       "生效认知与规范概览",
       "0 条认知",
       "排除 0 版",
@@ -581,7 +581,10 @@ describe("Screen 3: Public Bot /w/messages right-side details purification", () 
       expect(detailAside.textContent).toContain("已开通能力 / 技能");
       expect(detailAside.textContent).toContain("运行说明（只读）");
       expect(detailAside.textContent).toContain("自动路由（管理员设定）");
-      expect(detailAside.textContent).toContain("历史话题");
+      expect(detailAside.textContent).not.toContain("历史话题");
+      await vi.waitFor(() =>
+        expect(host.querySelector('[data-testid="thread-tab-bar"]')).toBeTruthy(),
+      );
       expect(detailAside.textContent).not.toMatch(
         /生效认知与规范概览|第\s*3\s*层六栏要点|下轮预组装|skill_read|parking\.lease\.submitted|技术诊断（仅管理员）/,
       );
