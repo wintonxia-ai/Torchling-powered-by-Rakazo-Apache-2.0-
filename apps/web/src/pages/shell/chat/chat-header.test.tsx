@@ -280,11 +280,8 @@ it("UX-2026-B2-09 preserves readable main bot title width and >=32px controls on
   expect(identity.className).toContain("min-w-0");
   expect(identity.textContent).toContain("Torchling 主助手");
 
-  const routines = container.querySelector<HTMLButtonElement>('[data-testid="routines-trigger"]')!;
-  expect(routines.className).toContain("h-8");
-  expect(routines.className).toContain("min-w-8");
-  expect(routines.querySelector("span")?.className).toContain("sr-only");
-  expect(routines.querySelector("span")?.className).toContain("sm:not-sr-only");
+  expect(container.querySelector('[data-testid="routines-trigger"]')).toBeNull();
+  expect(container.textContent).not.toContain("例行任务");
 
   const navBtn = container.querySelector<HTMLButtonElement>("[data-navigation-trigger]")!;
   expect(navBtn.className).toContain("size-8");

@@ -117,6 +117,10 @@ export function useWorkspace() {
   return value;
 }
 
+export function useWorkspaceOptional() {
+  return useContext(WorkspaceContext);
+}
+
 function lostAccess(previous: Directory, next: Directory) {
   const spaces = new Map(next.spaces.map((s) => [s.id, s]));
   const people = new Set(next.people.map((person) => person.id));

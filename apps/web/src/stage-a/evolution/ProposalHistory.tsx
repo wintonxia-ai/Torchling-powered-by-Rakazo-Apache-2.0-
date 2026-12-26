@@ -16,6 +16,7 @@ type Props = {
   fetching: boolean;
   next: () => unknown;
   error: ReactNode;
+  emptyHint?: string;
 };
 export function ProposalHistory({
   controls,
@@ -27,6 +28,7 @@ export function ProposalHistory({
   fetching,
   next,
   error,
+  emptyHint,
 }: Props) {
   const byEvent = new Map(events.map((card) => [card.eventId, card]));
   const linked = new Set(items.map((item) => item.eventId));
@@ -39,7 +41,8 @@ export function ProposalHistory({
       {loading ? (
         <p role="status">正在读取提案历史…</p>
       ) : (
-        !items.length && !error && <p className="text-muted-foreground">暂无提案记录</p>
+        !items.length &&
+        !error && <p className="text-muted-foreground">{emptyHint ?? "暂无提案记录"}</p>
       )}
       <div className="grid min-w-0 gap-3 md:grid-cols-2">
         {items.map((item) => {

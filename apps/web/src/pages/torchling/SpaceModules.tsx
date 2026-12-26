@@ -1,5 +1,4 @@
 import { SectionHeading } from "@rakazo/ui-web";
-import { Link } from "react-router-dom";
 import { Embedded, ModuleTabs, SpaceSwitcher } from "../../shell-v3/Embedded";
 import { useWorkspace } from "../../shell-v3/workspace-context";
 import { UsageSettingsPanel } from "../settings/UsageSettingsPanel";
@@ -22,12 +21,6 @@ export function SpaceModules({ tab }: { tab: string }) {
   return (
     <Embedded surface="embedded">
       <ModuleTabs items={modules} active={tab} root="/w/space" label="空间模块" search={search}>
-        <Link
-          className="px-2 text-body-sm text-muted-foreground hover:underline"
-          to={`/w/tasks/list${search}`}
-        >
-          任务
-        </Link>
         <SpaceSwitcher to={(id) => `/w/space/${tab}?spaceId=${encodeURIComponent(id)}`} />
       </ModuleTabs>
       {tab === "board" && <BoardPage key={JSON.stringify([data.uid, space.id])} embedded />}

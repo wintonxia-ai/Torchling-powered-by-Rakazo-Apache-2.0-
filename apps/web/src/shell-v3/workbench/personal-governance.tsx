@@ -1,7 +1,5 @@
 import { Button, Sheet, SheetContent, SheetTitle } from "@rakazo/ui-web";
-import { ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import { EvolutionProposalInbox } from "../../stage-a/evolution/EvolutionProposalInbox";
 import { usePersonalEvolutionAccess } from "../enterprise-access";
 import { useKeepAliveActive } from "../KeepAliveHost";
@@ -27,7 +25,6 @@ export function PersonalGovernanceEntry({
     setOpen(false);
   }, [userId, spaceId, leader]);
   if (!allowed || !userId || !spaceId || !leader || !threadId) return null;
-  const to = `/w/org/ai-workflow?${new URLSearchParams({ scope: "personal_home", spaceId })}`;
   return (
     <>
       <Button
@@ -37,22 +34,14 @@ export function PersonalGovernanceEntry({
         data-testid="personal-governance-entry"
         onClick={() => setOpen(true)}
       >
-        治理提案与审计记录
+        批准与变更记录
       </Button>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent className="flex w-full flex-col gap-4 overflow-y-auto p-4 sm:max-w-xl">
-          <div className="flex items-start justify-between gap-3 pe-8">
-            <SheetTitle>治理提案与审计记录</SheetTitle>
-            <Link
-              className="inline-flex shrink-0 items-center gap-1 text-body-sm text-muted-foreground hover:text-foreground"
-              to={to}
-              state={{ userId, leader, threadId }}
-              onClick={() => setOpen(false)}
-            >
-              前往完整页
-              <ExternalLink aria-hidden className="size-3.5" />
-            </Link>
-          </div>
+          <SheetTitle>批准与变更记录</SheetTitle>
+          <p className="text-body-sm text-muted-foreground">
+            助手提议建组织、改规则或申请高敏操作后的审批记录会留在这里，支持随时回滚
+          </p>
           {open ? (
             <EvolutionProposalInbox
               scopeKind="personal_home"
@@ -61,6 +50,7 @@ export function PersonalGovernanceEntry({
               space={spaceId}
               leader={leader}
               threadId={threadId}
+              emptyHint="暂无批准或变更记录"
             />
           ) : null}
         </SheetContent>

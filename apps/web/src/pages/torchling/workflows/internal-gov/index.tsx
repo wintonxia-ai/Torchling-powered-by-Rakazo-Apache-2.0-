@@ -8,6 +8,7 @@ import { Notice } from "../../../../components/Notice";
 import { TorchlingModal } from "../../../../components/TorchlingModal";
 import { useQueryUserId, useSave } from "../../../../lib/query/query";
 import { authorizedList, keepScopedData } from "../../../../shell-v3/navigation-cache";
+import { useWorkspaceOptional } from "../../../../shell-v3/workspace-context";
 import { useLiveRefresh } from "../../../../stage-a/live/transport";
 import type { Summary, Workflow } from "./data";
 import { duration, rate, request, stars } from "./data";
@@ -21,10 +22,17 @@ const key = (uid: string | null, teamId: string) => [
   teamId,
 ];
 
+export function displayInternalWorkflowName(name: string, spaceName?: string | null) {
+  if (spaceName === "我的 AI 进化组织" && name === "需求研发交付流") return "自我进化评审流";
+  return name;
+}
+
 type StripProps = { workflows: Workflow[]; teamId: string; spaceId: string; children: ReactNode };
 export function WorkflowStrip({ workflows, teamId, spaceId, children }: StripProps) {
   const [expanded, setExpanded] = useState(false);
   const flow = primaryFlow(workflows);
+  const spaceName = useWorkspaceOptional()?.data.spaces.find((space) => space.id === spaceId)?.name;
+  const flowName = flow ? displayInternalWorkflowName(flow.name, spaceName) : "";
   const { pathname, search, hash } = useLocation();
   const to = "/w/org/ai-workflow?" + new URLSearchParams({ spaceId, orgId: teamId });
   return (
@@ -39,8 +47,8 @@ export function WorkflowStrip({ workflows, teamId, spaceId, children }: StripPro
         {flow ? (
           <>
             <span className="text-muted-foreground @max-[520px]:hidden">·</span>
-            <span data-flow-name className="min-w-0 truncate font-medium" title={flow.name}>
-              {flow.name}
+            <span data-flow-name className="min-w-0 truncate font-medium" title={flowName}>
+              {flowName}
             </span>
             <span data-flow-version className="shrink-0 text-muted-foreground tabular-nums">
               v{flow.version}

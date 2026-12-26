@@ -10,7 +10,6 @@ import {
   MessagesSquare,
   MoreHorizontal,
   Phone,
-  Repeat,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -87,7 +86,7 @@ export function ChatHeader({
     const shell = header.current?.closest<HTMLElement>('[data-testid="shell-root"]');
     const drawer = shell?.querySelector<HTMLElement>('[data-testid="side-panel"]');
     const trigger = header.current?.querySelector<HTMLButtonElement>(
-      inGroup ? '[data-testid="bot-settings-trigger"]' : '[data-testid="routines-trigger"]',
+      inGroup ? '[data-testid="bot-settings-trigger"]' : "[data-navigation-trigger]",
     );
     if (!shell || !trigger) return;
     if (!panelOpen) {
@@ -160,32 +159,6 @@ export function ChatHeader({
             className="size-4 shrink-0"
           />
           <span className="sr-only sm:not-sr-only">新开干净会话</span>
-        </Button>
-      ) : null}
-      {embeddedBot ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          data-testid="routines-trigger"
-          aria-label={t`Routines`}
-          title={t`Routines`}
-          aria-expanded={panelOpen}
-          className="app-no-drag h-8 min-w-8 shrink-0 px-1.5 text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground sm:h-9 sm:px-2.5"
-          onClick={() => {
-            setMoreOpen(false);
-            // Only the editor's own Back and Close controls can discard a draft.
-            const drawer = openDrawer.current;
-            if (drawer?.dataset.panel === "routine") drawer.focus({ preventScroll: true });
-            else onTogglePanel();
-          }}
-        >
-          <Repeat
-            aria-hidden
-            data-icon="inline-start"
-            strokeWidth={1.75}
-            className="size-4 shrink-0"
-          />
-          <span className="sr-only sm:not-sr-only">{t`Routines`}</span>
         </Button>
       ) : null}
       {embeddedBot && desktopAction}

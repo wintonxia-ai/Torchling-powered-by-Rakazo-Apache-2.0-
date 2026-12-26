@@ -849,7 +849,7 @@ it("R1-A-03: explains missing contract requirement on cross-space edge and enabl
   expect(text()).toContain("存草稿");
 });
 
-it("R1-A-03: renders explicit same-space boundary guidance and /w/org/ai-orgs link when all canvas nodes share one space", async () => {
+it("R1-A-03: renders explicit same-space boundary guidance without a cross-module AI org jump", async () => {
   const sameSpaceNodes = [
     { ...g.nodes[0]!, nodeId: "n_seat_a", title: "统筹席位", spaceId: "spc_product_01" },
     {
@@ -872,10 +872,8 @@ it("R1-A-03: renders explicit same-space boundary guidance and /w/org/ai-orgs li
   await choose("来源节点", "统筹席位");
   const guidance = document.querySelector('[data-testid="cross-org-same-space-guidance"]');
   expect(guidance?.textContent).toContain("同空间多席位不可在跨组织画布直接连线");
-  const aiOrgLink = document.querySelector<HTMLAnchorElement>(
-    '[data-testid="cross-org-goto-ai-orgs"]',
-  );
-  expect(aiOrgLink?.getAttribute("href")).toBe("/w/org/ai-orgs");
+  expect(document.querySelector('[data-testid="cross-org-goto-ai-orgs"]')).toBeNull();
+  expect(document.body.textContent).not.toContain("查看 AI 组织");
   expect(document.querySelector('[data-testid="edge-missing-reasons"]')?.textContent).toContain(
     "同一空间",
   );

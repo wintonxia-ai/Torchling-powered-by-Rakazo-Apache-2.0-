@@ -705,11 +705,13 @@ export function ContextPanel({
   onDenied,
   onJump,
   files,
+  userFacing = false,
 }: {
   focus: Focus;
   onDenied?: () => void;
   onJump?: () => void;
   files?: { spaceId: string; render: (archived: ReadonlySet<string>) => ReactNode };
+  userFacing?: boolean;
 }) {
   const query = useInsight<Runtime>(focus, "context");
   const denied = query.revoked || query.error instanceof AccessLost;
@@ -727,7 +729,7 @@ export function ContextPanel({
   const { data, spaceId } = query.data;
   return (
     <div className="space-y-3 wrap-anywhere text-body-sm">
-      <CognitiveSummary data={data} space={spaceId} focus={focus} />
+      {!userFacing && <CognitiveSummary data={data} space={spaceId} focus={focus} />}
       {data.boundary &&
         focus.thread &&
         focus.thread === data.conversationId &&

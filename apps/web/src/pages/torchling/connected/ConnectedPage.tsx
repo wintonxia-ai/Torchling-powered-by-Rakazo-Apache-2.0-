@@ -1,6 +1,7 @@
 import { Button, buttonVariants, OptionSelect, SectionHeading } from "@rakazo/ui-web";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useQueryClient } from "@tanstack/react-query";
+import { ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
@@ -314,8 +315,9 @@ function ReaderPage({
             连接及个人读取权限，再用本人的账号完成授权。返回此页点击“重新检查”。仅浏览应用目录无法完成授权。
           </p>
           {directory.data?.admin === true && (
-            <Link className="text-link underline" to={connectEntry}>
-              应用中心
+            <Link className="inline-flex items-center gap-1 text-link underline" to={connectEntry}>
+              前往应用中心配置
+              <ExternalLink aria-hidden className="size-3.5" />
             </Link>
           )}
           <Button size="sm" variant="ghost" onClick={() => toggleHelp(false)}>

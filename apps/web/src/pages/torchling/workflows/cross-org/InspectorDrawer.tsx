@@ -17,7 +17,6 @@ import {
 import { ArrowRight, Check, Link2Off, ShieldCheck, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { Link, useInRouterContext } from "react-router-dom";
 import { TorchlingModal } from "../../../../components/TorchlingModal";
 import { useEventListener } from "../../../../lib/use-event-listener";
 import { labels } from "../Builder";
@@ -517,7 +516,6 @@ function EdgeEditor({
   flow,
 }: Props & { current?: Edge; design: Design }) {
   const { graph } = design;
-  const routed = useInRouterContext();
   const contract = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     if (!confirmDisconnect) contract.current?.focus({ preventScroll: true });
@@ -625,19 +623,6 @@ function EdgeEditor({
                   组织内部工作流
                   <ArrowRight size={14} aria-hidden />
                 </Button>
-              )}
-              {routed ? (
-                <Link
-                  to="/w/org/ai-orgs"
-                  data-testid="cross-org-goto-ai-orgs"
-                  className="underline"
-                >
-                  查看 AI 组织
-                </Link>
-              ) : (
-                <a href="/w/org/ai-orgs" data-testid="cross-org-goto-ai-orgs" className="underline">
-                  查看 AI 组织
-                </a>
               )}
             </div>
           )}

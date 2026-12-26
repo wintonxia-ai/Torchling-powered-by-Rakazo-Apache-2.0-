@@ -2,7 +2,8 @@ import { useLingui } from "@lingui/react/macro";
 import { activeOrganizationForSpace, canManageOrganizationMembers } from "@rakazo/core";
 import { Button } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "react-router-dom";
+import { ExternalLink } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { SettingsPageHeader } from "../../../components/settings/SettingsPageHeader";
 import { SettingsGroup, SettingsListRow } from "../../../components/settings/SettingsRows";
@@ -43,6 +44,7 @@ export function MembersPanel({
   lifecycleSpace?: string;
 }) {
   const { t } = useLingui();
+  const navigate = useNavigate();
   const list = useQuery(organizationsQuery(useQueryUserId()));
   const home = useWorkspaceHome();
   const organization =
@@ -67,13 +69,16 @@ export function MembersPanel({
   return (
     <div className="space-y-4">
       {!lifecycleSpace && canManageOrganizationMembers(organization) && (
-        <Link
-          to="/w/manage/members"
-          reloadDocument
-          className="text-body-sm text-primary hover:underline"
+        <Button
+          type="button"
+          variant="text"
+          size="sm"
+          className="gap-1"
+          onClick={() => void navigate("/w/manage/members")}
         >
           前往成员管理
-        </Link>
+          <ExternalLink aria-hidden className="size-3.5" />
+        </Button>
       )}
       <OrganizationMembersSettings
         lifecycleSpace={lifecycleSpace}

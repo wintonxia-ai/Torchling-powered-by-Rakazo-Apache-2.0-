@@ -1,0 +1,496 @@
+import type { Bot, MemoryDocument, VoiceStatus } from "@rakazo/contracts";
+import { defaultPosition } from "@rakazo/core";
+import {
+  Badge,
+  Button,
+  SectionHeading,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@rakazo/ui-web";
+import { useQuery } from "@tanstack/react-query";
+import { Briefcase, ChevronDown, ExternalLink } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { ApprovalRulesSettings } from "../../components/settings/ApprovalRulesSettings";
+import { TorchlingModal } from "../../components/TorchlingModal";
+import type { BotVoicePatch, BotVoiceRpc } from "../../components/voice/BotVoiceCard";
+import { BotVoiceCard } from "../../components/voice/BotVoiceCard";
+import { useSave, useSpaceQueries } from "../../lib/query/query";
+import { BotSkillControlPanel } from "../../pages/role-workbench/BotSkillControlPanel";
+import { BotApps } from "../../pages/role-workbench/capability-details";
+import { DescriptionGroup } from "../../pages/shell/bots/bot-settings-sections";
+import { InstructionSettings } from "../../pages/shell/bots/instruction-settings";
+import { HarnessControls } from "../../pages/torchling/permissions/GrokOrgPermissionsPanel";
+import { EvolutionProposalInbox } from "../../stage-a/evolution/EvolutionProposalInbox";
+import { usePersonalEvolutionAccess } from "../enterprise-access";
+import { useKeepAliveActive } from "../KeepAliveHost";
+import { useWorkspace } from "../workspace-context";
+import type { BotMemoryRpc } from "./BotMemoryListCard";
+import { BotMemoryListCard } from "./BotMemoryListCard";
+import { ArchivePrivateBot } from "./private-profile";
+import type { Focus } from "./use-insight";
+import { useInsight } from "./use-insight";
+
+type PositionInsight = {
+  roles?: {
+    name: string;
+    roleId?: string;
+    revision?: number;
+    fields: (string | null)[];
+  }[];
+};
+
+type RuntimeNorms = {
+  rules: { source: string; version: string }[];
+  owned: boolean;
+  audit: {
+    at?: string;
+    model: string | null;
+    usage?: {
+      inputTokens: number | null;
+      outputTokens: number | null;
+      totalTokens: number | null;
+    };
+  };
+};
+
+const D2_POSITION_SECTIONS = [
+  { index: 0, label: "岗位定位" },
+  { index: 1, label: "核心职责" },
+  { index: 2, label: "边界与禁区" },
+  { index: 3, label: "交付与验收标准" },
+] as const;
+
+function fallbackPositionRole(bot: Bot, isMain: boolean) {
+  const position = defaultPosition(isMain ? "ROLE-001" : undefined);
+  return {
+    name: isMain ? "私人主助手标准岗位" : `${bot.name} 通用协助岗位`,
+    fields: [
+      isMain ? position.positioning : `${bot.name} ${position.positioning}`,
+      position.responsibilities.join("\n"),
+      position.boundaries.join("\n"),
+      position.acceptanceCriteria.join("\n"),
+    ],
+  };
+}
+
+function plainDutySummary(
+  positioning: string | null | undefined,
+  responsibilities: string | null | undefined,
+  fallback?: string,
+) {
+  const text = positioning?.trim() ?? "";
+  if (text) {
+    const sep = String.fromCharCode(183);
+    const parts = text.split(new RegExp("\\s*" + sep + "\\s*", "u"));
+    if (parts.length > 1) {
+      const rest = parts.slice(1).join(" ").trim();
+      if (rest) return rest;
+    }
+    return text;
+  }
+  const firstDuty = responsibilities
+    ?.split(/\r?\n/u)
+    .map((line) => line.replace(/^[-•]\s*/u, "").trim())
+    .find(Boolean);
+  return firstDuty || fallback?.trim() || "按所属岗位职责与安全边界协助处理工作。";
+}
+
+export function BotPositionSection({
+  bot,
+  focus,
+  isMain,
+  canManagePosition,
+  onCloseDialog,
+}: {
+  bot: Bot;
+  focus?: Focus;
+  isMain: boolean;
+  canManagePosition: boolean;
+  onCloseDialog: () => void;
+}) {
+  const navigate = useNavigate();
+  const [expanded, setExpanded] = useState(false);
+  const insight = useInsight<PositionInsight>(
+    focus ?? { uid: "", bot: bot.id },
+    "context",
+    undefined,
+    Boolean(focus),
+  );
+  const liveRole = insight.data?.data?.roles?.[0];
+  const role =
+    liveRole && Array.isArray(liveRole.fields) && liveRole.fields.some((field) => field?.trim())
+      ? liveRole
+      : fallbackPositionRole(bot, isMain);
+  const summary = plainDutySummary(role.fields[0], role.fields[1], bot.description);
+
+  return (
+    <section
+      aria-label="所属岗位"
+      data-testid="bot-settings-position-card"
+      className="space-y-3 rounded-xl border bg-muted/35 p-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-tone-jade/15 text-tone-jade">
+            <Briefcase aria-hidden className="size-4" />
+          </span>
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <SectionHeading variant="label">所属岗位</SectionHeading>
+              <Badge variant="outline" className="text-caption">
+                只读
+              </Badge>
+            </div>
+            <p data-testid="bot-position-name" className="text-body-sm font-medium text-foreground">
+              {role.name}
+            </p>
+            <p
+              data-testid="bot-position-summary"
+              className="text-caption leading-relaxed text-muted-foreground"
+            >
+              {summary}
+            </p>
+          </div>
+        </div>
+        {canManagePosition && (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            data-testid="bot-position-manage-button"
+            className="shrink-0 gap-1 whitespace-nowrap"
+            onClick={() => {
+              onCloseDialog();
+              navigate(`/w/org/ai-orgs/bots/${encodeURIComponent(bot.id)}?panel=positions`);
+            }}
+          >
+            去岗位管理调整
+            <ExternalLink aria-hidden className="size-3" />
+          </Button>
+        )}
+      </div>
+
+      <div className="border-t border-border/60 pt-2">
+        <button
+          type="button"
+          data-testid="bot-position-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((current) => !current)}
+          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md py-1 text-left text-label font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <span>{expanded ? "收起岗位职责" : "查看完整岗位职责"}</span>
+          <ChevronDown
+            aria-hidden
+            className={`size-4 shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`}
+          />
+        </button>
+        {expanded && (
+          <div className="mt-2.5 space-y-3 border-t border-border/50 pt-2.5">
+            <dl data-testid="bot-position-details" className="space-y-2.5 text-label">
+              {D2_POSITION_SECTIONS.map(({ index, label }) => (
+                <div key={label} className="space-y-0.5">
+                  <dt className="font-medium text-foreground">{label}</dt>
+                  <dd className="whitespace-pre-wrap wrap-anywhere leading-relaxed text-muted-foreground">
+                    {role.fields[index]?.trim() || "暂未配置"}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <p className="text-caption text-muted-foreground/85">
+              岗位职责与安全红线由所属岗位层统一生效，此处仅支持查看，不可删改。
+            </p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function RuntimeNormsPanel({ focus, spaceId }: { focus?: Focus; spaceId: string }) {
+  const insight = useInsight<RuntimeNorms>(
+    focus ?? { uid: "", bot: "" },
+    "context",
+    undefined,
+    Boolean(focus),
+  );
+  const data = insight.data?.data;
+  const mode = useQuery({
+    queryKey: ["workbench-mode", focus?.uid, spaceId, focus?.bot],
+    enabled: Boolean(focus?.bot && data?.owned),
+    retry: false,
+    refetchOnMount: "always",
+    queryFn: async ({ signal }) => {
+      const res = await fetch("/api/v1/torchling/stage-a/modes/" + encodeURIComponent(focus!.bot), {
+        headers: { "x-rakazo-space-id": spaceId },
+        signal,
+        cache: "no-store",
+      });
+      if (!res.ok) throw Error("工作模式暂不可用");
+      const body = (await res.json()) as {
+        mode: {
+          value: Record<string, number>;
+          presets: { dims: Record<string, number>; name: string }[];
+        };
+      };
+      return (
+        body.mode.presets.find((preset) =>
+          Object.entries(preset.dims).every(([key, value]) => body.mode.value[key] === value),
+        )?.name ?? "自定义"
+      );
+    },
+  });
+  if (!focus) return <p className="text-muted-foreground">当前会话尚未就绪。</p>;
+  if (insight.isError)
+    return (
+      <Button size="sm" variant="ghost" onClick={() => void insight.refetch()}>
+        重试读取运行与规范
+      </Button>
+    );
+  if (!data) return <p role="status">正在读取运行与规范…</p>;
+  const usage = data.audit.usage;
+  return (
+    <div className="space-y-4 text-body-sm" data-testid="bot-manage-runtime-norms">
+      <section className="space-y-1 rounded-xl border bg-card/70 p-4">
+        <SectionHeading variant="label">当前生效企业规范版本</SectionHeading>
+        {data.rules.length === 0 ? (
+          <p className="text-muted-foreground">暂无现行企业规范版本</p>
+        ) : (
+          data.rules.map((rule) => (
+            <p key={rule.source} className="text-tone-jade">
+              {rule.source} 版本 {rule.version}
+            </p>
+          ))
+        )}
+      </section>
+      <section className="space-y-1 rounded-xl border bg-card/70 p-4">
+        <SectionHeading variant="label">性格与调度策略设置</SectionHeading>
+        <p>
+          当前工作模式{" "}
+          {!data.owned ? "仅本人可见" : mode.isError ? "暂不可用" : (mode.data ?? "读取中…")}
+        </p>
+        <p className="text-muted-foreground">性格走后台调度控制，不占对话提示词</p>
+      </section>
+      <section className="space-y-1 rounded-xl border bg-card/70 p-4">
+        <SectionHeading variant="label">最近一次调用简明用量</SectionHeading>
+        {usage?.totalTokens != null ? (
+          <p className="tabular-nums text-tone-jade">
+            合计 {usage.totalTokens.toLocaleString()} Tokens
+            {usage.inputTokens != null ? `，输入 ${usage.inputTokens}` : ""}
+            {usage.outputTokens != null ? `，输出 ${usage.outputTokens}` : ""}
+          </p>
+        ) : (
+          <p className="text-muted-foreground">本轮用量回执尚未取得</p>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export function BotSettingsDialog({
+  bot,
+  open,
+  editable,
+  focus,
+  isMain = false,
+  canManagePosition = false,
+  onOpenChange,
+  onSaved,
+  voiceStatus,
+  voiceRpc,
+  voiceEditable = false,
+  voiceSaving = false,
+  onSaveVoice,
+  memoryRpc,
+  initialMemoryDocuments,
+  canArchive = false,
+  threadId,
+}: {
+  bot: Bot;
+  open: boolean;
+  editable: boolean;
+  focus?: Focus;
+  isMain?: boolean;
+  canManagePosition?: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSaved: (updated: Bot) => void;
+  voiceStatus?: VoiceStatus | null;
+  voiceRpc?: Partial<BotVoiceRpc>;
+  voiceEditable?: boolean;
+  voiceSaving?: boolean;
+  onSaveVoice?: (patch: BotVoicePatch) => void;
+  memoryRpc?: Partial<BotMemoryRpc>;
+  initialMemoryDocuments?: MemoryDocument[];
+  canArchive?: boolean;
+  threadId?: string;
+}) {
+  const ids = useId();
+  const queries = useSpaceQueries();
+  const { data } = useWorkspace();
+  const slotActive = useKeepAliveActive();
+  const [tab, setTab] = useState("persona");
+  const [draft, setDraft] = useState<string>();
+  const identity = `${bot.id}:${bot.spaceId}`;
+  const seen = useRef(identity);
+  const allowed = usePersonalEvolutionAccess(data.uid, bot.spaceId);
+  const card = useSave({
+    save: (description: string, rpc) => rpc.bots.update({ botId: bot.id, description }),
+    stale: [queries.bots.list.key(), queries.bots.get.queryKey({ input: { botId: bot.id } })],
+    failed: "对外简介保存失败",
+    onSaved: (updated, value) => {
+      setDraft((current) => (current?.trim() === value ? undefined : current));
+      onSaved(updated);
+    },
+  });
+  useEffect(() => {
+    if (!slotActive && open) onOpenChange(false);
+  }, [slotActive, open, onOpenChange]);
+  useEffect(() => {
+    if (seen.current !== identity) {
+      seen.current = identity;
+      onOpenChange(false);
+    }
+  }, [identity, onOpenChange]);
+  if (!editable) return null;
+  const description = draft ?? bot.description;
+  const dirty = description.trim() !== bot.description;
+  const shown = open && slotActive;
+  return (
+    <TorchlingModal
+      open={shown}
+      size="lg"
+      title={`管理「${bot.name}」`}
+      subtitle="原地管理人设、对话声音、长期记忆、技能权限、批准记录与运行规范。"
+      testId="bot-settings-dialog"
+      onClose={() => onOpenChange(false)}
+      footer={
+        <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+          完成
+        </Button>
+      }
+    >
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList variant="line" className="flex w-full flex-wrap">
+          <TabsTrigger value="persona">工作人设与对话声音</TabsTrigger>
+          <TabsTrigger value="memory">长期记忆</TabsTrigger>
+          <TabsTrigger value="skills">技能与权限</TabsTrigger>
+          <TabsTrigger value="approvals">批准与变更记录</TabsTrigger>
+          <TabsTrigger value="runtime">运行与规范</TabsTrigger>
+        </TabsList>
+        <TabsContent value="persona" className="mt-4 space-y-4">
+          {shown && (
+            <BotPositionSection
+              bot={bot}
+              focus={focus}
+              isMain={isMain}
+              canManagePosition={canManagePosition}
+              onCloseDialog={() => onOpenChange(false)}
+            />
+          )}
+          <section
+            data-testid="bot-settings-preference-section"
+            className="space-y-2 rounded-xl border bg-card/70 p-4"
+          >
+            <p className="text-caption text-muted-foreground">
+              仅作为你对这位同事的个人补充偏好生效，不会覆盖企业规范或岗位安全边界。
+            </p>
+            <InstructionSettings bot={bot} profile onSaved={onSaved} />
+          </section>
+          <section className="space-y-2 rounded-xl border bg-card/70 p-4">
+            <SectionHeading variant="label">对外邮箱与简介</SectionHeading>
+            <fieldset disabled={card.pending} className="min-w-0">
+              <DescriptionGroup
+                profile
+                ids={ids}
+                description={description}
+                onDescriptionChange={setDraft}
+                onCommit={() => {
+                  if (dirty) card.run(description.trim());
+                }}
+                feedback={
+                  card.pending
+                    ? "正在保存…"
+                    : dirty
+                      ? "有未保存的修改"
+                      : card.input !== undefined && !card.error
+                        ? "对外简介已保存"
+                        : undefined
+                }
+              />
+            </fieldset>
+          </section>
+          <BotVoiceCard
+            botId={bot.id}
+            spaceId={bot.spaceId}
+            voiceId={bot.voiceId}
+            autoSpeak={bot.autoSpeak}
+            editable={voiceEditable}
+            compact={false}
+            voiceStatus={voiceStatus}
+            loadStatus={Boolean(voiceStatus !== undefined || voiceRpc)}
+            voiceRpc={voiceRpc}
+            saving={voiceSaving}
+            onSave={voiceEditable ? onSaveVoice : undefined}
+          />
+        </TabsContent>
+        <TabsContent value="memory" className="mt-4">
+          {tab === "memory" && shown ? (
+            <BotMemoryListCard
+              botId={bot.id}
+              botName={bot.name}
+              editable={editable}
+              defaultExpanded
+              allowRemoteRead
+              loadOnMount
+              initialDocuments={initialMemoryDocuments}
+              memoryRpc={memoryRpc}
+            />
+          ) : null}
+        </TabsContent>
+        <TabsContent value="skills" className="mt-4 space-y-4">
+          {tab === "skills" && shown ? (
+            <>
+              <BotSkillControlPanel space={bot.spaceId} botId={bot.id} hideOrgLink />
+              <BotApps bot={bot} />
+              <HarnessControls botId={bot.id} />
+              <details className="rounded-xl border bg-card/70 p-4">
+                <summary className="cursor-pointer text-body-sm font-medium">
+                  工具级审批规则
+                </summary>
+                <div className="mt-3">
+                  <ApprovalRulesSettings scope="space" />
+                </div>
+              </details>
+            </>
+          ) : null}
+        </TabsContent>
+        <TabsContent value="approvals" className="mt-4 space-y-3">
+          <p className="text-body-sm text-muted-foreground">
+            助手提议建组织、改规则或申请高敏操作后的审批记录会留在这里，支持随时回滚
+          </p>
+          {tab === "approvals" && shown && allowed && threadId ? (
+            <EvolutionProposalInbox
+              scopeKind="personal_home"
+              view="history"
+              user={data.uid}
+              space={bot.spaceId}
+              leader={bot.id}
+              threadId={threadId}
+              emptyHint="暂无批准或变更记录"
+            />
+          ) : (
+            <p className="text-body-sm text-muted-foreground">当前还不能读取批准与变更记录。</p>
+          )}
+        </TabsContent>
+        <TabsContent value="runtime" className="mt-4">
+          {tab === "runtime" && shown ? (
+            <RuntimeNormsPanel focus={focus} spaceId={bot.spaceId} />
+          ) : null}
+        </TabsContent>
+      </Tabs>
+      {canArchive ? <ArchivePrivateBot bot={bot} /> : null}
+    </TorchlingModal>
+  );
+}

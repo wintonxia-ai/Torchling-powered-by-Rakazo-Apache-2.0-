@@ -20,6 +20,7 @@ import {
   TabsList,
   TabsTrigger,
 } from "@rakazo/ui-web";
+import { useQuery } from "@tanstack/react-query";
 import { ExternalLink, PanelRight, Settings } from "lucide-react";
 import { memo, useContext, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -30,7 +31,7 @@ import { BotVoiceCard } from "../../components/voice/BotVoiceCard";
 import { useReplyProfile } from "../../lib/models/reply-model";
 import { useSave, useSpaceQueries } from "../../lib/query/query";
 import { useTeamDirectory } from "../../pages/role-workbench/ai-organizations";
-import { messageCount } from "../../pages/shell/composer/thread-delivery";
+import { historyAction } from "../../pages/torchling/history-jump";
 import { ArchiveAiOrgDialog } from "../../pages/torchling/org/ArchiveAiOrgDialog";
 import { WorkflowFocusSummary } from "../../pages/torchling/workflows/AiOrgInternalWorkflowPanel";
 import { useKeepAliveActive } from "../KeepAliveHost";
@@ -40,6 +41,7 @@ import type { BotMemoryRpc } from "./BotMemoryListCard";
 import { BotMemoryListCard } from "./BotMemoryListCard";
 import type { BotRoutineListState, BotRoutinesRpc } from "./BotRoutineCard";
 import { BotRoutineCard } from "./BotRoutineCard";
+import { BotSettingsDialog } from "./bot-manage-dialog";
 import type { WorkbenchComputerRpc } from "./ComputerCard";
 import { WorkbenchComputerCard } from "./ComputerCard";
 import { Divider, detailStyle } from "./columns";
@@ -47,14 +49,154 @@ import { useWorkbenchDocPane } from "./doc-pane-context";
 import { ContextPanel, PeerPanel } from "./insight-panels";
 import type { ReadStatus } from "./loaded-messages";
 import { readNotice, sessionFiles } from "./loaded-messages";
-import { PersonalGovernanceEntry } from "./personal-governance";
-import {
-  ArchivePrivateBot,
-  BotPersonaCard,
-  BotSettingsDialog,
-  ProfileIdentity,
-} from "./private-profile";
+import { BotPersonaCard, ProfileIdentity } from "./private-profile";
 import { DeskContext } from "./target";
+import type { Focus } from "./use-insight";
+import { useInsight } from "./use-insight";
+
+function WorkbenchLedgerCard({
+  botId,
+  spaceId,
+  threadId,
+  messages,
+  focus,
+  supervision,
+  ready,
+  onOpenFile,
+}: {
+  botId: string;
+  spaceId: string;
+  threadId: string;
+  messages: ThreadSnapshot["messages"];
+  focus: Focus;
+  supervision: boolean;
+  ready: boolean;
+  onOpenFile: (file: FileReference) => void;
+}) {
+  const { activeSpaceId } = useWorkspace();
+  const queries = useSpaceQueries();
+  const insight = useInsight<{
+    conversationId?: string;
+    archivedMessageIds?: string[];
+    topics?: { id: string; title: string }[];
+    links?: { id: string; title: string }[];
+  }>(focus, "context", undefined, ready && !supervision);
+  const listing = useQuery(
+    queries.artifacts.listSpace.queryOptions({
+      input: { limit: 5, madeByBots: false },
+      enabled: ready && !supervision && (!activeSpaceId || activeSpaceId === spaceId),
+      retry: false,
+    }),
+  );
+  const archivedIds = insight.data?.data?.archivedMessageIds;
+  const filesReady =
+    !insight.isPlaceholderData &&
+    insight.data?.spaceId === spaceId &&
+    insight.data?.data?.conversationId === threadId &&
+    Array.isArray(archivedIds);
+  const files = filesReady ? sessionFiles(messages, new Set(archivedIds)) : [];
+  const spaceFiles = listing.data?.items?.slice(0, 5) ?? [];
+  const topics = insight.data?.data?.topics?.slice(0, 3) ?? [];
+  const links = insight.data?.data?.links?.slice(0, 2) ?? [];
+  const empty = !files.length && !spaceFiles.length && !topics.length && !links.length;
+  return (
+    <section
+      aria-label="资料库"
+      data-testid="workbench-ledger-card"
+      className="space-y-3 rounded-xl border bg-card/85 p-3.5 text-body-sm"
+    >
+      <p className="font-semibold text-foreground">资料与进展</p>
+      {supervision ? (
+        <p className="text-muted-foreground">督导附件请在授权会话中查看</p>
+      ) : empty ? (
+        <p className="text-label text-muted-foreground">对话中沉淀的文件与进展会自动汇总在这里</p>
+      ) : (
+        <>
+          {files.length > 0 && (
+            <div className="space-y-1">
+              <p className="text-caption text-muted-foreground">会话文件</p>
+              {files.map((file) => {
+                const fileRef: FileReference = {
+                  url: `/api/v1/torchling/artifacts/${encodeURIComponent(file.artifactId)}`,
+                  name: file.name,
+                  size: file.kind === "file" ? file.size : 0,
+                  mime: file.mimeType,
+                  space: spaceId || activeSpaceId || undefined,
+                  botId,
+                  conversationId: threadId,
+                };
+                return (
+                  <button
+                    type="button"
+                    key={file.artifactId}
+                    className="block w-full truncate text-left text-link"
+                    onClick={() => onOpenFile(fileRef)}
+                  >
+                    {file.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {spaceFiles.length > 0 && (
+            <div className="space-y-1">
+              <p className="text-caption text-muted-foreground">资料库</p>
+              {spaceFiles.map((file) => {
+                const fileRef: FileReference = {
+                  url: `/api/v1/torchling/artifacts/${encodeURIComponent(file.id)}`,
+                  name: file.name,
+                  size: file.size ?? 0,
+                  mime: file.mimeType ?? "application/octet-stream",
+                  space: spaceId || activeSpaceId || undefined,
+                  botId,
+                  conversationId: threadId,
+                };
+                return (
+                  <button
+                    type="button"
+                    key={file.id}
+                    className="block w-full truncate text-left text-link"
+                    onClick={() => onOpenFile(fileRef)}
+                  >
+                    {file.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {(topics.length > 0 || links.length > 0) && (
+            <div className="space-y-1">
+              <p className="text-caption text-muted-foreground">近期活动</p>
+              {topics.map((topic) => (
+                <button
+                  type="button"
+                  key={topic.id}
+                  className="block w-full truncate text-left text-muted-foreground hover:text-foreground"
+                  onClick={() =>
+                    historyAction({
+                      uid: focus.uid,
+                      channel: "thread",
+                      conversation: threadId,
+                      bot: botId,
+                      id: topic.id,
+                    })
+                  }
+                >
+                  {topic.title}
+                </button>
+              ))}
+              {links.map((link) => (
+                <p key={link.id} className="truncate text-muted-foreground">
+                  {link.title}
+                </p>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
 
 type Target = { botId: string; spaceId: string; threadId: string };
 export type DetailRead = Target & { status: ReadStatus };
@@ -111,13 +253,21 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
   const queries = useSpaceQueries();
   const docPane = useWorkbenchDocPane();
   const [drawer, showDrawer] = useState(false);
-  const slotActive = useKeepAliveActive();
-  useEffect(() => {
-    if (!slotActive) showDrawer(false);
-  }, [slotActive]);
   const [previewFile, setPreviewFile] = useState<FileReference | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState("profile");
+  const slotActive = useKeepAliveActive();
+  useEffect(() => {
+    if (!slotActive) {
+      showDrawer(false);
+      setSettingsOpen(false);
+      setPreviewFile(null);
+    }
+  }, [slotActive]);
+  useEffect(() => {
+    setSettingsOpen(false);
+    setPreviewFile(null);
+  }, [bot.id, bot.spaceId]);
   const matches = (t: Target) =>
     t.botId === bot.id && t.spaceId === bot.spaceId && t.threadId === bot.threadId;
   const space = data.spaces.find((s) => s.id === bot.spaceId);
@@ -192,7 +342,11 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
       ? roster.filter((p) => p.id !== bot.id && (team || data.bots.some((b) => b.id === p.id)))
       : [];
   const messages = current?.messages.filter((m) => m.threadId === bot.threadId) ?? [];
-  const countLabel = messageCount(messages);
+  function openFile(fileRef: FileReference) {
+    showDrawer(false);
+    if (docPane?.openDoc(fileRef)) return;
+    setPreviewFile(fileRef);
+  }
   function renderFiles(archived: ReadonlySet<string>) {
     const files = sessionFiles(messages, archived);
     return (
@@ -224,9 +378,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
                 onClick={(e) => {
                   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                   e.preventDefault();
-                  showDrawer(false);
-                  if (docPane?.openDoc(fileRef)) return;
-                  setPreviewFile(fileRef);
+                  openFile(fileRef);
                 }}
               >
                 {file.name}
@@ -332,7 +484,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
       className="shrink-0 gap-1.5 rounded-full px-2.5 text-label font-medium whitespace-nowrap"
     >
       <Settings aria-hidden className="size-3.5" />
-      设置
+      管理
     </Button>
   ) : null;
   const tabs = (
@@ -400,19 +552,6 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
                 </p>
               )}
             </section>
-            {canEditPersonal && edit && (
-              <BotSettingsDialog
-                key={`settings-${bot.id}`}
-                bot={bot}
-                open={settingsOpen}
-                editable={canEditPersonal}
-                focus={focus}
-                isMain={Boolean(mine?.isMain)}
-                canManagePosition={canManagePosition}
-                onOpenChange={setSettingsOpen}
-                onSaved={edit}
-              />
-            )}
             <BotRoutineCard
               key={`routines-${bot.id}`}
               botId={bot.id}
@@ -435,46 +574,54 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
                 onOpenComputer={onOpenComputer}
               />
             )}
-            <BotVoiceCard
-              key={`voice-${bot.id}`}
+            {!canEditPersonal && (
+              <BotVoiceCard
+                key={`voice-${bot.id}`}
+                botId={bot.id}
+                spaceId={bot.spaceId}
+                voiceId={bot.voiceId}
+                autoSpeak={bot.autoSpeak}
+                editable={false}
+                compact
+                voiceStatus={voiceStatus}
+                loadStatus={Boolean(voiceStatus !== undefined || resolvedVoiceRpc)}
+                voiceRpc={resolvedVoiceRpc}
+              />
+            )}
+            {!canEditPersonal && (
+              <div className="space-y-3">
+                <BotPersonaCard bot={bot} editable={false} />
+                <BotMemoryListCard
+                  key={`memory-${bot.id}`}
+                  botId={bot.id}
+                  botName={bot.name}
+                  editable={false}
+                  allowRemoteRead={!isReadOnlySupervision || Boolean(memoryRpc)}
+                  loadOnMount={
+                    !isReadOnlySupervision &&
+                    Boolean(resolvedMemoryRpc || initialMemoryDocuments !== undefined)
+                  }
+                  initialDocuments={initialMemoryDocuments}
+                  memoryRpc={resolvedMemoryRpc}
+                />
+              </div>
+            )}
+            <WorkbenchLedgerCard
               botId={bot.id}
               spaceId={bot.spaceId}
-              voiceId={bot.voiceId}
-              autoSpeak={bot.autoSpeak}
-              editable={canEditVoiceAndRoutines}
-              compact
-              voiceStatus={voiceStatus}
-              loadStatus={Boolean(voiceStatus !== undefined || resolvedVoiceRpc)}
-              voiceRpc={resolvedVoiceRpc}
-              saving={saveVoice.pending}
-              onSave={canEditVoiceAndRoutines ? (patch) => saveVoice.run(patch) : undefined}
+              threadId={bot.threadId}
+              messages={messages}
+              focus={focus}
+              supervision={isReadOnlySupervision}
+              ready={status === "ready"}
+              onOpenFile={openFile}
             />
-            <div className="space-y-3">
-              <BotPersonaCard
-                bot={bot}
-                editable={canEditPersonal}
-                onOpenSettings={canEditPersonal ? () => setSettingsOpen(true) : undefined}
-              />
-              <BotMemoryListCard
-                key={`memory-${bot.id}`}
-                botId={bot.id}
-                botName={bot.name}
-                editable={canEditPersonal}
-                allowRemoteRead={!isReadOnlySupervision || Boolean(memoryRpc)}
-                loadOnMount={
-                  !isReadOnlySupervision &&
-                  Boolean(resolvedMemoryRpc || initialMemoryDocuments !== undefined)
-                }
-                initialDocuments={initialMemoryDocuments}
-                memoryRpc={resolvedMemoryRpc}
-              />
-            </div>
+            {(status !== "ready" || !current) && <p className="text-muted-foreground">{notice}</p>}
             <dl className="divide-y rounded-xl border bg-card/80 px-4 text-body-sm">
               {[
-                ["所在空间", space?.name],
                 ["模型", model.label],
                 ["创建日期", new Date(bot.createdAt).toLocaleDateString("zh-CN")],
-                ["最近更新", bot.updatedAt && new Date(bot.updatedAt).toLocaleString("zh-CN")],
+                ["更新时间", bot.updatedAt && new Date(bot.updatedAt).toLocaleString("zh-CN")],
               ].map(
                 ([label, value]) =>
                   value && (
@@ -487,19 +634,6 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
                   ),
               )}
             </dl>
-            <div className="grid grid-cols-2 gap-2 text-center text-label text-muted-foreground">
-              {[
-                ["已载消息", current ? countLabel : notice],
-                ["可见空间", String(data.spaces.length)],
-              ].map(([label, count]) => (
-                <div className="rounded-xl border bg-card p-2" key={label}>
-                  <strong className="mb-1 block text-body-lg tabular-nums text-tone-gold">
-                    {count}
-                  </strong>
-                  {label}
-                </div>
-              ))}
-            </div>
             {team &&
               bound &&
               !supervision &&
@@ -514,19 +648,6 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
                   teamId={card.teamId}
                 />
               )}
-            {personal && !supervision && (snapshot?.threadId ?? bot.threadId) && (
-              <PersonalGovernanceEntry
-                userId={data.uid}
-                spaceId={bot.spaceId}
-                leader={bot.id}
-                threadId={snapshot?.threadId ?? bot.threadId}
-              />
-            )}
-            {personal &&
-              edit &&
-              mine?.isMain === false &&
-              card?.leader === false &&
-              !bot.parentBotId && <ArchivePrivateBot key={`archive-${bot.id}`} bot={bot} />}
           </>
         )}
       </TabsContent>
@@ -536,6 +657,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
             onJump={() => showDrawer(false)}
             focus={focus}
             files={{ spaceId: bot.spaceId, render: renderFiles }}
+            userFacing
           />
         ) : (
           <p className="text-muted-foreground">{notice}</p>
@@ -585,6 +707,30 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
           {drawer ? tabs : null}
         </SheetContent>
       </Sheet>
+      {canEditPersonal && edit && (
+        <BotSettingsDialog
+          key={`settings-${bot.id}`}
+          bot={bot}
+          open={settingsOpen}
+          editable={canEditPersonal}
+          focus={focus}
+          isMain={Boolean(mine?.isMain)}
+          canManagePosition={canManagePosition}
+          onOpenChange={setSettingsOpen}
+          onSaved={edit}
+          voiceStatus={voiceStatus}
+          voiceRpc={resolvedVoiceRpc}
+          voiceEditable={canEditVoiceAndRoutines}
+          voiceSaving={saveVoice.pending}
+          onSaveVoice={canEditVoiceAndRoutines ? (patch) => saveVoice.run(patch) : undefined}
+          memoryRpc={resolvedMemoryRpc}
+          initialMemoryDocuments={initialMemoryDocuments}
+          canArchive={Boolean(
+            personal && mine?.isMain === false && card?.leader === false && !bot.parentBotId,
+          )}
+          threadId={snapshot?.threadId ?? bot.threadId}
+        />
+      )}
       {previewFile ? (
         <DocumentHostModal file={previewFile} close={() => setPreviewFile(null)} />
       ) : null}
@@ -615,7 +761,7 @@ function OrganizationActions({
         nativeButton={false}
         render={<Link to={`/w/org/ai-orgs?team=${encodeURIComponent(team.id)}`} />}
       >
-        组织设置
+        组织管理
         <ExternalLink aria-hidden className="size-3.5" />
       </Button>
       <Button variant="destructive-secondary" size="sm" onClick={() => setOpen(true)}>

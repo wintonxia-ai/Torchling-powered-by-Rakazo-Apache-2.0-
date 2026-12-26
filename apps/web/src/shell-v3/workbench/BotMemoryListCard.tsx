@@ -35,6 +35,7 @@ export interface BotMemoryListCardProps {
   loadOnMount?: boolean;
   initialDocuments?: MemoryDocument[];
   memoryRpc?: Partial<BotMemoryRpc>;
+  defaultExpanded?: boolean;
 }
 
 const NO_DOCS: MemoryDocument[] = [];
@@ -148,12 +149,13 @@ export function BotMemoryListCard({
   loadOnMount = true,
   initialDocuments,
   memoryRpc,
+  defaultExpanded = false,
 }: BotMemoryListCardProps) {
   const queries = useSpaceQueries();
   const queryClient = useQueryClient();
   const spaceRpc = useSpaceRpc();
 
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [filterText, setFilterText] = useState("");
   const [draft, setDraft] = useState("");
   const [pendingForgetId, setPendingForgetId] = useState<string | null>(null);

@@ -9,7 +9,7 @@ import { SpaLink } from "../../components/SpaLink";
 import { useQueryUserId } from "../../lib/query/query";
 import { SkillBadges } from "../space/skill-card";
 
-function OrganizationSkills() {
+function OrganizationSkills({ hideOrgLink = false }: { hideOrgLink?: boolean }) {
   return (
     <details className="space-y-2 rounded-md border p-3 text-body-sm">
       <summary className="cursor-pointer font-medium">
@@ -17,9 +17,11 @@ function OrganizationSkills() {
       </summary>
       <p>
         组织技能由多席协作完成，不支持单 Bot 散挂。
-        <SpaLink to="/w/org/ai-orgs" className="underline">
-          查看 AI 组织
-        </SpaLink>
+        {!hideOrgLink && (
+          <SpaLink to="/w/org/ai-orgs" className="underline">
+            查看 AI 组织
+          </SpaLink>
+        )}
       </p>
       <ul className="list-disc space-y-1 ps-5 text-muted-foreground">
         {ORG_SKILL_PACKS.map((pack) => (
@@ -300,7 +302,15 @@ type DialogState =
       revision: number;
     };
 
-export function BotSkillControlPanel({ space, botId }: { space: string; botId: string }) {
+export function BotSkillControlPanel({
+  space,
+  botId,
+  hideOrgLink = false,
+}: {
+  space: string;
+  botId: string;
+  hideOrgLink?: boolean;
+}) {
   const { query, mutation } = useManagement<{
     items: Row[];
     projection?: Projection;
@@ -746,7 +756,7 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
         )}
       </details>
 
-      <OrganizationSkills />
+      <OrganizationSkills hideOrgLink={hideOrgLink} />
       {dialog && (
         <ConfirmDialog
           title={dialogTitle}
@@ -916,7 +926,7 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
                 </label>
                 {!validParams && <p role="alert">请填写有效 JSON 对象</p>}
               </details>
-              <OrganizationSkills />
+              <OrganizationSkills hideOrgLink={hideOrgLink} />
             </div>
           )}
           {swappingResume && (

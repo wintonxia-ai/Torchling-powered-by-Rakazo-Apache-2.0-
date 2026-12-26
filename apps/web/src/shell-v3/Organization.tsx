@@ -208,14 +208,6 @@ export function Organization({ tab }: { tab?: string }) {
         items={orgTabs}
         active={templates ? templateTabs[0][0] : active}
       >
-        {active === "ai-orgs" && activeSpaceId && (
-          <Link
-            className="text-body-sm underline"
-            to={`/w/tasks/meetings?${new URLSearchParams({ spaceId: activeSpaceId })}`}
-          >
-            相关会议与决议
-          </Link>
-        )}
         {admin && <PermissionShortcut />}
       </ModuleTabs>
       {admin && activeSpaceId && (!tab || tab === "structure" || tab === "admin") && (

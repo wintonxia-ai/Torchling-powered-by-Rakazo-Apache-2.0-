@@ -268,13 +268,6 @@ export function EventEditor({
                     {m.title}
                   </Button>
                 ))}
-              <SpaLink
-                className="block underline"
-                to={center + "?" + new URLSearchParams({ spaceId: scope.spaceId })}
-                onClick={close}
-              >
-                决议与评审
-              </SpaLink>
             </details>
           )}
         </>

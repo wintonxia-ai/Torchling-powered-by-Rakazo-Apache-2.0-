@@ -283,10 +283,15 @@ function leftoverPortals() {
     ),
   ];
 }
-function governanceEntry() {
-  return [...host.querySelectorAll("button")].find(
-    (button) => button.textContent === "治理提案与审计记录",
-  );
+function manageButton() {
+  return host.querySelector<HTMLButtonElement>('[data-testid="bot-settings-button"]');
+}
+async function openApprovals() {
+  await act(async () => manageButton()!.click());
+  const tab = [...document.body.querySelectorAll<HTMLElement>('[role="tab"]')].find(
+    (item) => item.textContent === "批准与变更记录",
+  )!;
+  await act(async () => tab.click());
 }
 
 it("opens in-place task create from the left-bottom plus and keeps the chat draft after cancel or submit", async () => {
@@ -316,7 +321,7 @@ it("opens in-place task create from the left-bottom plus and keeps the chat draf
   expect(draft().value).toBe("未发送草稿");
 });
 
-it("keeps the unlabeled governance clipboard off the chat header and opens a right-rail drawer in place", async () => {
+it("keeps the unlabeled governance clipboard off the chat header and opens approvals in the manage dialog", async () => {
   await mountWorkbench();
   expect(
     host.querySelector('[data-testid="chat-header"] a[aria-label="治理提案与审计记录"]'),
@@ -324,30 +329,26 @@ it("keeps the unlabeled governance clipboard off the chat header and opens a rig
   expect(
     host.querySelector('[data-testid="chat-header"] a[href*="/w/org/ai-workflow"]'),
   ).toBeNull();
-  const entries = [...host.querySelectorAll("button")].filter(
-    (button) => button.textContent === "治理提案与审计记录",
-  );
-  expect(entries).toHaveLength(1);
-  expect(host.querySelector('[data-testid="personal-governance-entry"]')).toBeTruthy();
-  await act(async () => entries[0]!.click());
+  expect(host.querySelector('[data-testid="personal-governance-entry"]')).toBeNull();
+  expect(manageButton()?.textContent).toContain("管理");
+  await openApprovals();
   expect(path()).toBe("/app/main?spaceId=home");
+  expect(document.body.textContent).toContain("批准与变更记录");
   expect(document.body.textContent).toContain("个人空间治理提案与审计只读列表");
-  const fullPage = [...document.body.querySelectorAll("a")].find((link) =>
-    link.textContent?.includes("前往完整页"),
-  );
-  expect(fullPage).toBeTruthy();
-  expect(fullPage?.querySelector("svg")).toBeTruthy();
-  expect(fullPage?.getAttribute("href")).toContain("/w/org/ai-workflow?");
-  expect(fullPage?.getAttribute("href")).toContain("scope=personal_home");
+  expect(
+    [...document.body.querySelectorAll("a")].find((link) =>
+      link.textContent?.includes("前往完整页"),
+    ),
+  ).toBeUndefined();
   expect(draft().value).toBe("未发送草稿");
 });
 
-it("closes Sheet and QuickForm portals when the KeepAlive slot hides or the full-page link is used", async () => {
+it("closes manage dialog and QuickForm portals when the KeepAlive slot hides", async () => {
   await mountWorkbench();
   const plus = host.querySelector<HTMLButtonElement>('button[aria-label="在当前空间新建任务"]')!;
   const details = host.querySelector<HTMLButtonElement>('button[aria-label="打开工作台详情"]');
   await act(async () => plus.click());
-  await act(async () => governanceEntry()!.click());
+  await openApprovals();
   if (details) await act(async () => details.click());
   expect(document.body.querySelector('[role="dialog"][aria-label="创建任务"]')).toBeTruthy();
   expect(document.body.textContent).toContain("个人空间治理提案与审计只读列表");
@@ -355,19 +356,25 @@ it("closes Sheet and QuickForm portals when the KeepAlive slot hides or the full
   await act(async () => keepAlive.set(false));
   expect(document.body.querySelector('[role="dialog"][aria-label="创建任务"]')).toBeNull();
   expect(document.body.textContent).not.toContain("个人空间治理提案与审计只读列表");
+  expect(document.querySelector('[data-testid="bot-settings-dialog"]')).toBeNull();
   expect(leftoverPortals()).toHaveLength(0);
 
   await act(async () => keepAlive.set(true));
   await act(async () => plus.click());
-  await act(async () => governanceEntry()!.click());
+  await openApprovals();
   expect(leftoverPortals().length).toBeGreaterThan(0);
-  const fullPage = [...document.body.querySelectorAll("a")].find((link) =>
-    link.textContent?.includes("前往完整页"),
-  )!;
-  await act(async () => fullPage.click());
-  expect(path()).toContain("/w/org/ai-workflow");
+  await act(async () =>
+    [...document.body.querySelectorAll("button")]
+      .find((button) => button.textContent === "完成")!
+      .click(),
+  );
+  await act(async () =>
+    [...document.body.querySelectorAll("button")]
+      .find((button) => button.textContent === "取消")!
+      .click(),
+  );
   expect(document.body.querySelector('[role="dialog"][aria-label="创建任务"]')).toBeNull();
   expect(document.body.textContent).not.toContain("个人空间治理提案与审计只读列表");
-  expect(leftoverPortals()).toHaveLength(0);
+  expect(path()).toBe("/app/main?spaceId=home");
   expect(draft().value).toBe("未发送草稿");
 });

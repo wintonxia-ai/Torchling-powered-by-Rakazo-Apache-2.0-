@@ -2,13 +2,14 @@ import { useTimeout } from "@rakazo/chat-ui/hooks";
 import { Button, Input, SectionHeading, Skeleton, toast } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import { Columns3, FolderOpen, List, MessagesSquare, Plus, Search } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { Notice } from "../../../../components/Notice";
 import { TorchlingModal } from "../../../../components/TorchlingModal";
 import { useQueryUserId, useSave } from "../../../../lib/query/query";
 import type { Directory } from "../../../../shell-v3/directory";
+import { useKeepAliveActive } from "../../../../shell-v3/KeepAliveHost";
 import type { Roster } from "../../../../shell-v3/workbench/target";
 import { destination, readWorkbench } from "../../../../shell-v3/workbench/target";
 import { WorkApiError } from "../api";
@@ -163,7 +164,11 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
   const depth = Math.min(1000, Math.max(1, Number(params.get("page")) || 1));
   const anchor = params.get("focus") ?? undefined;
   const [picker, choose] = useState<"plan" | "create">();
+  const slotActive = useKeepAliveActive();
   const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!slotActive) choose(undefined);
+  }, [slotActive]);
   const request = new URLSearchParams({ limit: "50" });
   for (const space of spaces) request.append("spaceId", space);
   if (state) request.set("state", state);
@@ -316,10 +321,9 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
       )}
       {picker === "plan" && !directory && (
         <TorchlingModal title="选择对话" size="sm" onClose={() => choose(undefined)}>
-          <div className="flex gap-4">
-            <Link to="/w/workbench">工作台</Link>
-            <Link to="/w/messages">消息</Link>
-          </div>
+          <p className="text-body-sm text-muted-foreground">
+            当前没有可选择的对话。关闭后可直接创建任务，或先打开一个具备成员的会话再发起。
+          </p>
         </TorchlingModal>
       )}
       {picker === "create" && eligible.length > 0 && (

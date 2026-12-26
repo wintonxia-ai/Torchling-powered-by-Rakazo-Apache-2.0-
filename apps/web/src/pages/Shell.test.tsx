@@ -11,7 +11,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { spaceQueries } from "../lib/query/query";
 import { createQueryRoot } from "../lib/query/query-root.test-support";
 import { rpc } from "../lib/query/rpc";
-import { routineTemplates } from "./routines/RoutineTemplates";
 import { ShellPage } from "./Shell";
 import { useMessageJump } from "./shell/chat/use-message-jump";
 import { useThreadState } from "./shell/chat/use-thread-state";
@@ -182,11 +181,13 @@ async function render(url = "/w/workbench") {
     ),
   );
 }
-const trigger = () => host.querySelector<HTMLButtonElement>('[data-testid="routines-trigger"]')!;
 const panel = () => host.querySelector('[data-testid="side-panel"]')?.getAttribute("data-panel");
 const cards = () => host.querySelectorAll<HTMLButtonElement>('[data-testid="routine-template"]');
 const name = () =>
   host.querySelector<HTMLInputElement>('input[placeholder="Name this routine"]')?.value;
+const closePanel = () =>
+  host.querySelector<HTMLButtonElement>('[aria-label="Close panel"]') ??
+  [...host.querySelectorAll("button")].find((button) => button.textContent === "Close panel");
 const link = inboxTarget({
   kind: "routine",
   id: "risk",
@@ -203,29 +204,25 @@ it("keeps the drawer closed when the legacy shell remembers a routine editor", a
   );
   await render();
   await act(async () => load([]));
-  expect(trigger().getAttribute("aria-expanded")).toBe("false");
+  expect(host.querySelector('[data-testid="routines-trigger"]')).toBeNull();
   expect(panel()).toBeUndefined();
 });
 
-it("opens only routines on demand and prefills an unsaved draft from the six empty-state cards", async () => {
+it("keeps hardcoded routine templates off the chat header and empty list", async () => {
   await render();
   expect(panel()).toBeUndefined();
   expect(host.textContent).toContain("Bot details");
-  expect(trigger().textContent).toContain("Routines");
-  await act(async () => trigger().click());
-  expect(panel()).toBe("routines");
-  expect(trigger().getAttribute("aria-expanded")).toBe("true");
-  expect(host.textContent).not.toContain("Bot details");
-  expect(host.querySelector('[data-testid="bot-settings"]')).toBeNull();
-  expect(cards()).toHaveLength(0);
+  expect(host.querySelector('[data-testid="routines-trigger"]')).toBeNull();
+});
+
+it("opens an empty routine list from an inbox link without hardcoded templates", async () => {
+  await render(link);
   await act(async () => load([]));
-  expect(cards()).toHaveLength(6);
-  await act(async () => cards()[3]!.click());
-  expect(panel()).toBe("routine");
-  expect(name()).toBe(routineTemplates[3]!.name);
-  expect(host.querySelector("textarea")?.value).toBe(routineTemplates[3]!.prompt);
-  await act(async () => trigger().click());
-  expect(name()).toBe(routineTemplates[3]!.name);
+  expect(panel()).toBe("routines");
+  expect(cards()).toHaveLength(0);
+  expect(host.textContent).toContain("在对话里告诉我定期帮你做什么，就会出现在这里");
+  expect(host.textContent).not.toContain("每日代码变更");
+  expect(host.textContent).not.toContain("淘宝月账单");
   expect(rpc.routines.create).not.toHaveBeenCalled();
   expect(rpc.routines.update).not.toHaveBeenCalled();
   expect(rpc.routines.testRun).not.toHaveBeenCalled();
@@ -253,7 +250,7 @@ it("waits for the linked bot's list and keeps the inbox target open after URL cl
   expect(search.toString()).toBe("spaceId=home");
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Back"]')!.click());
   expect(panel()).toBe("routines");
-  await act(async () => trigger().click());
+  await act(async () => closePanel()?.click());
   expect(panel()).toBeUndefined();
   expect(host.textContent).toContain("Bot details");
 });
@@ -262,7 +259,7 @@ it("opens the list instead of settings or a new draft for an expired inbox item"
   await render(link);
   await act(async () => load([]));
   expect(panel()).toBe("routines");
-  expect(cards()).toHaveLength(6);
+  expect(cards()).toHaveLength(0);
 });
 
 it("does not consume a routine link intended for another bot", async () => {

@@ -250,9 +250,9 @@ export function AiMeetingCenter(scope: Scope) {
           <div className="space-y-3 rounded-xl border px-6 py-12 text-center">
             <MessagesSquare className="mx-auto size-6 text-muted-foreground" />
             <h2>{ledger ? "本页暂无决议" : "暂无匹配的会议"}</h2>
-            <Link to="/w/workbench" className="underline">
-              前往工作台，从对话发起会议
-            </Link>
+            <p className="text-muted-foreground">
+              暂无匹配的会议，可在工作台对话中发起或等待会议同步
+            </p>
           </div>
         ) : (
           <div className="divide-y rounded-xl border bg-card">

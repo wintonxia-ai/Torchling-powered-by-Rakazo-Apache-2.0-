@@ -3,7 +3,7 @@ import type { CronLabels } from "@rakazo/core";
 import { formatCron, isOneShotRoutineCrons } from "@rakazo/core";
 import { Badge, Button, Spinner, Switch } from "@rakazo/ui-web";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Clock, Plus, Repeat } from "lucide-react";
+import { ChevronRight, Clock, Repeat } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useSpaceQueries } from "../../lib/query/query";
 import type { useSpaceRpc } from "../../lib/query/space-rpc";
@@ -136,7 +136,6 @@ export function BotRoutineCard({
   const activeCount = routines.filter((item) => item.active).length;
 
   const canToggle = editable && Boolean(routineList?.onToggle || routinesRpc?.update);
-  const canCreate = editable && Boolean(routineList?.onCreate);
   const canOpenAll = editable && Boolean(routineList?.onOpenAll);
 
   function handleToggle(routine: Routine, active: boolean) {
@@ -186,19 +185,6 @@ export function BotRoutineCard({
                   查看全部
                 </Button>
               )}
-              {canCreate && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  data-testid="workbench-routine-create"
-                  onClick={routineList?.onCreate}
-                  className="h-7 px-2 text-caption"
-                >
-                  <Plus aria-hidden className="size-3" />
-                  新建
-                </Button>
-              )}
             </>
           )}
         </div>
@@ -211,7 +197,7 @@ export function BotRoutineCard({
         </div>
       ) : visible.length === 0 ? (
         <div className="rounded-lg border border-dashed bg-muted/35 px-3 py-2.5 text-label text-muted-foreground">
-          <span>暂无例行任务</span>
+          <span>在对话里告诉我定期帮你做什么，就会出现在这里</span>
         </div>
       ) : (
         <ul data-testid="workbench-routine-list" className="space-y-1.5">

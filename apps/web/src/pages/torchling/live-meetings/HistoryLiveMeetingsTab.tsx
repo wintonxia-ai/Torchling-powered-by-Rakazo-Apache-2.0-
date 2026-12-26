@@ -76,12 +76,6 @@ export function HistoryLiveMeetingsTab({ spaceId }: { spaceId: string }) {
               >
                 决议转任务
               </Button>
-              <Link
-                className="underline"
-                to={`/w/tasks/meetings?${new URLSearchParams({ tab: "decisions", spaceId })}`}
-              >
-                打开决议台账
-              </Link>
             </div>
             {openId === meeting.meetingId && (
               <div className="mt-3 space-y-2" data-testid="live-meeting-decisions">

@@ -75,28 +75,20 @@ describe("BotRoutineCard", () => {
     await act(flush);
   }
 
-  it("keeps a single create entry in the empty state", async () => {
+  it("guides conversation-created routines and hides the create button when empty", async () => {
     const onCreate = vi.fn();
     await renderCard({ routines: [], loaded: true, onCreate });
-    expect(host.textContent).toContain("暂无例行任务");
+    expect(host.textContent).toContain("在对话里告诉我定期帮你做什么，就会出现在这里");
     expect(host.querySelector('[data-testid="workbench-routine-empty-create"]')).toBeNull();
-    const create = host.querySelector<HTMLButtonElement>(
-      '[data-testid="workbench-routine-create"]',
-    )!;
-    expect(create).toBeTruthy();
-    expect(create.textContent).toContain("新建");
-    await act(async () => {
-      create.click();
-      await flush();
-    });
-    expect(onCreate).toHaveBeenCalledOnce();
+    expect(host.querySelector('[data-testid="workbench-routine-create"]')).toBeNull();
+    expect(onCreate).not.toHaveBeenCalled();
   });
 
-  it("keeps the header create entry when routines already exist", async () => {
+  it("keeps the list without a create button when routines already exist", async () => {
     const onCreate = vi.fn();
     await renderCard({ routines: [makeRoutine()], loaded: true, onCreate });
     expect(host.querySelector('[data-testid="workbench-routine-list"]')).toBeTruthy();
     expect(host.querySelector('[data-testid="workbench-routine-empty-create"]')).toBeNull();
-    expect(host.querySelector('[data-testid="workbench-routine-create"]')).toBeTruthy();
+    expect(host.querySelector('[data-testid="workbench-routine-create"]')).toBeNull();
   });
 });

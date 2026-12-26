@@ -1,6 +1,5 @@
-import { useLingui } from "@lingui/react/macro";
 import { Button } from "@rakazo/ui-web";
-import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { PluginsPanel } from "../pages/plugins/PluginsOverlay";
 import { DevicesPage } from "../pages/torchling/devices/DevicesPage";
 import { Goals } from "../pages/torchling/goals";
@@ -16,7 +15,6 @@ import { Slot } from "./Slot";
 import { useWorkspace } from "./workspace-context";
 
 export function Services({ section, tab }: { section: "capability" | "tasks"; tab?: string }) {
-  const { t } = useLingui();
   const { data, activeSpaceId } = useWorkspace();
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -76,13 +74,6 @@ export function Services({ section, tab }: { section: "capability" | "tasks"; ta
               `${root}/${workflows ? "workflows" : active}?spaceId=${encodeURIComponent(id)}`
             }
           />
-        )}
-        {active === "apps" && (
-          <div className="rounded-full bg-tone-jade/10 px-3 py-1.5 text-body-sm text-tone-jade hover:bg-tone-jade/15">
-            <Link to={workflows ? "/w/capability/apps" : "/w/capability/workflows"}>
-              {workflows ? "返回应用中心" : t`工作流`}
-            </Link>
-          </div>
         )}
       </ModuleTabs>
       {active === "list" && (

@@ -17,8 +17,8 @@ import { speaker } from "../../lib/calls/tts";
 import { QueryUserProvider } from "../../lib/query/query";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
+import { BotSettingsDialog } from "./bot-manage-dialog";
 import { supervisionMessageCount } from "./loaded-messages";
-import { BotSettingsDialog } from "./private-profile";
 import type { DetailRead, Supervision } from "./read-only-details";
 import { WorkbenchDetails } from "./read-only-details";
 import { Supervision as SupervisedConversation } from "./supervision";
@@ -173,7 +173,7 @@ const readyHome = { ...target, spaceId: "home", status: "ready" as const };
 const rosterKey = ["torchling", "workbench", "u"];
 const editButton = 'aside [aria-label^="修改 Bot 名称"]';
 const archiveButton = () =>
-  [...host.querySelectorAll<HTMLButtonElement>("aside button")].find(
+  [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
     (item) => item.textContent === "归档私人 Bot",
   );
 const nameField = () => host.querySelector<HTMLInputElement>('aside input[aria-label="Bot 名称"]')!;
@@ -199,6 +199,10 @@ async function finish(key: string) {
     );
     await flush();
   });
+}
+
+function mutationWrites(writes: ReturnType<typeof vi.fn>) {
+  return writes.mock.calls.filter(([path]) => path !== "/rpc/artifacts/listSpace");
 }
 
 async function openPersonal() {
@@ -238,7 +242,7 @@ it("rejects blank and long drafts and cancels edits without a write", async () =
   await finish("Escape");
   expect(nameField()).toBeNull();
   expect(host.querySelector(editButton)?.textContent).toBe("实例");
-  expect(writes).not.toHaveBeenCalled();
+  expect(mutationWrites(writes)).toEqual([]);
 });
 
 it.each(["Enter", "blur"])(
@@ -248,10 +252,7 @@ it.each(["Enter", "blur"])(
     await clickButton(host.querySelector(editButton)!);
     await typeName("  新名称 ");
     await finish(key);
-    expect(writes).toHaveBeenCalledExactlyOnceWith("/rpc/bots/update", {
-      botId: "b",
-      name: "新名称",
-    });
+    expect(mutationWrites(writes)).toEqual([["/rpc/bots/update", { botId: "b", name: "新名称" }]]);
     expect(saved).toHaveBeenCalledWith(expect.objectContaining({ id: "b", name: "新名称" }));
     expect(root.queryClient.getQueryData<Roster>(rosterKey)?.personal[0]?.name).toBe("新名称");
     expect(root.queryClient.getQueryData(["torchling", "directory", "u"])).toMatchObject({
@@ -266,26 +267,33 @@ it("updates the selected avatar in the shell and roster through bots.update", as
   await clickButton(
     document.querySelector('[data-testid="avatar-studio"] button[aria-label="wedge"]')!,
   );
-  const patch = writes.mock.calls[0]?.[1];
-  expect(writes).toHaveBeenCalledExactlyOnceWith(
-    "/rpc/bots/update",
-    expect.objectContaining({ botId: "b", color: expect.stringContaining("::shape_") }),
-  );
+  const patch = mutationWrites(writes).find(([path]) => path === "/rpc/bots/update")?.[1] as {
+    color: string;
+  };
+  expect(mutationWrites(writes)).toEqual([
+    [
+      "/rpc/bots/update",
+      expect.objectContaining({ botId: "b", color: expect.stringContaining("::shape_") }),
+    ],
+  ]);
   expect(saved).toHaveBeenCalledWith(expect.objectContaining({ color: patch.color }));
   expect(root.queryClient.getQueryData<Roster>(rosterKey)?.personal[0]?.color).toBe(patch.color);
 });
 
 it("archives only after confirmation and replaces the route with the main Bot", async () => {
   const { writes } = await openPersonal();
+  await clickButton(
+    host.querySelector<HTMLButtonElement>('aside [data-testid="bot-settings-button"]')!,
+  );
   await clickButton(archiveButton()!);
   const dialog = document.querySelector('[role="alertdialog"]')!;
   expect(dialog.textContent).toContain("「实例」");
   expect(dialog.textContent).toContain("定时任务会暂停");
-  expect(writes).not.toHaveBeenCalled();
+  expect(writes.mock.calls.some(([path]) => path === "/rpc/bots/archive")).toBe(false);
   await clickButton(
     [...dialog.querySelectorAll("button")].find((b) => b.textContent === "确认归档")!,
   );
-  expect(writes).toHaveBeenCalledExactlyOnceWith("/rpc/bots/archive", { botId: "b" });
+  expect(writes).toHaveBeenCalledWith("/rpc/bots/archive", { botId: "b" });
   expect(root.queryClient.getQueryData<Roster>(rosterKey)?.personal).toEqual([]);
   expect(host.querySelector("output")?.textContent).toBe("/app/personal?spaceId=home");
 });
@@ -423,11 +431,12 @@ it("TLP2-0004 moves low-frequency settings into the Settings dialog and de-geeki
   expect(host.querySelector("aside summary")).toBeNull();
   expect(host.querySelector('aside [data-testid="avatar-edit-badge"]')).toBeTruthy();
 
-  // Open BotSettingsDialog via prominent「设置」button in the living colleague card
+  // Open BotSettingsDialog via prominent「管理」button in the living colleague card
   const settingsBtn = host.querySelector<HTMLButtonElement>(
     'aside [data-testid="bot-settings-button"]',
   )!;
-  expect(settingsBtn.textContent).toContain("设置");
+  expect(settingsBtn.textContent).toContain("管理");
+  expect(settingsBtn.textContent).not.toContain("设置");
   await clickButton(settingsBtn);
   const dialog = document.querySelector<HTMLElement>('[data-testid="bot-settings-dialog"]')!;
   expect(dialog).toBeTruthy();
@@ -460,25 +469,20 @@ it("TLP2-0004 moves low-frequency settings into the Settings dialog and de-geeki
     description: "可以协助排期",
   });
 
-  // Close dialog and verify de-geekified long-term memory card in the right rail
-  const doneBtn = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
-    (b) => b.textContent === "完成",
+  const memoryTab = [...dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+    (tab) => tab.textContent === "长期记忆",
   )!;
-  await clickButton(doneBtn);
-
-  const memToggle = host.querySelector<HTMLButtonElement>(
-    'aside [data-testid="bot-memory-toggle"]',
-  )!;
-  expect(memToggle.getAttribute("aria-expanded")).toBe("false");
-  await clickButton(memToggle);
+  await clickButton(memoryTab);
   await vi.waitFor(async () => {
     await act(flush);
-    expect(host.textContent).toContain("原有记忆条目");
+    expect(document.body.textContent).toContain("原有记忆条目");
   });
-  expect(host.textContent).not.toMatch(/搜索知识库|新建文档|从本机导入文档|导入 Markdown|200 KB/);
+  expect(document.body.textContent).not.toMatch(
+    /搜索知识库|新建文档|从本机导入文档|导入 Markdown|200 KB/,
+  );
 
-  const addInput = host.querySelector<HTMLInputElement>(
-    'aside [data-testid="bot-memory-add-input"]',
+  const addInput = document.querySelector<HTMLInputElement>(
+    '[data-testid="bot-memory-add-input"]',
   )!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
@@ -488,7 +492,7 @@ it("TLP2-0004 moves low-frequency settings into the Settings dialog and de-geeki
     addInput.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await clickButton(
-    host.querySelector<HTMLButtonElement>('aside [data-testid="bot-memory-add-submit"]')!,
+    document.querySelector<HTMLButtonElement>('[data-testid="bot-memory-add-submit"]')!,
   );
   expect(writes).toHaveBeenCalledWith("/rpc/memory/update", "home", {
     documentId: "note",
@@ -516,8 +520,9 @@ it("keeps the organization and denied profiles read-only without edit badges or 
 
 it("counts only the active organization's verified thread and distinguishes zero from pending, failed and denied", async () => {
   const ready = { ...target, status: "ready" as const };
-  expect(await render(ready)).toContain("1已载消息");
-  expect(await render(ready, { ...snapshot, messages: [] })).toContain("0已载消息");
+  expect(await render(ready)).toContain("例行任务");
+  expect(await render(ready)).not.toContain("加载中");
+  expect(await render(ready, { ...snapshot, messages: [] })).not.toContain("加载中");
   expect(await render(ready, null)).toContain("加载中");
   expect(await render({ ...ready, status: "loading" })).toContain("加载中");
   expect(await render({ ...ready, status: "failed" })).toContain("加载失败");
@@ -531,7 +536,7 @@ it("does not use late responses, other spaces, group snapshots or a different Bo
     expect(await render(ready, { ...snapshot, ...mismatch })).toContain("加载中");
   }
   expect(await render({ ...ready, spaceId: "other" })).toContain("加载中");
-  expect(await render(ready)).toContain("1已载消息");
+  expect(await render(ready)).toContain("例行任务");
 });
 it.each(["public", "project"] as const)(
   "requires the exact %s supervision identity in addition to the thread",
@@ -540,7 +545,7 @@ it.each(["public", "project"] as const)(
     const read = { ...target, spaceId: kind, status: "ready" as const };
     const bound = { ...read, userId: "u", kind, channel: "supervision" as const };
     expect(await render(read)).toContain("无权查看");
-    expect(await render(read, snapshot, bound)).toContain("1已载消息");
+    expect(await render(read, snapshot, bound)).toContain("例行任务");
     for (const update of [
       { userId: "other" },
       { threadId: "service" },
@@ -648,7 +653,11 @@ it("lets an editable personal Bot switch voice, toggle autoSpeak, and preview in
     );
     await act(flush);
 
-    const card = host.querySelector('aside [data-testid="bot-voice-card"]')!;
+    expect(host.querySelector('aside [data-testid="bot-voice-card"]')).toBeNull();
+    await clickButton(
+      host.querySelector<HTMLButtonElement>('aside [data-testid="bot-settings-button"]')!,
+    );
+    const card = document.querySelector('[data-testid="bot-voice-card"]')!;
     expect(card.textContent).toContain("对话声音");
     expect(card.textContent).toContain("晓晓");
 
@@ -749,7 +758,7 @@ it("keeps BotVoiceCard strictly read-only in supervision mode without writes", a
   expect(writes).not.toHaveBeenCalled();
 });
 
-it("renders the 3 living cards (routines, disabled computer quick-enable, voice) and Persona/Memory cards for personal owner", async () => {
+it("renders the simplified right rail for a personal owner without create or persona tiles", async () => {
   workspace.activeSpaceId = "home";
   vi.stubGlobal("fetch", async () => Response.json({ models: [], selected: null }));
   const onToggle = vi.fn();
@@ -875,22 +884,20 @@ it("renders the 3 living cards (routines, disabled computer quick-enable, voice)
   expect(host.querySelector('aside [data-testid="living-card-status"]')?.textContent).toContain(
     "休眠中",
   );
-  expect(host.querySelector('aside [data-testid="bot-persona-card"]')?.textContent).toContain(
-    "工作人设",
-  );
-  expect(host.querySelector('aside [data-testid="bot-memory-summary"]')?.textContent).toContain(
-    "长期记忆 · 已记住 1 条偏好",
+  expect(host.querySelector('aside [data-testid="bot-persona-card"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="bot-memory-card"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="bot-voice-card"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="workbench-ledger-card"]')).toBeTruthy();
+  expect(host.querySelector('aside [data-testid="bot-settings-button"]')?.textContent).toContain(
+    "管理",
   );
 
-  // ① Routine card toggle & create
   const routineCard = host.querySelector('aside [data-testid="workbench-routine-card"]')!;
   expect(routineCard.textContent).toContain("每日早报汇总");
+  expect(routineCard.querySelector('[data-testid="workbench-routine-create"]')).toBeNull();
   await clickButton(routineCard.querySelector<HTMLElement>('[role="switch"]')!);
   expect(onToggle).toHaveBeenCalledWith(routine, false);
-  await clickButton(
-    routineCard.querySelector<HTMLButtonElement>('[data-testid="workbench-routine-create"]')!,
-  );
-  expect(onCreate).toHaveBeenCalledOnce();
+  expect(onCreate).not.toHaveBeenCalled();
 
   // ② Disabled computer card quick-enable & harness link
   expect(
@@ -1014,10 +1021,7 @@ it("splits BotSettingsDialog into read-only D2 position card (collapsible) and b
   )!;
   expect(settingsBtn.className).toContain("whitespace-nowrap");
 
-  // 2) Right-rail BotPersonaCard must NOT echo legacy 6-section template text
-  const personaCard = host.querySelector<HTMLElement>('aside [data-testid="bot-persona-card"]')!;
-  expect(personaCard.textContent).not.toContain("岗位定位");
-  expect(personaCard.textContent).not.toContain("边界与禁区");
+  expect(host.querySelector('aside [data-testid="bot-persona-card"]')).toBeNull();
 
   // 3) Open BotSettingsDialog: upper read-only D2 position card (collapsed by default) + lower blank D3 preference
   await clickButton(settingsBtn);
@@ -1317,3 +1321,88 @@ it.each([true, false])(
     expect(host.querySelector("output")?.textContent).toBe("/w/workbench");
   },
 );
+
+it("mounts a single manage dialog when the mobile details drawer is open", async () => {
+  await openPersonal();
+  const trigger = host.querySelector<HTMLButtonElement>('[aria-label="打开工作台详情"]')!;
+  await clickButton(trigger);
+  const manage = [
+    ...document.body.querySelectorAll<HTMLButtonElement>('[data-testid="bot-settings-button"]'),
+  ].at(-1)!;
+  await clickButton(manage);
+  expect(document.querySelectorAll('[data-testid="bot-settings-dialog"]')).toHaveLength(1);
+});
+
+it("hides archived conversation attachments in the workbench ledger", async () => {
+  workspace.activeSpaceId = "home";
+  root.queryClient.setQueryData(rosterKey, {
+    uid: "u",
+    personal: [personal],
+    organizations: [],
+    supervision: [],
+  });
+  root.queryClient.setQueryData(["torchling", "directory", "u"], workspace.data);
+  vi.stubGlobal("fetch", async (url: Request | string) => {
+    const href = typeof url === "string" ? url : url.url;
+    if (href.includes("/insights/context")) {
+      return Response.json({
+        uid: "u",
+        botId: "b",
+        assignmentId: null,
+        spaceId: "home",
+        data: {
+          conversationId: "t",
+          archivedMessageIds: ["old"],
+          topics: [],
+          links: [],
+        },
+      });
+    }
+    if (href.includes("listSpace") || href.includes("/rpc/artifacts/listSpace")) {
+      return Response.json({ json: { items: [] } });
+    }
+    return Response.json({ models: [], selected: null, json: { items: [] } });
+  });
+  const snap = {
+    ...snapshot,
+    messages: [
+      {
+        id: "live",
+        threadId: "t",
+        role: "user",
+        blocks: [
+          {
+            kind: "file",
+            artifactId: "keep",
+            name: "现行合同.pdf",
+            size: 12,
+            mimeType: "application/pdf",
+          },
+        ],
+      },
+      {
+        id: "old",
+        threadId: "t",
+        role: "user",
+        blocks: [
+          {
+            kind: "file",
+            artifactId: "gone",
+            name: "已清空附件.pdf",
+            size: 8,
+            mimeType: "application/pdf",
+          },
+        ],
+      },
+    ],
+  } as unknown as ThreadSnapshot;
+  await render(readyHome, snap, undefined, "u", personal);
+  await vi.waitFor(() => {
+    expect(
+      host.querySelector('aside [data-testid="workbench-ledger-card"]')?.textContent,
+    ).toContain("现行合同.pdf");
+  });
+  expect(
+    host.querySelector('aside [data-testid="workbench-ledger-card"]')?.textContent,
+  ).not.toContain("已清空附件.pdf");
+});

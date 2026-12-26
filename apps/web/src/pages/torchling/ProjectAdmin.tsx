@@ -9,7 +9,6 @@ import {
 } from "@rakazo/ui-web/components/ui/table";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { Link } from "react-router-dom";
 import { Notice } from "../../components/Notice";
 import type { Person } from "./Home";
 
@@ -83,9 +82,6 @@ export function ProjectAdmin({ people, uid }: { people: Person[]; uid: string })
         <SectionHeading as="h2" variant="heading">
           项目负责人授予与撤销
         </SectionHeading>
-        <Link to="/governance/workspaces" className="text-body-sm underline">
-          工作空间管理
-        </Link>
       </div>
       <p className="rounded-lg bg-tone-gold/10 px-3 py-2 text-body-sm">
         授权仅在所选项目内生效。请核对项目与成员后再操作。

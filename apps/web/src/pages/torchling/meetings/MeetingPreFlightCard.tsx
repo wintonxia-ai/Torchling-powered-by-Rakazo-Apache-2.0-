@@ -327,9 +327,9 @@ function Planner({ scope, anchor, done }: { scope: Scope; anchor: Anchor; done: 
               </p>
             ))}
             {preview.suggestedParticipants.length < 2 && (
-              <Link className="underline" to="/w/workbench">
-                切换对话来源
-              </Link>
+              <p className="text-muted-foreground">
+                当前对话可用参会人不足 2 位，请先在具备多成员的空间或组织中发起
+              </p>
             )}
             {preview.similarDecisions.map((d) => (
               <div key={d.meeting_decision_id} className="space-y-2 rounded-xl border p-3">

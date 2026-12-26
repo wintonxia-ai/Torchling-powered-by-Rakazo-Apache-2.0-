@@ -22,7 +22,6 @@ import {
   Repeat,
   Trash2,
 } from "lucide-react";
-import { openTemplate, RoutineTemplates } from "./RoutineTemplates";
 import { OwnerLabel } from "./routine-editor/access-note";
 
 export function routineTriggerSummary(
@@ -118,7 +117,11 @@ export function RoutineList({
             <Trans>New routine</Trans>
             <Plus size={16} strokeWidth={1.6} aria-hidden className="text-muted-foreground" />
           </button>
-          {loaded && <RoutineTemplates onPick={(item) => openTemplate(item, onCreate)} />}
+          {loaded && (
+            <p className="px-1 text-label text-muted-foreground">
+              在对话里告诉我定期帮你做什么，就会出现在这里
+            </p>
+          )}
         </div>
       );
     }
@@ -146,15 +149,12 @@ export function RoutineList({
           <EmptyMedia variant="icon">
             <Repeat />
           </EmptyMedia>
-          <EmptyTitle>
-            <Trans>No routines yet</Trans>
-          </EmptyTitle>
+          <EmptyTitle>在对话里告诉我定期帮你做什么，就会出现在这里</EmptyTitle>
         </EmptyHeader>
         <Button variant="outline" data-testid="routine-create-button" onClick={onCreate}>
           <Plus />
           <Trans>Create routine</Trans>
         </Button>
-        <RoutineTemplates onPick={(item) => openTemplate(item, onCreate)} />
       </Empty>
     );
   }

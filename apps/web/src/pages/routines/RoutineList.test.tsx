@@ -70,17 +70,21 @@ async function render(props: Partial<ComponentProps<typeof RoutineList>>) {
   return handlers;
 }
 
-it("shows template cards only on loaded, empty lists and previews", async () => {
+it("never shows hardcoded template cards and guides conversation creation when empty", async () => {
   const cards = () => container.querySelectorAll('[data-testid="routine-template"]');
   await render({ loaded: false });
   expect(cards()).toHaveLength(0);
   await render({});
-  expect(cards()).toHaveLength(6);
+  expect(cards()).toHaveLength(0);
+  expect(container.textContent).toContain("在对话里告诉我定期帮你做什么，就会出现在这里");
+  expect(container.textContent).not.toContain("每日代码变更");
+  expect(container.textContent).not.toContain("淘宝月账单");
   await render({ routines: [routine(1)] });
   expect(cards()).toHaveLength(0);
   expect(container.textContent).toContain("Routine 1");
   await render({ preview: true });
-  expect(cards()).toHaveLength(6);
+  expect(cards()).toHaveLength(0);
+  expect(container.textContent).toContain("在对话里告诉我定期帮你做什么，就会出现在这里");
   await render({ preview: true, loaded: false });
   expect(cards()).toHaveLength(0);
 });

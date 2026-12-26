@@ -16,7 +16,7 @@ import {
 } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, Trash2, X } from "lucide-react";
-import { useId, useLayoutEffect, useState } from "react";
+import { useId, useState } from "react";
 import { useIdentityConfirmation } from "../../components/account/ConfirmIdentityDialog";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useSpaceQueries } from "../../lib/query/query";
@@ -28,7 +28,6 @@ import {
 } from "../../lib/routines/routine-draft";
 import { RoutineRunHistory } from "./RoutineRunHistory";
 import { RoutineSchedule } from "./RoutineSchedule";
-import { fillTemplate, RoutineTemplates, takeOpeningTemplate } from "./RoutineTemplates";
 import { RoutineOwnerNote } from "./routine-editor/access-note";
 import { AddTriggerMenu } from "./routine-editor/add-trigger-menu";
 import { RoutineModelSettings } from "./routine-editor/model-settings";
@@ -124,13 +123,6 @@ export function RoutineEditor({
     Boolean(draft.messageProvider) ||
     Boolean(draft.emailSenders) ||
     Boolean(draft.watch);
-  const showTemplates = !editing && !saving && !routineDraftDirty(draft, null, "");
-  useLayoutEffect(() => {
-    if (!showTemplates) return;
-    const template = takeOpeningTemplate();
-    if (template) onChange(fillTemplate(draft, template));
-  }, [draft, onChange, showTemplates]);
-
   const canTest = Boolean(editing) && !saving && !running;
   // Only the owner changes another member's routine; anyone may still turn it on or off.
   const readOnly = editing?.editable === false;
@@ -169,11 +161,6 @@ export function RoutineEditor({
       </div>
 
       <RoutineOwnerNote routine={editing} />
-      {showTemplates && (
-        <div className="mb-5">
-          <RoutineTemplates onPick={(item) => onChange(fillTemplate(draft, item))} />
-        </div>
-      )}
 
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <label

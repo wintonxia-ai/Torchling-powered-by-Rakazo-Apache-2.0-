@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 import type { Workflow } from "./data";
 import { duration, rate, stars } from "./data";
-import { WorkflowCard, WorkflowStrip } from "./index";
+import { displayInternalWorkflowName, WorkflowCard, WorkflowStrip } from "./index";
 
 const flow: Workflow = {
   workflowId: "quality",
@@ -60,6 +60,11 @@ it("keeps run history off the directory and selects the exact workflow node", as
     vi.unstubAllGlobals();
   }
 });
+it("maps the historical evolution-org default workflow name in the strip", () => {
+  expect(displayInternalWorkflowName("需求研发交付流", "我的 AI 进化组织")).toBe("自我进化评审流");
+  expect(displayInternalWorkflowName("需求研发交付流", "甲组")).toBe("需求研发交付流");
+});
+
 it("distinguishes a zero measurement from absent runs and ratings", () => {
   expect(duration(0)).toBe("0 秒");
   expect(rate(0)).toBe("0%");

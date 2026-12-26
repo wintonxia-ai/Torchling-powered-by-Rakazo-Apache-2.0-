@@ -2,7 +2,7 @@ import { Button, SectionHeading, Textarea, toast } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play, Plus, Workflow } from "lucide-react";
 import { Suspense, useCallback, useLayoutEffect, useRef, useState } from "react";
-import { Link, useInRouterContext, useSearchParams } from "react-router-dom";
+import { useInRouterContext, useSearchParams } from "react-router-dom";
 import { TorchlingModal } from "../../../../components/TorchlingModal";
 import { lazyComponent } from "../../../../lib/platform/preload-recovery";
 import { useSave } from "../../../../lib/query/query";
@@ -191,7 +191,6 @@ function Editor({
   view,
   current,
 }: Props) {
-  const routed = useInRouterContext();
   const [draft, edit] = useState<Design>();
   const [layoutOnly, layout] = useState(false);
   const [manager, manage] = useState(false);
@@ -624,23 +623,6 @@ function Editor({
           new Set(design.graph.nodes.map((n) => n.spaceId)).size === 1
             ? "节点均在同一空间，请添加其他空间的节点或切换到组织内部工作流。"
             : "跨组织连线需选择不同空间的节点，并填写交接要求。"}
-          {routed ? (
-            <Link
-              to="/w/org/ai-orgs"
-              data-testid="cross-org-banner-goto-ai-orgs"
-              className="underline"
-            >
-              查看 AI 组织
-            </Link>
-          ) : (
-            <a
-              href="/w/org/ai-orgs"
-              data-testid="cross-org-banner-goto-ai-orgs"
-              className="underline"
-            >
-              查看 AI 组织
-            </a>
-          )}
         </div>
       )}
       {notice && (

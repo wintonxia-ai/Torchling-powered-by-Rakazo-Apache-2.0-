@@ -30,6 +30,7 @@ type Props = Target & {
   findTeam?: (space: string, leader: string, signal: AbortSignal) => Promise<string | null>;
   audits?: Audit[];
   refresh?: () => Promise<void>;
+  emptyHint?: string;
 };
 const options = {
   initialPageParam: "",
@@ -495,6 +496,7 @@ function Inbox(props: Props) {
         more={!!historyQuery.hasNextPage}
         fetching={historyQuery.isFetching}
         next={historyQuery.fetchNextPage}
+        emptyHint={props.emptyHint}
         error={
           historyQuery.isError && (
             <Retry

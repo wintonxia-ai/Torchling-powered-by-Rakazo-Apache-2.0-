@@ -254,17 +254,6 @@ function Board({ embedded, onDenied }: { embedded: boolean; onDenied: () => void
                 <span className="text-caption text-muted-foreground">
                   只统计本空间看板工单。任务列表中的工作单可在目标管理中挂接。
                 </span>
-                <Link
-                  className="text-link text-body-sm"
-                  to={
-                    "/w/tasks/goals" +
-                    (params.get("spaceId")
-                      ? "?spaceId=" + encodeURIComponent(params.get("spaceId") ?? "")
-                      : "")
-                  }
-                >
-                  前往目标管理
-                </Link>
               </div>
             )
           ) : (
