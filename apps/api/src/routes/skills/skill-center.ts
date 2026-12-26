@@ -7,6 +7,7 @@ import type {
   TorchSkillPackage,
   TorchSkillSummary,
 } from "@rakazo/contracts";
+import { HIDDEN_SKILL_DRAFT_IDS, resolveSkillGovernanceMeta } from "@rakazo/contracts";
 import { buildSkillMd, ClientError } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
 import {
@@ -85,7 +86,13 @@ export function filterVisibleSkillCenterItems<
         options.canReview ||
         options.authorizedRestrictedSkills.has(item.id),
     )
-    .map(({ restrictedRoleOnly: _hidden, ...summary }) => summary);
+    .map(({ restrictedRoleOnly, ...summary }) => {
+      const { mountPolicy, consumesSlot } = resolveSkillGovernanceMeta({
+        ...summary,
+        restrictedRoleOnly,
+      });
+      return { ...summary, mountPolicy, consumesSlot };
+    });
 }
 
 async function authorizedRestrictedSkillsForActor(
@@ -174,7 +181,7 @@ export function mountSkillCenter(
       )
       .optional(),
   });
-  app.post(endpoint + "/lifecycle", requestBodyLimit(4096), async (c) => {
+  app.post(`${endpoint}/lifecycle`, requestBodyLimit(4096), async (c) => {
     c.header("Cache-Control", "private, no-store");
     if (c.req.header("origin") !== origin) return c.json({ error: "请求来源无效" }, 403);
     if (c.req.header("content-type")?.split(";")[0]?.trim() !== "application/json")
@@ -183,6 +190,8 @@ export function mountSkillCenter(
     if (!session) return c.json({ error: "请先登录炬灵" }, 401);
     const input = lifecycle.safeParse(parseJson(await c.req.text()));
     if (!input.success) return c.json({ error: "请检查技能、状态和原因" }, 400);
+    if (HIDDEN_SKILL_DRAFT_IDS.includes(input.data.skillId))
+      return c.json({ error: "该历史技能仅支持查看详情。" }, 403);
     try {
       return c.json({ ok: true, ...(await skills.setLifecycle(session.actor, input.data)) });
     } catch (error) {
@@ -253,8 +262,9 @@ export function mountSkillCenter(
               history: d.history.map(({ snapshot: _, actorId: __, ...event }) => event),
               loads,
               trials,
-              canReview: who.canReview,
+              canReview: who.canReview && !HIDDEN_SKILL_DRAFT_IDS.includes(id),
               privateSpace: who.privateSpace,
+              readOnly: HIDDEN_SKILL_DRAFT_IDS.includes(id),
             };
           }
           const rawItems = await tx.$queryRaw<
@@ -267,7 +277,7 @@ export function mountSkillCenter(
               (coalesce(v.package#>'{manifest,metadata,tags}','[]'::jsonb) ? 'restricted_role_only') AS "restrictedRoleOnly"
             FROM torchling_governance.skill_center_versions v LEFT JOIN torchling_governance.skill_center_active a USING(org,skill)
             WHERE v.org=${org}
-              AND v.skill NOT IN ('SK-601','SK-603','SK-102','SK-201','SK-202','SK-303','SK-305')
+              AND v.skill <> ALL(${HIDDEN_SKILL_DRAFT_IDS}::text[])
             ORDER BY v.skill,string_to_array(v.version,'.')::int[] DESC`;
           const authorizedRestrictedSkills =
             who.canReview || !rawItems.some((item) => item.restrictedRoleOnly)
@@ -280,6 +290,8 @@ export function mountSkillCenter(
           return { items, canReview: who.canReview };
         }
         const op = action;
+        if (HIDDEN_SKILL_DRAFT_IDS.includes(op.id))
+          throw new ClientError("FORBIDDEN", "该历史技能仅支持查看详情。");
         const admin = ["approved", "rejected", "activated", "disabled"].includes(op.action);
         if (admin && !who.canReview)
           throw new ClientError("FORBIDDEN", "仅企业管理员可审核或变更企业可用版本");
@@ -354,8 +366,7 @@ export function mountSkillCenter(
             if (!matches(last?.snapshot)) conflict("送审测试证据已变化，请退回并重新验证");
             if (last?.actorId === actor.userId)
               throw new ClientError("FORBIDDEN", "请由另一位管理员复核提交的申请");
-            evidence +=
-              "\n内部使用依据：" + op.licenseBasis + "\n安全与兼容性验证：" + op.safetyEvidence;
+            evidence += `\n内部使用依据：${op.licenseBasis}\n安全与兼容性验证：${op.safetyEvidence}`;
           }
         }
         if (op.action === "rejected" && state !== "submitted") conflict("仅可退回待审核的版本");
@@ -384,7 +395,7 @@ export function mountSkillCenter(
             p.manifest.activation.mode === "mandatory"
           )
             conflict("该版本要求岗位、工具或资源依赖，当前私人工作台尚未验证这些条件");
-          const name = "torchling-" + p.slug;
+          const name = `torchling-${p.slug}`;
 
           await assertNameFreeWhereAvailable(tx, "skill", actor, name, {
             allSpaces: false,
@@ -392,7 +403,7 @@ export function mountSkillCenter(
           });
           const native = await tx.agentSkill.create({
             data: {
-              id: "torchskill-" + randomUUID(),
+              id: `torchskill-${randomUUID()}`,
               name,
               spaceId: actor.spaceId,
               userId: actor.userId,

@@ -1,11 +1,33 @@
-import type { SkillDisplayLane } from "@rakazo/contracts";
-import { classifySkillDisplay } from "@rakazo/contracts";
+import type { SkillDisplayLane, SkillMountPolicy } from "@rakazo/contracts";
+import { classifySkillDisplay, ORG_SKILL_PACKS } from "@rakazo/contracts";
 import { Badge, Button, Input, OptionSelect, Progress, SectionHeading } from "@rakazo/ui-web";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Notice } from "../../components/Notice";
 import { useQueryUserId } from "../../lib/query/query";
+import { SkillBadges } from "../space/skill-card";
+
+function OrganizationSkills() {
+  return (
+    <details className="space-y-2 rounded-md border p-3 text-body-sm">
+      <summary className="cursor-pointer font-medium">
+        多 Bot 组织技能（{ORG_SKILL_PACKS.length} 项，随 AI 组织成套加载，不占 5 槽）
+      </summary>
+      <p>
+        组织技能由多席协作完成，不支持单 Bot 散挂。
+        <a href="/w/org/ai-orgs" className="underline">
+          查看 AI 组织
+        </a>
+      </p>
+      <ul className="list-disc space-y-1 ps-5 text-muted-foreground">
+        {ORG_SKILL_PACKS.map((pack) => (
+          <li key={pack.id}>{pack.name}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}
 
 export class ManagementError extends Error {
   constructor(
@@ -112,6 +134,7 @@ type Item = {
   skill: string;
   name: string;
   version: string;
+  mountPolicy?: SkillMountPolicy;
   sourceKind: "official" | "custom" | "trained" | "platform_builtin";
 };
 type Row = Item & {
@@ -132,13 +155,14 @@ type GroupedRow = Row & {
   canEvict: boolean;
 };
 const isMountableBuiltin = (skill: string) => /^builtin:(?:torchling|office):/i.test(skill.trim());
-const version = (item: Item) =>
+const display = (item: Item) =>
   classifySkillDisplay({
     id: item.skill,
     name: item.name,
     sourceKind: item.sourceKind,
     source: item.sourceKind === "custom" || item.sourceKind === "trained" ? "user" : "builtin",
-  }).badge;
+    restrictedRoleOnly: item.mountPolicy === "role_restricted",
+  });
 const LANE_ORDER: SkillDisplayLane[] = ["official", "enterprise", "custom", "trained"];
 const LANE_TITLE: Record<SkillDisplayLane, string> = {
   official: "官方技能",
@@ -164,6 +188,7 @@ type Projection = {
 const governance = (item: ProjectedSkill) => item.skill.trim().startsWith("platform:gov:");
 const protectedSkill = (item: Item) =>
   item.sourceKind === "platform_builtin" ||
+  !display(item).consumesSlot ||
   (/^(?:platform|builtin):/i.test(item.skill.trim()) && !isMountableBuiltin(item.skill));
 
 export function groupSkills(items: Row[], projection?: Projection, slotSummary?: SlotSummary) {
@@ -181,14 +206,9 @@ export function groupSkills(items: Row[], projection?: Projection, slotSummary?:
       ].map((row) => [row.skill, row]),
     ).values(),
   ];
-  // The governance router is an index. Other active governance documents use slots.
-  const occupied = new Set(activeKeys);
-  for (const row of [...(projection?.governance ?? []), ...active.filter(governance)]) {
-    if (row.skill !== "platform:gov:router" && !suspendedById.has(row.skill))
-      occupied.add(row.skill);
-  }
+  const occupied = [...activeKeys].filter((id) => classifySkillDisplay({ id }).consumesSlot);
   const limit = slotSummary?.limit ?? projection?.limit ?? 5;
-  const count = slotSummary?.used ?? occupied.size;
+  const count = slotSummary?.used ?? occupied.length;
   const remaining = slotSummary?.remaining ?? Math.max(0, limit - count);
   const evaluator = limit === 3;
   // A projection grants visibility, never write access. Only management rows may carry controls.
@@ -292,7 +312,10 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
   const [params, setParams] = useState("");
   const { data } = query;
   if (query.isError) {
-    if (query.error instanceof ManagementError && query.error.nonJson) {
+    if (
+      query.error instanceof ManagementError &&
+      (query.error.nonJson || query.error.status === 403)
+    ) {
       return <Notice tone="error">{query.error.message}</Notice>;
     }
     return <p role="status">当前 Bot 无可管理的技能</p>;
@@ -301,7 +324,9 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
   const { count, limit, remaining, governanceRows, rows, activeRows, inactiveRows, evictableRows } =
     groupSkills(data.items, data.projection, data.slotSummary);
   const isFull = remaining === 0;
-  const catalog = data.catalog.filter((row) => !protectedSkill(row));
+  const catalog = data.catalog.filter(
+    (row) => !protectedSkill(row) && !display(row).hiddenInCatalog,
+  );
   const busy = mutation.isPending || query.isFetching;
 
   const apply = (
@@ -399,22 +424,13 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
   }
   const validParams = !!parsed && typeof parsed === "object" && !Array.isArray(parsed);
   const options = catalog.map((x) => ({
-    label: `${x.name} · ${version(x)}`,
+    label: `${x.name}，${display(x).badge}`,
     value: x.skill,
   }));
   const catalogGroups = LANE_ORDER.map((lane) => ({
     lane,
     title: LANE_TITLE[lane],
-    items: catalog.filter(
-      (item) =>
-        classifySkillDisplay({
-          id: item.skill,
-          name: item.name,
-          sourceKind: item.sourceKind,
-          source:
-            item.sourceKind === "custom" || item.sourceKind === "trained" ? "user" : "builtin",
-        }).lane === lane,
-    ),
+    items: catalog.filter((item) => display(item).lane === lane),
   })).filter((group) => group.items.length);
   const adding = dialog?.action === "mount";
   const editing = dialog?.action === "update_params";
@@ -545,8 +561,7 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
             <div>
               <strong>{row.name}</strong> <Badge variant="secondary">生效中</Badge>
               <p className="text-body-sm text-muted-foreground" title={row.version || undefined}>
-                {row.role}
-                {row.sourceKind && ` · ${version(row)}`}
+                {row.role} <SkillBadges meta={display(row)} />
               </p>
               {row.lockReason && <p className="text-body-sm">{row.lockReason}</p>}
               {row.paramOverrides && Object.keys(row.paramOverrides).length > 0 && (
@@ -620,8 +635,7 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
                 {row.lifecycleState === "overflow_suspended" ? "超槽暂挂" : "已停用 · 不占槽"}
               </Badge>
               <p className="text-body-sm text-muted-foreground" title={row.version || undefined}>
-                {row.role}
-                {row.sourceKind && ` · ${version(row)}`}
+                {row.role} <SkillBadges meta={display(row)} />
               </p>
               {row.reason && <p className="text-body-sm text-muted-foreground">{row.reason}</p>}
               {row.lockReason && <p className="text-body-sm">{row.lockReason}</p>}
@@ -692,10 +706,7 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
                     className="flex flex-wrap items-center justify-between gap-3 border-b pb-2"
                   >
                     <div>
-                      <strong>{item.name}</strong>{" "}
-                      <Badge variant="secondary" title={item.version}>
-                        {version(item)}
-                      </Badge>
+                      <strong>{item.name}</strong> <SkillBadges meta={display(item)} />
                     </div>
                     <Button
                       variant="outline"
@@ -721,7 +732,8 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
           <ul className="mt-2 space-y-1">
             {governanceRows.map((row) => (
               <li key={row.skill} className="text-body-sm">
-                {row.skill === "platform:gov:router" ? "治理路由" : row.name || "治理技能"}
+                {row.skill === "platform:gov:router" ? "治理路由" : row.name || "治理技能"}{" "}
+                <SkillBadges meta={classifySkillDisplay({ id: row.skill })} />
                 {row.reason && (
                   <p className="text-body-sm text-muted-foreground">暂挂 · {row.reason}</p>
                 )}
@@ -733,6 +745,7 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
         )}
       </details>
 
+      <OrganizationSkills />
       {dialog && (
         <ConfirmDialog
           title={dialogTitle}
@@ -784,6 +797,7 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
                   }
                 />
               </div>
+              <SkillBadges meta={display(dialog.item)} />
               {isFull ? (
                 <fieldset className="space-y-2 rounded-md border p-3">
                   <legend className="px-1 text-body-sm font-medium">满槽处理方式</legend>
@@ -880,7 +894,7 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
                         <span>
                           <strong>{ev.name}</strong>
                           <span className="block text-muted-foreground">
-                            {ev.role} · {version(ev)}（移出槽位、保留参数）
+                            {ev.role}，{display(ev).badge}（移出槽位、保留参数）
                           </span>
                         </span>
                       </label>
@@ -901,6 +915,7 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
                 </label>
                 {!validParams && <p role="alert">请填写有效 JSON 对象</p>}
               </details>
+              <OrganizationSkills />
             </div>
           )}
           {swappingResume && (
@@ -926,7 +941,7 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
                     <span>
                       <strong>{ev.name}</strong>
                       <span className="block text-muted-foreground">
-                        {ev.role} · {version(ev)}（移出槽位、保留参数）
+                        {ev.role}，{display(ev).badge}（移出槽位、保留参数）
                       </span>
                     </span>
                   </label>

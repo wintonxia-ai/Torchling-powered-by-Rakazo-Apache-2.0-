@@ -1,6 +1,12 @@
 import { sanitizeBotAvatarColor } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
-import { BotAvatarSetSchema, BotAvatarValueSchema, BotVoiceIdSchema } from "@rakazo/contracts";
+import {
+  BotAvatarSetSchema,
+  BotAvatarValueSchema,
+  BotVoiceIdSchema,
+  resolveSkillGovernanceMeta,
+  skillMountDenial,
+} from "@rakazo/contracts";
 import type { Pool, PoolClient } from "@rakazo/db";
 import { companyWorkspaceOrg, runAsTenant } from "@rakazo/db";
 import { isPlatformSkill, platformReadonly } from "@rakazo/db/stage-a";
@@ -123,7 +129,22 @@ export function mountManagement<T>(
       return c.json(platformReadonly, 403);
     const value = post ? input.safeParse(raw) : null;
     if (value && !value.success) return c.json({ error: "参数无效" }, 400);
-    const statement = query(value?.data ?? null, c.req.query("bot"), sessionId);
+    const command = value?.data;
+    if (
+      command &&
+      typeof command === "object" &&
+      "skillRefs" in command &&
+      Array.isArray(command.skillRefs)
+    ) {
+      for (const ref of command.skillRefs) {
+        // A personal position cannot grant a reserved skill. Private IDs still need the scoped list.
+        const meta = resolveSkillGovernanceMeta({ id: ref.skill, sourceKind: ref.sourceKind });
+        if (meta.mountPolicy === "private_space") continue;
+        const denied = skillMountDenial(meta, "mount");
+        if (denied) return c.json(denied, 403);
+      }
+    }
+    const statement = query(command ?? null, c.req.query("bot"), sessionId);
     if (!statement) return c.json({ error: "参数无效" }, 400);
     try {
       const result = await runAsTenant(actor, async () => {
@@ -158,7 +179,8 @@ export function mountManagement<T>(
       });
       const data = result.rows[0]?.value;
       if (!data) return c.json({ error: "无权管理此项目" }, 403);
-      if (data.code === "PLATFORM_SKILL_READONLY") return c.json(data, 403);
+      if (data.code === "PLATFORM_SKILL_READONLY" || data.code === "MOUNT_POLICY_DENIED")
+        return c.json(data, 403);
       if (data.code)
         return c.json(
           {
@@ -285,5 +307,53 @@ export function mountPersonalPositions(
       text: "SELECT torchling_governance.personal_command($1,$2::jsonb) AS value",
       values: [sid, JSON.stringify(cmd ?? { action: "list" })],
     }),
+    async (db, actor, org, sid, _bot, cmd) => {
+      type Ref = { skill: string; sourceKind: string };
+      const run = async (body: object) =>
+        (
+          await db.query(
+            `SELECT torchling_governance.personal_command($1,$2::jsonb) AS value
+         WHERE EXISTS(SELECT FROM torchling_governance.gov_employee($1) e WHERE e.org_id=$3 AND e.user_id=$4 AND e.scope_id=$5)`,
+            [sid, JSON.stringify(body), org, actor.userId, actor.spaceId],
+          )
+        ).rows[0]?.value;
+      if (cmd && cmd.action !== "resume" && (!("skillRefs" in cmd) || !cmd.skillRefs.length))
+        return run(cmd);
+      const current = await run({ action: "list" });
+      if (!current) return null;
+      const restricted = new Set(
+        (
+          await db.query<{ skill: string }>(
+            `SELECT DISTINCT v.skill FROM torchling_governance.skill_center_versions v WHERE v.org=$1
+         AND coalesce(v.package#>'{manifest,metadata,tags}','[]'::jsonb) ? 'restricted_role_only'`,
+            [org],
+          )
+        ).rows.map((r) => r.skill),
+      );
+      const catalog: Ref[] = current.catalog ?? [];
+      function check(ref: Ref) {
+        if (isPlatformSkill(ref.skill, ref.sourceKind)) return platformReadonly;
+        const sourceKind = catalog.find((c) => c.skill === ref.skill)?.sourceKind;
+        return skillMountDenial(
+          resolveSkillGovernanceMeta({
+            id: ref.skill,
+            sourceKind: sourceKind ?? ref.sourceKind,
+            restrictedRoleOnly: restricted.has(ref.skill),
+          }),
+          "mount",
+          { privateAuthorized: !!sourceKind && sourceKind === ref.sourceKind },
+        );
+      }
+      if (!cmd) return { ...current, catalog: catalog.filter((ref) => !check(ref)) };
+      const refs: Ref[] =
+        "skillRefs" in cmd
+          ? cmd.skillRefs
+          : (current.positions?.find((p: { id: string }) => p.id === cmd.id)?.skillRefs ?? []);
+      for (const ref of refs) {
+        const denied = check(ref);
+        if (denied) return denied;
+      }
+      return run(cmd);
+    },
   );
 }

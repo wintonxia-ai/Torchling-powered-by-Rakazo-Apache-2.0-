@@ -55,6 +55,7 @@ import { useQueryUserId, useSave, useSpaceQueries } from "../../lib/query/query"
 import { selectedSpaceId } from "../../lib/query/rpc";
 import { errorText } from "../../lib/query/user-error";
 import { AgentSkills } from "../../pages/space/KnowledgeSection";
+import { SkillBadges } from "../../pages/space/skill-card";
 import { SkillGuide } from "../../stage-a/live/Experience";
 import { Notice } from "../Notice";
 import { TorchlingModal } from "../TorchlingModal";
@@ -68,13 +69,13 @@ function laneTitle(lane: SkillLane) {
 function laneTags(lane: SkillLane) {
   return lane === "enterprise" ? ENTERPRISE_BUSINESS_TAGS : OFFICIAL_BUSINESS_TAGS;
 }
-function skillClass(item: { id: string; slug?: string; name?: string; category?: string }) {
+function skillClass(
+  item: Pick<TorchSkillSummary, "id" | "name" | "slug" | "category" | "mountPolicy">,
+) {
   return classifySkillDisplay({
-    id: item.id,
-    slug: item.slug,
-    name: item.name,
-    category: item.category,
+    ...item,
     source: "builtin",
+    restrictedRoleOnly: item.mountPolicy === "role_restricted",
   });
 }
 const states: Record<string, string> = {
@@ -258,32 +259,34 @@ export function OfficialSkills({
   // The server orders versions newest first within each skill.
   const latest = new Map<string, TorchSkillSummary>();
   for (const item of list.data?.items ?? []) if (!latest.has(item.id)) latest.set(item.id, item);
-  const shown = [...latest.values()].filter((s) => {
-    const classified = skillClass(s);
+  const matches = (
+    item: Pick<TorchSkillSummary, "id" | "name" | "description"> & Partial<TorchSkillSummary>,
+  ) => {
+    const classified = classifySkillDisplay({
+      ...item,
+      restrictedRoleOnly: item.mountPolicy === "role_restricted",
+    });
     return (
+      !classified.hiddenInCatalog &&
       classified.lane === lane &&
       (!category || classified.tag === category) &&
       (!search ||
-        [s.name, s.description, s.id, s.slug, classified.tagLabel, classified.badge]
+        [
+          item.name,
+          item.description,
+          item.id,
+          item.slug,
+          classified.tagLabel,
+          classified.badge,
+          classified.mountPolicyBadge,
+        ]
           .join(" ")
           .toLowerCase()
           .includes(search))
     );
-  });
-  const listedIds = new Set(shown.map((item) => item.id));
-  const seed = SKILL_DISPLAY_SEED.filter((item) => {
-    const classified = classifySkillDisplay(item);
-    return (
-      classified.lane === lane &&
-      !listedIds.has(item.id) &&
-      (!category || classified.tag === category) &&
-      (!search ||
-        [item.name, item.description, item.id, item.slug, classified.tagLabel, classified.badge]
-          .join(" ")
-          .toLowerCase()
-          .includes(search))
-    );
-  });
+  };
+  const shown = [...latest.values()].filter(matches);
+  const seed = SKILL_DISPLAY_SEED.filter((item) => !latest.has(item.id) && matches(item));
   const icons = {
     common: BookOpen,
     enterprise_workflow: ListChecks,
@@ -373,11 +376,7 @@ export function OfficialSkills({
                     {s.description}
                   </span>
                   <span className="mt-1 block text-caption text-muted-foreground">
-                    {s.id}
-                    <span className="ms-2 text-muted-foreground">v{s.version}</span>
-                    <Badge className="ms-2" variant="secondary">
-                      {classified.badge}
-                    </Badge>
+                    <SkillBadges meta={classified} />
                     <Badge
                       className="ms-2"
                       variant={s.active ? "jade" : s.state === "approved" ? "sky" : "secondary"}
@@ -401,10 +400,7 @@ export function OfficialSkills({
                   {item.description}
                 </span>
                 <span className="mt-1 block text-caption text-muted-foreground">
-                  {item.id}
-                  <Badge className="ms-2" variant="secondary">
-                    {classifySkillDisplay(item).badge}
-                  </Badge>
+                  <SkillBadges meta={classifySkillDisplay(item)} />
                 </span>
               </span>
             </article>
@@ -538,6 +534,7 @@ function Detail({
           <>
             <div>
               <SectionHeading variant="heading">{d.item.name}</SectionHeading>
+              <SkillBadges meta={skillClass(selected)} />
               <p className="mt-1 text-body text-muted-foreground">{d.item.description}</p>
               <SkillGuide
                 allowed={d.activeVersion === d.item.version}

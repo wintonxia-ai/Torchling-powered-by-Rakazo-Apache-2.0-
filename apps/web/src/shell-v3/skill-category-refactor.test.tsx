@@ -1,15 +1,20 @@
 // @vitest-environment jsdom
 
-import { classifySkillDisplay } from "@rakazo/contracts";
+import { classifySkillDisplay, ORG_SKILL_PACKS } from "@rakazo/contracts";
 import { flush } from "@rakazo/core/test-async";
+import type { ReactNode } from "react";
 import { act, useEffect } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryUserProvider } from "../lib/query/query";
 import { createQueryRoot } from "../lib/query/query-root.test-support";
 import { BotSkillControlPanel } from "../pages/role-workbench/BotSkillControlPanel";
+import { SkillSourceBadge } from "../pages/space/skill-card";
 import { SkillCenter } from "./SkillCenter";
 
+vi.mock("@lingui/react/macro", () => ({
+  Trans: ({ children }: { children: ReactNode }) => children,
+}));
 vi.mock("../lib/query/follow-stream", () => ({ followStream: () => () => {} }));
 vi.mock("../pages/space/KnowledgeSection", () => ({
   AgentSkills: ({
@@ -79,13 +84,13 @@ it("switches the four skill-center tabs and keeps official counts above zero", a
             active: true,
           },
           {
-            id: "SK-303",
+            id: "SK-901",
             version: "1.0.0",
             name: "软件开发与工程实现",
             description: "按工程规范实现",
             category: "software_development",
             digest: "d2",
-            slug: "software-development",
+            slug: "enterprise-implementation",
             state: "approved",
             active: true,
           },
@@ -108,7 +113,10 @@ it("switches the four skill-center tabs and keeps official counts above zero", a
 
   await vi.waitFor(async () => {
     await act(flush);
-    expect(host.textContent).toContain("需求理解与澄清");
+    expect(host.textContent).not.toContain("需求理解与澄清");
+    expect(host.textContent).toContain("主助手自带");
+    expect(host.textContent).toContain("进化观察与独立评测");
+    expect(host.textContent).toContain("不占 5 槽");
     expect(host.textContent).toContain("建立 AI 组织");
     expect(host.textContent).toContain("炬灵使用指南");
   });
@@ -128,6 +136,10 @@ it("switches the four skill-center tabs and keeps official counts above zero", a
     await act(flush);
     expect(host.textContent).toContain("软件开发与工程实现");
     expect(host.textContent).toContain("企业规范设计技能");
+    expect(host.textContent).toContain("管理员专属");
+    expect(host.textContent).toContain("组织技能");
+    expect(host.textContent).toContain("多席任务交接与成果验收");
+    expect(host.textContent).toContain("自由选配");
     expect(host.textContent).toContain("企业托管规范");
   });
   expect(host.textContent).not.toContain("需求理解与澄清");
@@ -164,39 +176,83 @@ it("classifies hosted enterprise uploads and trained skills onto the unified bad
 
 it("groups the bot add-skill catalog by 官方 / 企业 / 自建 / 自训练", async () => {
   const hash = `04fde1472961${"a".repeat(52)}`;
-  request.mockResolvedValue(
-    Response.json({
-      items: [],
-      catalog: [
-        {
-          skill: "builtin:torchling:guide",
-          name: "炬灵使用指南",
-          version: hash,
-          sourceKind: "official",
-        },
-        {
-          skill: "builtin:torchling:engineering-standard",
-          name: "软件工程开发标准",
-          version: hash,
-          sourceKind: "official",
-        },
-        { skill: "mine-notes", name: "我的纪要", version: hash, sourceKind: "custom" },
-        { skill: "taught-notes", name: "示教纪要", version: hash, sourceKind: "trained" },
-      ],
-      revision: 1,
-      affectedTasks: 0,
-      projection: { active: [], suspended: [], governance: [], limit: 5, reason: "云端" },
-    }),
+  request.mockImplementation(async (_input, init) =>
+    init?.method === "POST"
+      ? Response.json(
+          { code: "MOUNT_POLICY_DENIED", error: "限定岗位技能仅限企业管理员按岗位授权。" },
+          { status: 403 },
+        )
+      : Response.json({
+          items: [],
+          catalog: [
+            ...ORG_SKILL_PACKS.map((pack) => ({
+              skill: pack.id,
+              name: "禁止散挂",
+              version: hash,
+              sourceKind: "official",
+            })),
+            {
+              skill: "builtin:office:plan-review",
+              name: "旧审校入口",
+              version: hash,
+              sourceKind: "official",
+            },
+            {
+              skill: "builtin:torchling:guide",
+              name: "炬灵使用指南",
+              version: hash,
+              sourceKind: "official",
+            },
+            {
+              skill: "builtin:torchling:engineering-standard",
+              name: "软件工程开发标准",
+              version: hash,
+              sourceKind: "official",
+            },
+            { skill: "mine-notes", name: "我的纪要", version: hash, sourceKind: "custom" },
+            { skill: "taught-notes", name: "示教纪要", version: hash, sourceKind: "trained" },
+          ],
+          revision: 1,
+          affectedTasks: 0,
+          projection: { active: [], suspended: [], governance: [], limit: 5, reason: "云端" },
+        }),
   );
   document.body.append(host);
   await act(async () => root.render(<BotSkillControlPanel space="home" botId="bot-1" />));
-  await vi.waitFor(() => expect(host.textContent).toContain("添加技能候选目录"));
+  await vi.waitFor(async () => {
+    await act(flush);
+    expect(host.textContent).toContain("添加技能候选目录");
+  });
   expect(host.querySelector('[aria-label="官方技能"]')?.textContent).toContain("炬灵使用指南");
   expect(host.querySelector('[aria-label="企业技能"]')?.textContent).toContain("软件工程开发标准");
   expect(host.querySelector('[aria-label="自建技能"]')?.textContent).toContain("我的纪要");
   expect(host.querySelector('[aria-label="Bot 自训练"]')?.textContent).toContain("示教纪要");
   expect(host.textContent).not.toContain("官方内置");
   expect(host.textContent).not.toContain("企业官方");
+  expect(host.textContent).not.toMatch(/禁止散挂|旧审校入口/);
+  expect(host.textContent).toContain("私人空间共享");
+  expect(host.textContent).toContain("激活占 1 槽");
+  const explanation = "多 Bot 组织技能（9 项，随 AI 组织成套加载，不占 5 槽）";
+  expect(host.textContent).toContain(explanation);
+  const button = [...host.querySelectorAll("button")].find((b) => b.textContent === "添加技能")!;
+  await act(async () => button.click());
+  await vi.waitFor(() =>
+    expect(document.querySelector('[role="dialog"],[role="alertdialog"]')?.textContent).toContain(
+      explanation,
+    ),
+  );
+  expect(document.body.textContent).not.toMatch(/禁止散挂|旧审校入口/);
+  const confirm = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent === "确认添加",
+  )!;
+  await act(async () => confirm.click());
+  await vi.waitFor(async () => {
+    await act(flush);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "限定岗位技能仅限企业管理员按岗位授权。",
+    );
+  });
+  host.remove();
 });
 
 it("keeps official and enterprise filter counts above zero when the SK catalog is empty", async () => {
@@ -261,4 +317,19 @@ it("keeps official and enterprise filter counts above zero when the SK catalog i
   const all = [...host.querySelectorAll("button")].find((item) => item.textContent === "全部")!;
   await act(async () => all.click());
   await assertFilled("企业规范设计技能");
+});
+
+it("renders both badges and the slot cost on personal and restricted skill cards", async () => {
+  await act(async () =>
+    root.render(
+      <>
+        <SkillSourceBadge source="user" />
+        <SkillSourceBadge source="user" sourceKind="trained" />
+        <SkillSourceBadge source="builtin" id="SK-701" />
+      </>,
+    ),
+  );
+  expect(host.textContent).toContain("自建私人空间共享激活占 1 槽");
+  expect(host.textContent).toContain("自训练私人空间共享激活占 1 槽");
+  expect(host.textContent).toContain("企业限定岗位激活占 1 槽");
 });

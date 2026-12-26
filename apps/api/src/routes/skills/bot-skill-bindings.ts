@@ -1,6 +1,6 @@
 import { LIVE_MEETING_SKILL_ID } from "@rakazo/contracts/live-meetings";
 import type { Pool } from "@rakazo/db";
-import { botSkillCommand, isMountableBuiltinSkill, isPlatformSkill } from "@rakazo/db/stage-a";
+import { botSkillCommand } from "@rakazo/db/stage-a";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { notifyLiveMeetingRevocation } from "../../../../../packages/db/src/live-meetings/revocation-listener.js";
@@ -21,17 +21,10 @@ const paramOverridesSchema = z
   .optional();
 
 const sourceKindSchema = z.enum(["official", "custom", "trained", "platform_builtin"]);
-const skillKey = key.refine(
-  (value) =>
-    !/^builtin:/i.test(value.trim()) ||
-    isMountableBuiltinSkill(value.trim()) ||
-    isPlatformSkill(value.trim()),
-  "岗位默认技能不能通过挂载接口修改。",
-);
 
 const fields = {
   botId: key,
-  skill: skillKey,
+  skill: key,
   version: key,
   sourceKind: sourceKindSchema,
   expectedRevision: z.int32().nonnegative(),
@@ -56,12 +49,12 @@ const input = z.discriminatedUnion("action", [
     expectedRevision: z.int32().nonnegative(),
     reason: z.string().trim().max(500).optional(),
     evict: z.strictObject({
-      skill: skillKey,
+      skill: key,
       version: key,
       sourceKind: sourceKindSchema,
     }),
     target: z.strictObject({
-      skill: skillKey,
+      skill: key,
       version: key,
       sourceKind: sourceKindSchema,
       mode: z.enum(["mount", "resume"]),
@@ -105,9 +98,11 @@ export function mountBotSkillBindings(
         sid,
         cmd,
       );
+      if (result && "policyDenial" in result && result.policyDenial) return result.policyDenial;
+      const out = result;
       if (
-        result &&
-        !("code" in result && result.code) &&
+        out &&
+        !("code" in out && out.code) &&
         cmd &&
         (cmd.action === "swap"
           ? cmd.evict.skill === LIVE_MEETING_SKILL_ID
@@ -120,7 +115,7 @@ export function mountBotSkillBindings(
           botId,
           reason: "skill",
         });
-      return result;
+      return out;
     },
   );
 }

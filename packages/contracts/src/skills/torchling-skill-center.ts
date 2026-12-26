@@ -1,3 +1,5 @@
+import type { SkillMountPolicy } from "./skill-mount-policy.js";
+
 export type TorchSkillCase = {
   id: string;
   type: string;
@@ -32,6 +34,8 @@ export type TorchSkillSummary = Pick<
   TorchSkillPackage,
   "id" | "version" | "name" | "description" | "category" | "digest" | "slug"
 > & {
+  mountPolicy?: SkillMountPolicy;
+  consumesSlot?: boolean;
   mode: string;
   state: "draft" | "submitted" | "approved" | "rejected";
   active: boolean;
@@ -53,9 +57,17 @@ export type TorchSkillEvent = {
 export type TorchSkillLoad = { bot: string; run: string; outcome: string; createdAt: string };
 export type TorchSkillDetail = {
   item: TorchSkillPackage;
+  readOnly?: boolean;
   history: TorchSkillEvent[];
   loads: TorchSkillLoad[];
-  trials?:{id:string;caseId:string;state:string;model:string|null;output:string|null;sha256:string|null}[];
+  trials?: {
+    id: string;
+    caseId: string;
+    state: string;
+    model: string | null;
+    output: string | null;
+    sha256: string | null;
+  }[];
   revision: number;
   canReview: boolean;
   privateSpace: boolean;

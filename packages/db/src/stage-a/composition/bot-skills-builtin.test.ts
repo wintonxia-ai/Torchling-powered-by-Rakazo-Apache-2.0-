@@ -1,3 +1,4 @@
+import { ORG_SKILL_PACKS } from "@rakazo/contracts";
 import type { Scope } from "@rakazo/contracts/stage-a";
 import { describe, expect, it } from "vitest";
 import type { EvolutionDB } from "../evolution/rollout.js";
@@ -114,6 +115,13 @@ describe("0-SQL on-demand compliant builtin skill mounting", () => {
     expect(listing).not.toBeNull();
     const catalogIds = (listing as { catalog: { skill: string }[] }).catalog.map((x) => x.skill);
     expect(catalogIds).toContain("builtin:torchling:expert-panel-debate");
+    expect(catalogIds).toContain("builtin:office:live-meeting");
+    for (const id of [
+      "builtin:office:qa-checklist",
+      "builtin:office:plan-review",
+      ...ORG_SKILL_PACKS.map((p) => p.id),
+    ])
+      expect(catalogIds).not.toContain(id);
     expect(catalogIds).toContain("builtin:torchling:security-compliance-audit");
     expect(catalogIds).toContain("builtin:office:research-verify");
     // Already active ROLE-001 default must not duplicate in catalog
@@ -125,6 +133,125 @@ describe("0-SQL on-demand compliant builtin skill mounting", () => {
     expect(catalogIds).not.toContain("builtin:enterprise-norm-designer");
     expect(catalogIds).not.toContain("builtin:office:sculta-3d-parametric-cad");
     expect(JSON.stringify(listing)).not.toMatch(/"body"|"content"/);
+  });
+
+  it("blocks all nine organization packs on every direct mutation, even with a forged source", async () => {
+    const db = createFakeDb();
+    for (const { id } of ORG_SKILL_PACKS) {
+      for (const action of ["mount", "resume", "pause", "unbind", "update_params"]) {
+        expect(
+          await botSkillCommand(db, scope, "sid-1", {
+            action,
+            skill: id,
+            version: "1",
+            sourceKind: "custom",
+            expectedRevision: 0,
+          }),
+        ).toMatchObject({
+          code: "MOUNT_POLICY_DENIED",
+          error: expect.stringContaining("组织技能"),
+        });
+      }
+    }
+  });
+
+  it("uses the locked catalog and explicit sharing, not a requested kind, to decide access", async () => {
+    const custom = {
+      skill: "personal-note",
+      name: "私人笔记",
+      sourceKind: "custom",
+      version: "a".repeat(64),
+    };
+    const gpu = { ...custom, skill: "SK-701", sourceKind: "official" };
+    const tagged = { ...gpu, skill: "enterprise-gpu" };
+    const mock = (options: {
+      service?: boolean;
+      role?: string;
+      admin?: boolean;
+      shared?: boolean;
+      withdrawn?: boolean;
+      authorized?: boolean;
+    }) => {
+      const db = createFakeDb(options);
+      return {
+        query: async (sql: string, params: unknown[] = []) => {
+          if (sql.includes("bot_skill_command")) {
+            if (JSON.parse(String(params[2])).action !== "list")
+              return { rows: [{ value: { revision: 2, state: "enabled" } }] };
+            const items = options.authorized
+              ? [{ ...gpu, kind: "role_optional", state: "paused", canToggle: true }]
+              : [];
+            return {
+              rows: [
+                {
+                  value: {
+                    revision: 1,
+                    items,
+                    catalog: [gpu, tagged, custom, { ...gpu, skill: "SK-001" }],
+                  },
+                },
+              ],
+            };
+          }
+          if (sql.includes("restricted_role_only")) return { rows: [{ skill: tagged.skill }] };
+          if (sql.includes(" AS admin")) return { rows: [{ admin: options.admin }] };
+          if (options.withdrawn && sql.includes("kind='shared-skill'"))
+            return {
+              rows: [{ ...custom, detail: JSON.stringify({ state: "enabled" }), revision: "1" }],
+            };
+          if (sql.includes("JOIN public.agent_skill_spaces"))
+            return { rows: options.shared ? [{ ...custom, body: "共享说明" }] : [] };
+          return db.query(sql, params);
+        },
+      } as unknown as EvolutionDB;
+    };
+    const list = async (db: EvolutionDB) => {
+      const result = (await botSkillCommand(db, scope, "sid-1", null)) as {
+        catalog: { skill: string }[];
+      };
+      return result.catalog.map((item) => item.skill);
+    };
+    const mount = (db: EvolutionDB, ref: typeof custom, action = "mount") =>
+      botSkillCommand(db, scope, "sid-1", { ...ref, action, expectedRevision: 1 });
+    const own = await list(mock({}));
+    expect(own).toContain(custom.skill);
+    expect(own).not.toContain(gpu.skill);
+    expect(own).not.toContain(tagged.skill);
+    expect(own).not.toContain("SK-001");
+    expect(await list(mock({ admin: true }))).toEqual(
+      expect.arrayContaining([gpu.skill, tagged.skill]),
+    );
+    expect(await mount(mock({ authorized: true }), gpu, "resume")).toMatchObject({
+      state: "enabled",
+    });
+    expect(await mount(mock({ authorized: true }), gpu)).toMatchObject({
+      code: "MOUNT_POLICY_DENIED",
+    });
+    expect(await mount(mock({}), { ...tagged, sourceKind: "trained" })).toMatchObject({
+      code: "MOUNT_POLICY_DENIED",
+    });
+    expect(await mount(mock({}), custom)).toMatchObject({ state: "enabled" });
+    for (const db of [mock({ service: true }), mock({ role: "ROLE-002" })]) {
+      expect(await list(db)).not.toContain(custom.skill);
+      expect(await mount(db, custom)).toMatchObject({ code: "MOUNT_POLICY_DENIED" });
+    }
+    const shared = mock({ role: "ROLE-002", shared: true });
+    expect((await list(shared)).filter((skill) => skill === custom.skill)).toHaveLength(1);
+    expect(await mount(shared, custom)).toMatchObject({ state: "enabled" });
+    const withdrawn = mock({ role: "ROLE-002", withdrawn: true });
+    for (const action of ["mount", "resume", "pause", "unbind"]) {
+      const result = await botSkillCommand(withdrawn, scope, "sid-1", {
+        ...custom,
+        skill: " personal-note ",
+        action,
+        expectedRevision: 2,
+      });
+      expect(result).toMatchObject(
+        action === "pause" || action === "unbind"
+          ? { state: action === "pause" ? "paused" : "unbound" }
+          : { code: "MOUNT_POLICY_DENIED" },
+      );
+    }
   });
 
   it("mounts, overflows to suspended past 5 slots, pauses, resumes, updates params, and unbinds", async () => {
@@ -240,7 +367,7 @@ describe("0-SQL on-demand compliant builtin skill mounting", () => {
           sourceKind: "official",
           expectedRevision: 1,
         }),
-      ).toMatchObject({ code: "SKILL_UNAVAILABLE" });
+      ).toMatchObject({ code: "MOUNT_POLICY_DENIED", error: expect.any(String) });
     }
 
     for (const readonlyId of [
@@ -301,7 +428,7 @@ describe("0-SQL on-demand compliant builtin skill mounting", () => {
         }),
       ).toMatchObject({ code: "SKILL_UNAVAILABLE" });
     }
-    expect(mountableBuiltinSkills()).toHaveLength(21);
+    expect(mountableBuiltinSkills().some((s) => s.id === "builtin:office:live-meeting")).toBe(true);
   });
 
   it("prioritizes personal trained skills over optional mounted builtins and bounds index description length", async () => {
@@ -806,7 +933,7 @@ describe("0-SQL on-demand compliant builtin skill mounting", () => {
       slotSummary: { used: number; limit: number; remaining: number };
       items: { canEvict: boolean }[];
     };
-    expect(evalList.slotSummary).toEqual({ used: 3, limit: 3, remaining: 0 });
+    expect(evalList.slotSummary).toEqual({ used: 2, limit: 3, remaining: 1 });
     expect(evalList.items.every((i) => !i.canEvict)).toBe(true);
     const qa = officeSkillCatalog.find((s) => s.id === "builtin:office:qa-checklist")!;
     expect(

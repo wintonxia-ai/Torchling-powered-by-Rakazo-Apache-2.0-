@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   classifySkillDisplay,
+  ORG_SKILL_PACKS,
+  resolveSkillGovernanceMeta,
   SKILL_DISPLAY_SEED,
   stripBuiltinSkillName,
 } from "./skill-display-category.js";
@@ -17,7 +19,8 @@ const officialIds = [
   "builtin:torchling:humanizer-zh",
   "builtin:office:copywriting-dual",
   "builtin:office:help-guide-writer",
-  "builtin:office:compliance-review",
+  "builtin:office:live-meeting",
+  "builtin:torchling:quote-contract-quick-audit",
   "builtin:office:plan-review",
   "builtin:Interrogate",
   "builtin:torchling:owner-plain-briefing",
@@ -49,7 +52,7 @@ const enterpriseIds = [
   "builtin:torchling:ui-craft-standard",
   "builtin:torchling:qa-five-gate-testing",
   "builtin:torchling:security-compliance-audit",
-  "builtin:torchling:quote-contract-quick-audit",
+  "builtin:office:compliance-review",
   "builtin:office:qa-checklist",
   "builtin:office:sculta-3d-parametric-cad",
   "builtin:enterprise-norm-designer",
@@ -129,5 +132,82 @@ describe("skill display category", () => {
       SKILL_DISPLAY_SEED.every((item) => item.lane === "official" || item.lane === "enterprise"),
     ).toBe(true);
     expect(stripBuiltinSkillName("【平台内置】建立 AI 组织")).toBe("建立 AI 组织");
+  });
+});
+
+describe("mount policies shared by cards and management", () => {
+  it.each([
+    ["torchling-org-creator", "main_assistant", "主助手自带", false],
+    ["platform:gov:router", "main_assistant", "主助手自带", false],
+    ["platform:gov:charter-and-standards", "admin_only", "管理员专属", false],
+    ["torchling/skill-engineering", "admin_only", "管理员专属", false],
+    ["SK-701", "role_restricted", "限定岗位", true],
+    ["SK-702", "role_restricted", "限定岗位", true],
+    ["builtin:office:sculta-3d-parametric-cad", "role_restricted", "限定岗位", true],
+    ["builtin:harness:qa-evidence", "role_restricted", "限定岗位", false],
+    ["builtin:office:compliance-review", "free_select", "自由选配", true],
+    ["builtin:torchling:quote-contract-quick-audit", "free_select", "自由选配", true],
+    ["builtin:office:live-meeting", "free_select", "自由选配", true],
+    ["builtin:torchling:expert-panel-debate", "free_select", "自由选配", true],
+  ] as const)("classifies %s", (id, mountPolicy, mountPolicyBadge, consumesSlot) => {
+    const item = classifySkillDisplay({ id });
+    expect(item).toMatchObject({
+      mountPolicy,
+      mountPolicyBadge,
+      consumesSlot,
+      sourceLane: item.lane,
+      sourceBadge: item.badge,
+    });
+  });
+  it("keeps personal creations and training private", () => {
+    for (const sourceKind of ["custom", "trained"])
+      expect(resolveSkillGovernanceMeta({ sourceKind })).toMatchObject({
+        sourceLane: sourceKind,
+        mountPolicy: "private_space",
+        mountPolicyBadge: "私人空间共享",
+        consumesSlot: true,
+      });
+  });
+  it("publishes exactly nine packs, with no standalone evolution seats", () => {
+    expect(ORG_SKILL_PACKS.map((p) => p.id)).toEqual([
+      "builtin:org:evolution-regression-loop",
+      "builtin:torchling:dual-bot-red-blue-review",
+      "builtin:org:multi-seat-handoff-acceptance",
+      "builtin:org:ppt-outline-deck",
+      "builtin:org:bid-dissection-audit",
+      "builtin:org:contract-diff-redline",
+      "builtin:org:sales-visit-review",
+      "builtin:org:finance-expense-audit",
+      "builtin:org:resume-screen-interview",
+    ]);
+    const packs = SKILL_DISPLAY_SEED.filter(
+      (item) => classifySkillDisplay(item).mountPolicy === "org_skill",
+    );
+    expect(packs).toEqual(ORG_SKILL_PACKS);
+    for (const pack of packs)
+      expect(classifySkillDisplay(pack)).toMatchObject({
+        mountPolicyBadge: "组织技能",
+        consumesSlot: false,
+        orgPackHint: pack.description,
+      });
+    for (const id of ["builtin:evolution:diagnose-propose", "builtin:evolution:independent-eval"])
+      expect(resolveSkillGovernanceMeta(id)).toMatchObject({
+        mountPolicy: "org_skill",
+        consumesSlot: false,
+        hiddenInCatalog: true,
+        canonicalTarget: "builtin:org:evolution-regression-loop",
+      });
+  });
+  it.each([
+    ["builtin:Rakazo", "builtin:torchling:guide"],
+    ["builtin:office:plan-review", "builtin:torchling:dual-bot-red-blue-review"],
+    ["builtin:Interrogate", "builtin:torchling:dual-bot-red-blue-review"],
+    ["builtin:office:qa-checklist", "builtin:torchling:qa-five-gate-testing"],
+    ["software-testing", "builtin:torchling:qa-five-gate-testing"],
+  ])("redirects %s without changing the old ID", (id, canonicalTarget) => {
+    expect(resolveSkillGovernanceMeta(id)).toMatchObject({
+      hiddenInCatalog: true,
+      canonicalTarget,
+    });
   });
 });

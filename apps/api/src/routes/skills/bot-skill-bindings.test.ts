@@ -2,6 +2,7 @@ import type { Pool } from "@rakazo/db";
 import { officeSkillCatalog } from "@rakazo/db/stage-a";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mountPersonalPositions } from "../organization/personal-positions.js";
 import { mountBotSkillBindings } from "./bot-skill-bindings.js";
 
 const origin = "https://example.invalid";
@@ -30,8 +31,10 @@ describe("bot-skill-bindings HTTP route", () => {
       rev_after: string;
     }[] = [];
 
+    let revocations = 0;
     const client = {
       query: async (sql: string, params: unknown[] = []) => {
+        if (sql.includes("pg_notify('a_live_meeting_revoke'")) revocations++;
         if (sql.includes("torchling_governance.bot_skill_command")) {
           return { rows: [{ value: { revision: 1, items: [], catalog: [], affectedTasks: 0 } }] };
         }
@@ -94,24 +97,64 @@ describe("bot-skill-bindings HTTP route", () => {
     expect(okRes.status).toBe(200);
     expect(await okRes.json()).toEqual({ revision: 2, state: "enabled" });
 
-    // Privileged builtins are rejected before hitting DB (400 for evolution/harness/aliases, 403 for platform_builtin/gov)
-    for (const blocked of [
-      "builtin:evolution:diagnose-propose",
-      "builtin:harness:engineering-gate",
-      "builtin:Rakazo",
-      "builtin:Interrogate",
-    ]) {
-      const res = await post({
-        action: "mount",
-        botId,
-        skill: blocked,
-        version: "a".repeat(64),
-        sourceKind: "official",
-        expectedRevision: 2,
+    const request = {
+      action: "mount",
+      botId,
+      version: "a".repeat(64),
+      sourceKind: "official",
+      expectedRevision: 2,
+    };
+    for (const [skill, reason] of [
+      ["builtin:evolution:diagnose-propose", "组织技能"],
+      ["builtin:org:finance-expense-audit", "组织技能"],
+      ["builtin:torchling:dual-bot-red-blue-review", "组织技能"],
+      ["builtin:harness:engineering-gate", "限定岗位"],
+      ["SK-701", "限定岗位"],
+      ["torchling-bot-creator", "主助手自带"],
+      ["torchling/skill-engineering", "管理员专属"],
+      ["builtin:Rakazo", "已归并"],
+      ["builtin:Interrogate", "已归并"],
+      ["builtin:office:qa-checklist", "已归并"],
+      ["builtin:office:plan-review", "已归并"],
+      ["SK-103", "已归并"],
+    ] as const) {
+      const res = await post({ ...request, skill });
+      expect(res.status, skill).toBe(403);
+      expect(await res.json()).toMatchObject({
+        code: "MOUNT_POLICY_DENIED",
+        error: expect.stringContaining(reason),
       });
-      expect(res.status).toBe(400);
     }
-
+    for (const sourceKind of ["custom", "trained"]) {
+      const res = await post({ ...request, skill: "other-private", sourceKind });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({
+        code: "MOUNT_POLICY_DENIED",
+        error: expect.stringContaining("私人空间"),
+      });
+    }
+    for (const skill of ["", " ", "bad\0id", "a".repeat(161)])
+      expect((await post({ ...request, skill })).status).toBe(400);
+    const legacy = await post({ ...request, skill: "builtin:Interrogate", sourceKind: "custom" });
+    expect(legacy.status).toBe(403);
+    expect(await legacy.json()).toMatchObject({ code: "MOUNT_POLICY_DENIED" });
+    expect(events).toHaveLength(1);
+    const meeting = officeSkillCatalog.find((s) => s.id === "builtin:office:live-meeting")!;
+    const ref = { skill: meeting.id, version: meeting.version, sourceKind: "official" };
+    const rejected = await post({
+      botId,
+      action: "swap",
+      expectedRevision: 2,
+      evict: ref,
+      target: { ...ref, skill: "builtin:org:finance-expense-audit", mode: "mount" },
+    });
+    expect(rejected.status).toBe(403);
+    expect(revocations).toBe(0);
+    expect((await post({ ...request, ...ref })).status).toBe(200);
+    expect((await post({ ...request, ...ref, action: "pause", expectedRevision: 3 })).status).toBe(
+      200,
+    );
+    expect(revocations).toBe(1);
     for (const readonlyId of ["builtin:enterprise-norm-designer", "platform:gov:router"]) {
       const res = await post({
         action: "mount",
@@ -323,7 +366,7 @@ describe("bot-skill-bindings HTTP route", () => {
       expect(await res.json()).toMatchObject({ code: "PLATFORM_SKILL_READONLY" });
     }
 
-    // Security: privileged builtins in swap rejected with 400
+    // Security: both sides of swap must pass policy before any write
     const privRes = await post({
       action: "swap",
       botId,
@@ -335,7 +378,24 @@ describe("bot-skill-bindings HTTP route", () => {
       },
       target: { skill: debate.id, version: debate.version, sourceKind: "official", mode: "resume" },
     });
-    expect(privRes.status).toBe(400);
+    expect(privRes.status).toBe(403);
+    expect(await privRes.json()).toMatchObject({
+      code: "MOUNT_POLICY_DENIED",
+      error: expect.stringContaining("组织技能"),
+    });
+    const targetDenied = await post({
+      action: "swap",
+      botId,
+      expectedRevision: 4,
+      evict: { skill: briefing.id, version: briefing.version, sourceKind: "official" },
+      target: { skill: "SK-702", version: debate.version, sourceKind: "trained", mode: "mount" },
+    });
+    expect(targetDenied.status).toBe(403);
+    expect(await targetDenied.json()).toMatchObject({
+      code: "MOUNT_POLICY_DENIED",
+      error: expect.stringContaining("限定岗位"),
+    });
+    expect(events).toHaveLength(eventsBeforeFail);
 
     // Security: ROLE-012 evaluator rejects swap with 409 SKILL_UNAVAILABLE
     role = "ROLE-012";
@@ -350,4 +410,70 @@ describe("bot-skill-bindings HTTP route", () => {
     expect(evalSwap.status).toBe(409);
     expect(await evalSwap.json()).toMatchObject({ code: "SKILL_UNAVAILABLE" });
   });
+});
+
+it("checks every personal position reference including stored refs on resume", async () => {
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", orgId);
+  const id = "7c1a22c2-7dcf-4f7d-b93d-5cfb4947be83";
+  const own = { skill: "mine", sourceKind: "custom", version: "1" };
+  const current = {
+    catalog: [own],
+    positions: [{ id, skillRefs: [{ skill: "SK-702", sourceKind: "official" }] }],
+  };
+  const writes: string[] = [];
+  const client = {
+    release() {},
+    async query(sql: string, values: unknown[]) {
+      if (sql.includes("personal_command")) {
+        const { action } = JSON.parse(String(values[1]));
+        if (action !== "list") writes.push(action);
+        return { rows: [{ value: action === "list" ? current : { ok: true } }] };
+      }
+      return { rows: sql.includes("restricted_role_only") ? [{ skill: "enterprise-gpu" }] : [] };
+    },
+  };
+  const app = new Hono();
+  mountPersonalPositions(
+    app,
+    { connect: async () => client } as unknown as Pool,
+    origin,
+    async () => ({ actor: { userId, spaceId } as never, sessionId: "s" }),
+  );
+  const post = (body: object) =>
+    app.request("/api/v1/torchling/personal-positions", {
+      method: "POST",
+      headers: {
+        cookie: "session=s",
+        origin,
+        "x-rakazo-space-id": spaceId,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  const create = { action: "create", name: "业务席", duties: "整理文档" };
+  for (const skill of [
+    "torchling-skill-creator",
+    "torchling/skill-engineering",
+    "builtin:org:bid-dissection-audit",
+    "SK-701",
+    "enterprise-gpu",
+    "SK-304",
+    "someone-else",
+  ]) {
+    const res = await post({
+      ...create,
+      skillRefs: [own, { skill, version: "1", sourceKind: "custom" }],
+    });
+    expect(res.status, skill).toBe(403);
+    expect(await res.json()).toMatchObject({
+      code: "MOUNT_POLICY_DENIED",
+      error: expect.stringMatching(/[\u4e00-\u9fff]/),
+    });
+  }
+  const resume = await post({ action: "resume", id, expectedRevision: 1 });
+  expect(resume.status).toBe(403);
+  expect(writes).toEqual([]);
+  expect((await post({ ...create, skillRefs: [own] })).status).toBe(200);
+  expect(writes).toEqual(["create"]);
 });
