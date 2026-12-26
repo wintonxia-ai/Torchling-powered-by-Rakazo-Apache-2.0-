@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { AgentRunModel } from "@rakazo/adapter-kit";
 import type {
   A1Ports,
@@ -46,6 +47,7 @@ import {
   isReadOnlySpaceTool,
   readOnlyStorageNames,
 } from "../../storage/storage.tool-definition.js";
+import { builtinAgentTools } from "../../tools/builtin.tool-definition.js";
 import { WORK_REQUEST_DECISION_TOOL } from "../../tools/builtin-work.tool-definition.js";
 import {
   COMFY_SKILL_TOOL_NAMES,
@@ -81,6 +83,7 @@ import {
 } from "./source-guard.js";
 import type { Runtime } from "./tenant.js";
 import {
+  AI_ORG_COLLAB_TOOL_NAMES,
   authority,
   checkedFacts,
   context,
@@ -90,8 +93,15 @@ import {
   verify,
 } from "./tenant.js";
 
+const AI_ORG_COLLAB_TOOL_SCHEMAS = new Map<string, Record<string, unknown>>(
+  builtinAgentTools
+    .filter((tool) => AI_ORG_COLLAB_TOOL_NAMES.has(tool.name))
+    .map((tool) => [tool.name, tool.inputSchema]),
+);
+
 type RecordState = {
   paid?: PaidTools;
+  isAiOrg?: boolean;
   replyMarker?: string;
   sourceDigest: string;
   persona: Awaited<ReturnType<typeof context>>["choice"]["persona"];
@@ -449,6 +459,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             : undefined;
         active.set(ctx.trace.inferenceId, {
           paid,
+          isAiOrg: choice.isAiOrg === true,
           model,
           ctx,
           vision: choice.vision,
@@ -502,6 +513,23 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
           inputSchema: Record<string, unknown>;
           route?: unknown;
         }) => allowReadOnlyStorage && isReadOnlySpaceTool(def);
+        const allowAiOrgCollab =
+          s.channel === "native" &&
+          !greeting &&
+          !order &&
+          !scope.skillCase &&
+          !("ownPromptOnly" in scope && scope.ownPromptOnly) &&
+          choice.isAiOrg === true;
+        const isAiOrgCollabTool = (def: {
+          name: string;
+          inputSchema: Record<string, unknown>;
+          route?: unknown;
+        }) => {
+          if (!allowAiOrgCollab || def.route || !AI_ORG_COLLAB_TOOL_NAMES.has(def.name))
+            return false;
+          const canonical = AI_ORG_COLLAB_TOOL_SCHEMAS.get(def.name);
+          return canonical !== undefined && isDeepStrictEqual(def.inputSchema, canonical);
+        };
         const allowComfySkillBase =
           s.channel === "native" &&
           !greeting &&
@@ -641,6 +669,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               if (
                 paid?.accepts(def) ||
                 isAllowedReadOnlyStorage(def) ||
+                isAiOrgCollabTool(def) ||
                 (isComfySkillTool(def) && (await isAuthorizedComfyTool(def.name))) ||
                 (def.name === "work_request_decision" && canRequest) ||
                 (def.name === "skill_read" && ctx.skills.length) ||
@@ -691,6 +720,9 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                   goal: order ? "执行已确认工作单" : "答复当前问题",
                   procedure: [
                     choice.workflow,
+                    choice.isAiOrg && !choice.workflow && tools.has("message_bot")
+                      ? "需要同组织其他席位协同处理时，请调用 message_bot 传入目标席位 bot_id 发起协作，严禁在正文中伪造转交结果。"
+                      : "",
                     tools.has("space_list") || tools.has("space_read")
                       ? "查询或阅读当前授权微盘文件时，必须调用已挂载的只读工具 space_list / space_read 获取目录与内容：先无参调用 space_list() 获取授权空间 UUID，再传入该 space UUID 调用 space_list（支持 q 按文件名检索，parent 仅传目录条目的 UUID，勿传路径或文件夹名），最后用文件条目的 id 调用 space_read 读取正文；若目标项目/共享空间不在授权目录中，直接用大白话说明权限边界，严禁为此唤醒或进入托管云电脑，严禁编造本地文件路径，严禁在正文中输出原始 <tool_call> XML 标签。"
                       : s.channel === "native" && !greeting && !order
@@ -819,6 +851,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                   tools.has(t.name) &&
                   (paid?.accepts(t) ||
                     isAllowedReadOnlyStorage(t) ||
+                    isAiOrgCollabTool(t) ||
                     t === policyReadTool ||
                     t.name === "skill_read" ||
                     t.name === "delegate_member" ||
@@ -1022,6 +1055,11 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               (ctx.scope.channel === "native" || ctx.scope.channel === "supervision") &&
               readOnlyStorageNames.has(input.name) &&
               currentStep().tools.some((t) => t.name === input.name);
+            const aiOrgCollab =
+              ctx.scope.channel === "native" &&
+              item.isAiOrg === true &&
+              AI_ORG_COLLAB_TOOL_NAMES.has(input.name) &&
+              currentStep().tools.some((t) => t.name === input.name);
             const comfySkill =
               ctx.scope.channel === "native" &&
               COMFY_SKILL_TOOL_NAMES.has(input.name) &&
@@ -1062,7 +1100,9 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 batch: rules?.batch ?? 5,
                 largeBytes: Math.min(65536, rules?.largeBytes ?? Infinity),
                 mandatory: ["tool", "commit"],
-                ...(bounded || storageRead || comfySkill ? { [fundedTool]: input.name } : {}),
+                ...(bounded || storageRead || comfySkill || aiOrgCollab
+                  ? { [fundedTool]: input.name }
+                  : {}),
               },
               args: {
                 scope: ctx.scope,
@@ -1089,6 +1129,11 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             const storageRead =
               (ctx.scope.channel === "native" || ctx.scope.channel === "supervision") &&
               readOnlyStorageNames.has(effect.action) &&
+              currentStep().tools.some((t) => t.name === effect.action);
+            const aiOrgCollab =
+              ctx.scope.channel === "native" &&
+              item.isAiOrg === true &&
+              AI_ORG_COLLAB_TOOL_NAMES.has(effect.action) &&
               currentStep().tools.some((t) => t.name === effect.action);
             return transaction(r.pool, ctx.scope, async (db) => {
               let comfySkill = false;
@@ -1133,6 +1178,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 funded,
                 storageRead,
                 comfySkill,
+                aiOrgCollab,
               );
             });
           },

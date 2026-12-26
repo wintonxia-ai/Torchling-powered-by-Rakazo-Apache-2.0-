@@ -2,7 +2,6 @@ import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import type { MessageBlock } from "@rakazo/contracts";
 import { APP_USAGE_TODAY, disabledBuiltinToolSet } from "@rakazo/contracts";
 import * as core from "@rakazo/core";
-import { attachmentComputerPath } from "@rakazo/core";
 import * as db from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import { createApprovedEffectReplayQueue } from "../../approvals/approval-effect.js";
@@ -19,7 +18,6 @@ import {
 import { computerForTurn } from "../../computers/computer-model-settings.js";
 import { checkpointRunComputerWorkspace } from "../../computers/computer-workspace.js";
 import { sandboxKindCapabilities } from "../../computers/sandbox/sandbox-kind-capabilities.js";
-import { resolveBotWorkspacePath } from "../../computers/screens/computer-support.js";
 import { teamWorkspaceInstruction } from "../../computers/screens/computer-support.prompt.js";
 import { grantedPhones } from "../../devices/registry/paired-phones.js";
 import { PHONE_APP_USAGE_TOOL } from "../../devices/tools/phone-app-usage.tool-definition.js";
@@ -48,7 +46,7 @@ import { pauseRoutineAfterRepeatedFailures } from "../../routines/routine-failur
 import { ROUTINE_MCP_EVENT_NOTE_START } from "../../routines/routine-watch.prompt.js";
 import { filterStrategicInitiativeTools } from "../../routines/strategic-initiative.js";
 import { isPersonalVaultScope } from "../../secrets/vault/vault-access.js";
-import { attachmentText, pdfPages } from "../../storage/attachment-text.js";
+import { attachmentText } from "../../storage/attachment-text.js";
 import * as threadFiles from "../../storage/thread-artifacts.js";
 import {
   currentTurnFilesInstruction,
@@ -395,21 +393,6 @@ export async function prepareRunComputer(
     deps,
     { ...context, threadId: run.threadId, messageId: currentTurnMessage?.id },
     turnBlocks,
-    async (id) => {
-      if (sandboxKindCapabilities(computerKind).runsOnUserMachine || !storedComputer.providerRef)
-        throw Error("缺少隔离电脑");
-      const computer = await getRunComputer("tool", "pdftotext");
-      return pdfPages(
-        deps.sandbox,
-        computer,
-        context,
-        resolveBotWorkspacePath(
-          computerMode,
-          context.botId,
-          attachmentComputerPath(id, "application/pdf"),
-        ),
-      );
-    },
   );
   const attachedFilesPrompt = [
     fileText,
@@ -797,12 +780,18 @@ export async function selectRunTools(
     !replaysOutsideContent
       ? await resolveAuthorizedComfyTools(deps.prisma, run)
       : { generate2d: false, imageTo3d: false, bindings: {} };
+  const hasThreadAttachments =
+    Boolean(sourceBlocks?.some((b) => b.kind === "file")) ||
+    Boolean(parts.turnContext.turnBlocks?.some((b) => b.kind === "file")) ||
+    parts.turnContext.historyMessages.some((m) => m.blocks.some((b) => b.kind === "file"));
   const builtins = [
     ...(ownerStartedRun &&
     !ownerComputerRoutine &&
     !conversationThread.groupId &&
     !conversationThread.externalConversationId
-      ? await selection.selectStorageTools(deps.prisma, run)
+      ? await selection.selectStorageTools(deps.prisma, run, {
+          hasAttachments: hasThreadAttachments,
+        })
       : []),
     ...selection
       .selectBuiltinToolsForRun({

@@ -536,6 +536,26 @@ function Editor({
           保存修改将收回原有授权并暂停在途任务，涉及其他负责人时需重新确认。
         </p>
       )}
+      {design && (
+        <div
+          data-testid="cross-org-boundary-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/50 px-3.5 py-2.5 text-body-sm text-muted-foreground"
+        >
+          <span>
+            {design.graph.nodes.length >= 2 &&
+            new Set(design.graph.nodes.map((n) => n.spaceId)).size === 1
+              ? "当前画布节点均位于同一空间，无法建立跨组织连线；请添加其他空间节点，或在 AI 组织内部工作流中配置同空间席位流转。"
+              : "跨组织连线仅连接不同空间或组织；建立连线时需选择来源、目标节点并填写必填「交接要求」。"}
+          </span>
+          <a
+            href="/w/org/ai-orgs"
+            data-testid="cross-org-banner-goto-ai-orgs"
+            className="shrink-0 font-medium text-primary underline underline-offset-4"
+          >
+            前往 AI 组织内部工作流
+          </a>
+        </div>
+      )}
       {notice && (
         <p role="alert" className="text-body-sm">
           {notice}

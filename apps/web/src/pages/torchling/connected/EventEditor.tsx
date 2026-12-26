@@ -1,6 +1,7 @@
 import { Button, FieldLabel, Input, OptionSelect } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { Notice } from "../../../components/Notice";
 import { useSave } from "../../../lib/query/query";
 import type { Listing } from "../meetings/client";
 import { center, request } from "../meetings/client";
@@ -53,20 +54,25 @@ export function EventEditor({
   });
   if (!event.own)
     return (
-      <div className="flex gap-2">
-        {[
-          ["accepted", "接受"],
-          ["tentative", "待定"],
-          ["declined", "拒绝"],
-        ].map(([response, label]) => (
-          <Button
-            key={response}
-            disabled={save.pending || event.response === response}
-            onClick={() => save.run({ action: "respond", extra: { response } })}
-          >
-            {label}
-          </Button>
-        ))}
+      <div className="grid gap-2">
+        <div className="flex gap-2">
+          {[
+            ["accepted", "接受"],
+            ["tentative", "待定"],
+            ["declined", "拒绝"],
+          ].map(([response, label]) => (
+            <Button
+              key={response}
+              disabled={save.pending || event.response === response}
+              onClick={() => save.run({ action: "respond", extra: { response } })}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        {save.error && (
+          <Notice tone="error">{save.error.message || "日程已变化，请核对后重试"}</Notice>
+        )}
       </div>
     );
   return (
@@ -94,7 +100,10 @@ export function EventEditor({
             <OptionSelect
               aria-label="应用范围"
               value={range}
-              onValueChange={setRange}
+              onValueChange={(nextRange) => {
+                setRange(nextRange);
+                save.reset();
+              }}
               options={[
                 { value: "single", label: "仅本次" },
                 { value: "future", label: "本次及以后" },
@@ -108,18 +117,29 @@ export function EventEditor({
               <Input
                 type="datetime-local"
                 value={start}
-                onChange={(e) => setStart(e.target.value)}
+                onChange={(e) => {
+                  setStart(e.target.value);
+                  save.reset();
+                }}
               />
             </FieldLabel>
             <FieldLabel>
               结束{event.allDay ? "（不含）" : ""}
-              <Input type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} />
+              <Input
+                type="datetime-local"
+                value={end}
+                onChange={(e) => {
+                  setEnd(e.target.value);
+                  save.reset();
+                }}
+              />
             </FieldLabel>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
               disabled={save.pending || !start || !end || start >= end}
-              onClick={() =>
+              onClick={() => {
+                set(false);
                 save.run({
                   action: "reschedule",
                   extra: {
@@ -127,22 +147,49 @@ export function EventEditor({
                     endAt: end,
                     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
                   },
-                })
-              }
+                });
+              }}
             >
               改期
             </Button>
             <Button
               variant="destructive-secondary"
               disabled={save.pending}
-              onClick={() => (confirm ? save.run({ action: "cancel" }) : set(true))}
+              onClick={() => {
+                if (confirm) save.run({ action: "cancel" });
+                else {
+                  save.reset();
+                  set(true);
+                }
+              }}
             >
-              {confirm ? "仅取消本地日程" : "取消日程"}
+              {confirm ? "确认仅取消本地日程" : "取消日程"}
             </Button>
+            {confirm && (
+              <Button
+                variant="ghost"
+                disabled={save.pending}
+                onClick={() => {
+                  set(false);
+                  save.reset();
+                }}
+              >
+                放弃
+              </Button>
+            )}
           </div>
-          {confirm && !event.tainted && <p>如需通知邮箱收件人，请先在邮件邀请中发送取消通知。</p>}
+          {confirm && (
+            <p role="status" className="text-body-sm text-muted-foreground">
+              {event.tainted
+                ? "请再点一次确认取消该本地日程，或点击「放弃」保留。"
+                : "请再点一次确认取消本地日程，或点击「放弃」保留。如需通知邮箱收件人，请先在邮件邀请中发送取消通知。"}
+            </p>
+          )}
         </div>
       </details>
+      {save.error && (
+        <Notice tone="error">{save.error.message || "日程已变化，请核对后重试"}</Notice>
+      )}
       {range === "single" && !event.tainted && (
         <>
           {event.meetingId ? (

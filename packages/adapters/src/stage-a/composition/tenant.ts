@@ -41,6 +41,11 @@ import {
   sourceBasis,
 } from "./source-guard.js";
 
+export const AI_ORG_COLLAB_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "message_bot",
+  "handoff_to_bot",
+]);
+
 export type Caller = () => Promise<{
   actor: { userId: string; spaceId: string };
   sessionId: string;
@@ -432,6 +437,7 @@ export function facts(
   funded = false,
   storageRead = false,
   comfySkill = false,
+  aiOrgCollab = false,
 ): AccessFacts {
   const { member, row, identity, position } = b;
   const validUntil = new Date(Date.now() + 60000).toISOString();
@@ -441,10 +447,17 @@ export function facts(
     readOnlyStorageNames.has(effect.action);
   const authorizedComfySkill =
     comfySkill && s.channel === "native" && COMFY_SKILL_TOOL_NAMES.has(effect.action);
+  const authorizedAiOrgCollab =
+    aiOrgCollab &&
+    s.channel === "native" &&
+    Boolean(row.owner_id) &&
+    row.owner_id === s.userId &&
+    AI_ORG_COLLAB_TOOL_NAMES.has(effect.action);
   const permitted =
     (["read", "send"].includes(effect.action) ||
       (funded && s.channel === "native" && !row.owner_id) ||
       authorizedComfySkill ||
+      authorizedAiOrgCollab ||
       readOnlyStorage) &&
     sameRef(identity, effect.target);
   const target = {
@@ -477,7 +490,9 @@ export function facts(
             "read",
             "send",
             "service",
-            ...(funded || readOnlyStorage || authorizedComfySkill ? [effect.action] : []),
+            ...(funded || readOnlyStorage || authorizedComfySkill || authorizedAiOrgCollab
+              ? [effect.action]
+              : []),
           ]
       : [],
     supervisionStore: s.channel === "supervision" ? "separate-encrypted" : undefined,
@@ -608,6 +623,7 @@ export async function context(
         personaIdentity: projection.d3,
         persona: identity.snapshot,
         workflow,
+        isAiOrg: Boolean(b.row.owner_id && b.row.owner_id === s.userId),
       },
       skills: b.skills,
       zone: b.member.timezone as string | null,
@@ -624,6 +640,7 @@ export async function checkedFacts(
   funded = false,
   storageRead = false,
   comfySkill = false,
+  aiOrgCollab = false,
 ) {
   const child = ctx.ancestors.length === 2;
   const assignment =
@@ -662,7 +679,16 @@ and w.thread_id is null and w.message_id is null`,
           ],
         )
       : null;
-  const checked = facts(ctx.scope, fresh, action, model, funded, storageRead, comfySkill);
+  const checked = facts(
+    ctx.scope,
+    fresh,
+    action,
+    model,
+    funded,
+    storageRead,
+    comfySkill,
+    aiOrgCollab,
+  );
   if (assignment?.rowCount === 1 && ctx.trace.workId)
     checked.grants = [
       ...checked.grants,

@@ -26,7 +26,10 @@ import {
 } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import { bindDelegatedTask, planDelegation } from "../models/torchling-router/delegation-plan.js";
-import { privateRoutingPeers } from "../models/torchling-router/routing-peers.js";
+import {
+  aiOrgRoutingPeers,
+  privateRoutingPeers,
+} from "../models/torchling-router/routing-peers.js";
 import { runLeaseFor } from "../runs/assembly/run-messages.js";
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
 import { wakeRun } from "../runs/wakeups/wake-run.js";
@@ -267,7 +270,10 @@ export async function messageBot(
 
         const org = companyWorkspaceOrg();
         if (org && intent === "question") {
-          const peers = await privateRoutingPeers(tx, org, run);
+          const privatePeers = await privateRoutingPeers(tx, org, run);
+          const peers = privatePeers.some((peer) => peer.self)
+            ? privatePeers
+            : await aiOrgRoutingPeers(tx, org, run);
           const userRun = await tx.run.findFirst({
             where: {
               id: run.id,

@@ -1,14 +1,26 @@
 import { createHash } from "node:crypto";
 import type { PrismaClient, Run } from "@rakazo/db";
-import { companyWorkspaceOrg } from "@rakazo/db";
+import { companyWorkspaceOrg, storedMessageBlocks } from "@rakazo/db";
 import { z } from "zod";
 import type { ToolHandler } from "../runs/tools/run-tool-gate.js";
+import { extractText, verifyAttachmentTopicAccess } from "./attachment-text.js";
 import { storageInput } from "./contracts.js";
-import { extractSpaceFileExcerpt } from "./extract-space-text.js";
+import { extractSpaceFileExcerptAsync } from "./extract-space-text.js";
+import { extractPdfDocument, formatPdfPages, searchPdfDocument } from "./pdf-extract.js";
 import { readSpaceDocument } from "./space-document-reader.js";
 import { spaceTools, storageNames } from "./storage.tool-definition.js";
+import {
+  extractXlsxWorkbook,
+  formatXlsxSheetStatsHeader,
+  MAX_XLSX_FILE_BYTES,
+  readXlsxRows,
+  searchXlsxWorkbook,
+} from "./xlsx-extract.js";
 
-type Caller = Pick<Run, "id" | "userId" | "botId" | "spaceId" | "trigger">;
+type Caller = Pick<Run, "id" | "userId" | "botId" | "spaceId" | "trigger"> & {
+  threadId?: string;
+};
+
 async function shared(
   db: Pick<PrismaClient, "$queryRaw">,
   org: string,
@@ -21,6 +33,7 @@ async function shared(
   >`SELECT torchling_governance.files(${org},NULL,${op},${JSON.stringify(input)}::jsonb,${run.botId},${run.id}) AS data`;
   return row?.data;
 }
+
 // A raw entry can outlive a document revocation or an edited revision. Bind
 // the legacy id to the two live, fenced grants, then compare the stored bytes
 // with the current revision. Unprojected entries cannot be verified here.
@@ -83,48 +96,348 @@ async function checkedEntry(
     return data;
   });
 }
+
 const catalog = z.object({
   spaces: z.array(
     z.object({ permission: z.string(), id: z.string(), name: z.string(), kind: z.string() }),
   ),
 });
-export async function selectStorageTools(db: PrismaClient, run: Caller) {
-  const org = companyWorkspaceOrg();
-  if (!org || run.trigger !== "user" || process.env.AGENT_RUNTIME !== "pi") return [];
+
+async function threadHasAttachments(db: PrismaClient, run: Caller): Promise<boolean> {
+  if (typeof db.artifact?.findFirst !== "function") return false;
   try {
-    const { spaces } = catalog.parse(await shared(db, org, run, "catalog", {}));
-    return spaceTools.filter((t) =>
-      t.readOnly ? spaces.length > 0 : spaces.some((s) => s.permission === "manage"),
-    );
+    const found = await db.artifact.findFirst({
+      where: {
+        spaceId: run.spaceId,
+        userId: run.userId,
+        botId: run.botId,
+        groupId: null,
+      },
+      select: { id: true },
+    });
+    return Boolean(found);
   } catch {
-    // Older schemas and unverified message authors expose no storage tools.
-    return [];
+    return false;
   }
 }
+
+export async function selectStorageTools(
+  db: PrismaClient,
+  run: Caller,
+  options?: { hasAttachments?: boolean },
+) {
+  const org = companyWorkspaceOrg();
+  if (!org || run.trigger !== "user" || process.env.AGENT_RUNTIME !== "pi") return [];
+
+  const hasAttachments =
+    options?.hasAttachments !== undefined
+      ? options.hasAttachments
+      : await threadHasAttachments(db, run);
+
+  let spaces: z.infer<typeof catalog>["spaces"] = [];
+  try {
+    spaces = catalog.parse(await shared(db, org, run, "catalog", {})).spaces;
+  } catch {
+    // Older schemas and unverified message authors expose no WeDrive space tools,
+    // while attachment_read remains available whenever the current thread carries attachments.
+    spaces = [];
+  }
+
+  return spaceTools.filter((t) => {
+    if (t.name === "attachment_read") return hasAttachments;
+    return t.readOnly ? spaces.length > 0 : spaces.some((s) => s.permission === "manage");
+  });
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function normalizeOptionalStorageArgs(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const next: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
-  for (const key of ["space", "parent", "q"] as const) {
+  for (const key of ["space", "parent", "q", "sheet", "query"] as const) {
     if (typeof next[key] === "string" && next[key].trim() === "") {
       delete next[key];
     }
   }
   return next;
 }
+
 const input = storageInput.omit({ media: true, content: true, view: true }).extend({
   space: z.uuid().optional(),
   offset: z.int().nonnegative().optional(),
   action: z.enum(["rename", "move", "trash", "mkdir", "upload", "edit", "restore"]).optional(),
   text: z.string().max(64000).optional(),
 });
-function excerpt(data: unknown, offset = 0) {
+
+const attachmentReadInput = z.strictObject({
+  artifactId: z.string().trim().min(1).max(200),
+  mode: z.enum(["summary", "pages", "rows", "search"]).optional(),
+  pageStart: z.int().min(1).max(5000).optional(),
+  pageEnd: z.int().min(1).max(5000).optional(),
+  sheet: z.string().trim().min(1).max(200).optional(),
+  rowStart: z.int().min(1).max(200000).optional(),
+  rowEnd: z.int().min(1).max(200000).optional(),
+  query: z.string().trim().min(1).max(200).optional(),
+  limit: z.int().min(1).max(100).optional(),
+});
+
+async function excerpt(data: unknown, offset = 0, signal?: AbortSignal) {
   const { name, content, media } = z
     .object({ name: z.string(), content: z.string(), media: z.string() })
     .parse(data);
   const bytes = Buffer.from(content, "base64");
-  return extractSpaceFileExcerpt(name, media, bytes, offset);
+  return extractSpaceFileExcerptAsync(name, media, bytes, offset, signal);
 }
+
+const MAX_ATTACHMENT_READ_CHARS = 16_000;
+const MAX_PDF_PAGES_PER_CALL = 20;
+
+async function executeAttachmentRead(
+  ctx: Parameters<ToolHandler>[0],
+  org: string,
+  rawArgs: Record<string, unknown>,
+) {
+  const { run, deps } = ctx;
+  const denied = { error: "Attachment access denied", status: 403 };
+  if (!deps.artifacts) return denied;
+
+  const parsed = attachmentReadInput.safeParse(rawArgs);
+  if (!parsed.success) {
+    return { error: "Invalid attachment_read arguments", status: 400 };
+  }
+  const args = parsed.data;
+  const scope = {
+    spaceId: run.spaceId,
+    userId: run.userId,
+    botId: run.botId,
+    threadId: run.threadId,
+  };
+
+  const verifyScope = async () => {
+    const messages = await deps.prisma.message.findMany({
+      where: {
+        threadId: run.threadId,
+        role: "user",
+        OR: [{ authorUserId: run.userId }, { authorUserId: null }],
+        thread: {
+          userId: run.userId,
+          spaceId: run.spaceId,
+          botId: run.botId,
+          groupId: null,
+          helperBotId: null,
+          externalConversationId: null,
+          bot: { archivedAt: null, userId: run.userId },
+          space: {
+            organizationId: org,
+            pausedAt: null,
+            deletingAt: null,
+            memberships: { some: { organizationId: org, userId: run.userId } },
+          },
+        },
+      },
+      orderBy: { seq: "desc" },
+      select: { id: true, seq: true, blocks: true },
+    });
+    const matched = messages.find((m) =>
+      storedMessageBlocks(m).some((b) => b.kind === "file" && b.artifactId === args.artifactId),
+    );
+    if (!matched) return false;
+    return verifyAttachmentTopicAccess(deps.prisma, org, scope, matched.seq);
+  };
+
+  if (!(await verifyScope())) return denied;
+
+  const row = await deps.prisma.artifact.findFirst({
+    where: {
+      id: args.artifactId,
+      userId: run.userId,
+      spaceId: run.spaceId,
+      botId: run.botId,
+      groupId: null,
+    },
+  });
+  if (!row || row.size > MAX_XLSX_FILE_BYTES) return denied;
+
+  const bytes = await deps.artifacts.get(row.storageKey, ctx.context);
+  if (
+    bytes.byteLength !== row.size ||
+    createHash("sha256").update(bytes).digest("hex") !== row.hash
+  ) {
+    return denied;
+  }
+
+  // Recheck scope after I/O before returning any extracted text.
+  if (!(await verifyScope())) return denied;
+
+  const isPDF = /\.pdf$/i.test(row.name) || row.mimeType === "application/pdf";
+  const isXlsx =
+    /\.xlsx$/i.test(row.name) ||
+    row.mimeType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+  if (isPDF) {
+    const mode =
+      args.mode ??
+      (args.query
+        ? "search"
+        : args.pageStart !== undefined || args.pageEnd !== undefined
+          ? "pages"
+          : "summary");
+
+    if (mode === "search") {
+      if (!args.query) return { error: "mode='search' requires query", status: 400 };
+      const doc = await extractPdfDocument(bytes, {
+        maxBytes: MAX_XLSX_FILE_BYTES,
+        signal: ctx.context.signal,
+      });
+      const found = searchPdfDocument(doc, args.query, args.limit ?? 20);
+      return {
+        artifactId: row.id,
+        name: row.name,
+        kind: "pdf",
+        totalPages: doc.totalPages,
+        query: args.query,
+        ...found,
+        untrustedContent: true,
+      };
+    }
+
+    const pageStart = Math.max(1, args.pageStart ?? 1);
+    const defaultSpan = mode === "summary" ? 3 : 5;
+    const requestedEnd = args.pageEnd ?? pageStart + defaultSpan - 1;
+    const boundedEnd = Math.min(requestedEnd, pageStart + MAX_PDF_PAGES_PER_CALL - 1);
+    const doc = await extractPdfDocument(bytes, {
+      pageStart,
+      pageEnd: boundedEnd,
+      maxBytes: MAX_XLSX_FILE_BYTES,
+      signal: ctx.context.signal,
+    });
+    const fullText = formatPdfPages(doc);
+    const content = fullText.slice(0, MAX_ATTACHMENT_READ_CHARS);
+    const actualStart = doc.pages[0]?.page ?? pageStart;
+    const actualEnd = doc.pages[doc.pages.length - 1]?.page ?? actualStart;
+    const truncated =
+      content.length < fullText.length || actualEnd < doc.totalPages || doc.truncatedByPageLimit;
+
+    return {
+      artifactId: row.id,
+      name: row.name,
+      kind: "pdf",
+      totalPages: doc.totalPages,
+      readRange: { pageStart: actualStart, pageEnd: actualEnd, totalPages: doc.totalPages },
+      pages: doc.pages,
+      ...(doc.ocrRequiredPages.length ? { ocrRequiredPages: doc.ocrRequiredPages } : {}),
+      content,
+      truncated,
+      untrustedContent: true,
+    };
+  }
+
+  if (isXlsx) {
+    const workbook = extractXlsxWorkbook(bytes);
+    const mode =
+      args.mode ??
+      (args.query
+        ? "search"
+        : args.rowStart !== undefined || args.rowEnd !== undefined
+          ? "rows"
+          : "summary");
+
+    if (mode === "search") {
+      if (!args.query) return { error: "mode='search' requires query", status: 400 };
+      const found = searchXlsxWorkbook(workbook, args.query, {
+        sheet: args.sheet,
+        limit: args.limit ?? 30,
+      });
+      return {
+        artifactId: row.id,
+        name: row.name,
+        kind: "xlsx",
+        totalSheets: workbook.totalSheets,
+        sheetNames: workbook.sheetNames,
+        stats: workbook.sheets.map((s) => s.stats),
+        query: args.query,
+        ...found,
+        untrustedContent: true,
+      };
+    }
+
+    const slice = readXlsxRows(workbook, {
+      sheet: args.sheet,
+      rowStart: args.rowStart ?? 1,
+      rowEnd: args.rowEnd ?? (mode === "summary" ? 40 : (args.rowStart ?? 1) + 99),
+      maxChars: MAX_ATTACHMENT_READ_CHARS,
+    });
+    const targetSheet = workbook.sheets.find((s) => s.name === slice.sheet)!;
+    return {
+      artifactId: row.id,
+      name: row.name,
+      kind: "xlsx",
+      totalSheets: workbook.totalSheets,
+      sheetNames: workbook.sheetNames,
+      sheet: slice.sheet,
+      totalRows: slice.stats.totalRows,
+      readRange: slice.readRange,
+      stats: workbook.sheets.map((s) => s.stats),
+      content: `${formatXlsxSheetStatsHeader(targetSheet)}\n${slice.content}`,
+      truncated: slice.truncated,
+      untrustedContent: true,
+    };
+  }
+
+  // Plain text / CSV / Markdown
+  const text = await extractText(row.name, bytes);
+  const lines = text.split("\n");
+  const mode =
+    args.mode ??
+    (args.query
+      ? "search"
+      : args.rowStart !== undefined || args.rowEnd !== undefined
+        ? "rows"
+        : "summary");
+
+  if (mode === "search") {
+    if (!args.query) return { error: "mode='search' requires query", status: 400 };
+    const needle = args.query.toLowerCase();
+    const cap = Math.max(1, Math.min(100, args.limit ?? 30));
+    const matches: { row: number; text: string }[] = [];
+    let matchCount = 0;
+    for (let idx = 0; idx < lines.length; idx++) {
+      if (lines[idx]!.toLowerCase().includes(needle)) {
+        matchCount++;
+        if (matches.length < cap) matches.push({ row: idx + 1, text: lines[idx]! });
+      }
+    }
+    return {
+      artifactId: row.id,
+      name: row.name,
+      kind: "text",
+      totalRows: lines.length,
+      query: args.query,
+      matchCount,
+      matches,
+      truncated: matchCount > matches.length,
+      untrustedContent: true,
+    };
+  }
+
+  const rowStart = Math.max(1, Math.min(lines.length, args.rowStart ?? 1));
+  const rowEnd = Math.max(
+    rowStart,
+    Math.min(lines.length, args.rowEnd ?? rowStart + (mode === "summary" ? 59 : 199)),
+  );
+  const selected = lines.slice(rowStart - 1, rowEnd).join("\n");
+  const content = selected.slice(0, MAX_ATTACHMENT_READ_CHARS);
+  return {
+    artifactId: row.id,
+    name: row.name,
+    kind: "text",
+    totalRows: lines.length,
+    readRange: { rowStart, rowEnd, totalRows: lines.length },
+    content,
+    truncated: content.length < selected.length || rowEnd < lines.length,
+    untrustedContent: true,
+  };
+}
+
 export const executeStorageTool: ToolHandler = async (ctx, call) => {
   const { run, deps, bot } = ctx;
   const org = companyWorkspaceOrg();
@@ -139,6 +452,9 @@ export const executeStorageTool: ToolHandler = async (ctx, call) => {
     )
       return denied;
     const normalized = normalizeOptionalStorageArgs(call.args);
+    if (call.name === "attachment_read") {
+      return executeAttachmentRead(ctx, org, normalized);
+    }
     if (typeof normalized.space === "string" && !UUID_RE.test(normalized.space)) {
       return {
         error:
@@ -175,7 +491,7 @@ export const executeStorageTool: ToolHandler = async (ctx, call) => {
     const kind = spaces.find((s) => s.id === space)?.kind;
     if (kind === "public-bot" || kind === "company") {
       const file = await shared(deps.prisma, org, run, op, { ...args, space });
-      return op === "read" ? excerpt(file, offset) : file;
+      return op === "read" ? excerpt(file, offset, ctx.context.signal) : file;
     }
     if (kind !== "project" && kind !== "private" && kind !== "ai-org") return denied;
     const data = await checkedEntry(deps.prisma, org, run, space, op, args);
@@ -201,7 +517,7 @@ export const executeStorageTool: ToolHandler = async (ctx, call) => {
         };
       }
     }
-    return op === "read" ? excerpt(data, offset) : data;
+    return op === "read" ? excerpt(data, offset, ctx.context.signal) : data;
   };
   let result: unknown;
   try {

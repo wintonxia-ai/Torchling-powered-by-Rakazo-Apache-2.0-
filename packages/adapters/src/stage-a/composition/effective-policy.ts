@@ -8,6 +8,7 @@ import {
 } from "@rakazo/contracts/stage-a";
 import type { CalendarPrivacy } from "@rakazo/core";
 import { isPersonalCalendarWrite, privateCalendarWrite, toolRequiresApproval } from "@rakazo/core";
+import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
 import { digest } from "../intent/digest.js";
 
 export { type EffectivePolicy, effectivePolicy } from "@rakazo/contracts/stage-a";
@@ -53,19 +54,18 @@ export function evaluatePolicy(input: PolicyEvaluation) {
     mandatoryPolicyActions.some((a) => a === category) ||
     action === "meta_create" ||
     (input.write ??
-      ![
-        "read",
-        "policy_read",
-        "skill_read",
-        "computer_observe",
-        "browser_snapshot",
-        "list_files",
-        "read_file",
-        "list_secrets",
-        "request_takeover",
-        "space_list",
-        "space_read",
-      ].includes(action));
+      (!readOnlyStorageNames.has(action) &&
+        ![
+          "read",
+          "policy_read",
+          "skill_read",
+          "computer_observe",
+          "browser_snapshot",
+          "list_files",
+          "read_file",
+          "list_secrets",
+          "request_takeover",
+        ].includes(action)));
   const expired =
     !!policy.validUntil && (!Number.isFinite(now) || Date.parse(policy.validUntil) <= now!);
   let decision = policy.decision;

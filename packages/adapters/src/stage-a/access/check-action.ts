@@ -16,6 +16,7 @@ import type { CalendarPrivacy } from "@rakazo/core";
 import type { AccessFacts, AccessSubject } from "@rakazo/db";
 import { governs, resources, visible } from "@rakazo/db";
 
+import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
 import { evaluatePolicy } from "../composition/effective-policy.js";
 import { MANAGED_DESKTOP_ACTION_TOOLS } from "../composition/paid-tools.js";
 
@@ -121,20 +122,20 @@ function confirm(c: AccessSubject, f: PolicyFacts, e: Effect, now: number): Gate
     layers: f.policyLayers,
     count: e.count,
     bytes: e.bytes,
-    write: ![
-      "read",
-      "send",
-      "policy_read",
-      "skill_read",
-      "computer_observe",
-      "browser_snapshot",
-      "list_files",
-      "read_file",
-      "list_secrets",
-      "request_takeover",
-      "space_list",
-      "space_read",
-    ].includes(e.action),
+    write:
+      !readOnlyStorageNames.has(e.action) &&
+      ![
+        "read",
+        "send",
+        "policy_read",
+        "skill_read",
+        "computer_observe",
+        "browser_snapshot",
+        "list_files",
+        "read_file",
+        "list_secrets",
+        "request_takeover",
+      ].includes(e.action),
     actorId: c.scope.userId,
     group: c.scope.channel === "group",
     tainted: f.tainted,
@@ -189,7 +190,9 @@ function confirm(c: AccessSubject, f: PolicyFacts, e: Effect, now: number): Gate
       (risk) =>
         !(
           risk === "mandatory" &&
-          ((f.managedDesktop && MANAGED_DESKTOP_ACTION_TOOLS.has(e.action)) || calendar)
+          ((f.managedDesktop && MANAGED_DESKTOP_ACTION_TOOLS.has(e.action)) ||
+            calendar ||
+            (readOnlyStorageNames.has(e.action) && f.object.allowed && a.review === "safe"))
         ),
     ) ||
     a.review === "unavailable" ||

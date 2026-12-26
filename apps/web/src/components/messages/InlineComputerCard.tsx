@@ -157,8 +157,10 @@ export interface InlineComputerCardProps {
   uid?: string | null;
   spaceId: string;
   botId: string;
-  /** Strictly false for public, shared, group, or project-space bots. */
+  /** Strictly false for public, shared, group, ai-organization, or project-space bots. */
   enabled?: boolean;
+  /** Optional space kind guard; non-private spaces never query computer.status. */
+  spaceKind?: string | null;
   initialComputer?: ComputerStatus | null;
   rpc?: Partial<InlineComputerRpc>;
   onOpenDesktop?: (botId: string) => void;
@@ -173,7 +175,8 @@ export interface InlineComputerCardProps {
  * - Wrapped in React.memo to isolate composer typing frame rate.
  */
 export const InlineComputerCard = memo(function InlineComputerCard(props: InlineComputerCardProps) {
-  if (props.enabled === false) return null;
+  const isPersonalSpace = props.spaceKind == null || props.spaceKind === "private";
+  if (props.enabled === false || !isPersonalSpace) return null;
   const summary = extractComputerToolSummary(props.blocks);
   if (!summary.matched && !summary.hasLocalBrowser) return null;
   return (
@@ -293,6 +296,8 @@ const InlineComputerCardBody = memo(function InlineComputerCardBody({
   uid,
   spaceId,
   botId,
+  enabled,
+  spaceKind,
   initialComputer,
   rpc,
   onOpenDesktop,
@@ -309,9 +314,14 @@ const InlineComputerCardBody = memo(function InlineComputerCardBody({
   const heartbeatCall = rpc?.heartbeat ?? fallbackRpc.heartbeat;
 
   const seeded = initialComputer && initialComputer.botId === botId ? initialComputer : undefined;
+  const canQueryStatus =
+    enabled !== false &&
+    (spaceKind == null || spaceKind === "private") &&
+    Boolean(spaceId && botId);
 
   const statusQuery = useQuery({
     queryKey: ["workbench-computer-status", uid ?? "", spaceId, botId],
+    enabled: canQueryStatus,
     retry: false,
     staleTime: STATUS_STALE_TIME_MS,
     refetchOnWindowFocus: false,

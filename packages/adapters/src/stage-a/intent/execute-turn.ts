@@ -18,7 +18,10 @@ import { delegateEngineering, openHandsRequest } from "../../models/torchling-ro
 import type { EvidenceSource } from "../../models/torchling-router/dispatch-evidence.js";
 import { withDispatchEvidence } from "../../models/torchling-router/dispatch-evidence.js";
 import { roleRequest } from "../../models/torchling-router/role-model.js";
-import { privateRoutingPeers } from "../../models/torchling-router/routing-peers.js";
+import {
+  aiOrgRoutingPeers,
+  privateRoutingPeers,
+} from "../../models/torchling-router/routing-peers.js";
 import type { Scope as BaseScope, Deps } from "../../models/torchling-router/turn-routing.js";
 import { authorizedModel, reply } from "../../models/torchling-router/turn-routing.js";
 import {
@@ -150,7 +153,10 @@ export async function* executeTurn(
       return;
     }
     const roles = await effectiveTaskRoles(deps.prisma, org, scope);
-    const directory = await privateRoutingPeers(deps.prisma, org, scope);
+    const privatePeers = await privateRoutingPeers(deps.prisma, org, scope);
+    const directory = privatePeers.some((peer) => peer.self)
+      ? privatePeers
+      : await aiOrgRoutingPeers(deps.prisma, org, scope);
     const isMain = directory.some((peer) => peer.self && peer.main);
     if (!directory.some((peer) => peer.self)) {
       yield* reply("当前 Bot 已无法接收本次私人咨询。");
@@ -211,15 +217,23 @@ export async function* executeTurn(
       return;
     }
   }
-  if (
+  const privateWorkspace =
     coordinator &&
     scope.allowHandoff &&
     (
       await deps.prisma.$queryRaw<
         unknown[]
       >`SELECT 1 FROM torchling_governance.personal_workspaces h JOIN public.threads t ON t."botId"=h.main_bot AND t."spaceId"=h.space AND t."userId"=h.uid WHERE h.org=${org} AND h.main_bot=${scope.botId} AND h.uid=${scope.userId} AND h.space=${scope.spaceId} AND t.id=${request.threadId}`
-    ).length
-  ) {
+    ).length > 0;
+  const aiOrgPeers =
+    !privateWorkspace && !scope.publicConversation && !scope.order
+      ? (await aiOrgRoutingPeers(deps.prisma, org, scope)).filter(
+          (peer) => typeof peer?.id === "string" && typeof peer?.self === "boolean",
+        )
+      : [];
+  const isAiOrgMember = aiOrgPeers.some((peer) => peer.self);
+  const hasAiOrgTeammates = isAiOrgMember && aiOrgPeers.some((peer) => !peer.self);
+  if (privateWorkspace) {
     const engineering = openHandsRequest.exec(message.trim());
     if (engineering) {
       yield* reply(await delegateEngineering(deps.prisma, org, scope, request, engineering[1]!));
@@ -291,6 +305,44 @@ export async function* executeTurn(
       );
       return;
     }
+  } else if (coordinator && scope.allowHandoff && isAiOrgMember) {
+    const peers = aiOrgPeers.filter((p) => !p.self);
+    const explicit = /^(?:请)?(?:委派给?|交给|让)\s*(.+?)[：:]\s*([\s\S]+)$/u.exec(message.trim());
+    if (explicit) {
+      const requestedName = explicit[1]?.trim();
+      const named = requestedName
+        ? peers.filter((bot) => bot.name === requestedName || bot.id === requestedName)
+        : peers;
+      if (!named.length) {
+        yield* reply("未找到同 AI 组织内可用的协作席位 Bot，请指定已有席位的名称或 bot_id。");
+        return;
+      }
+      if (named.length !== 1) {
+        yield* reply("请选择协作席位 Bot：" + named.map((bot) => bot.name).join("、"));
+        return;
+      }
+      const send = request.executeTool ?? scope.dispatchTool;
+      if (!send || !request.tools.some((t) => t.name === "message_bot")) {
+        yield* reply("本轮没有可用的 Bot 协作工具。");
+        return;
+      }
+      const result = await send(
+        "message_bot",
+        {
+          bot_id: named[0]!.id,
+          message: explicit[2]!.trim(),
+          intent: "request",
+        },
+        "delegate-" + request.runId,
+      );
+      const r = result as { ok?: boolean; error?: string; note?: string } | undefined;
+      yield* reply(
+        r?.ok
+          ? "已交给「" + named[0]!.name + "」，结果会回到本会话。"
+          : (r?.error ?? "尚未确认派发，请查看待批准事项或委派记录。"),
+      );
+      return;
+    }
   }
   const current = withDirectBindings(
     await taskSkillContext(deps.prisma, org, scope, request.tools, message),
@@ -309,9 +361,10 @@ export async function* executeTurn(
     throw Error("所选技能已更新、停用或不属于当前 Bot，请从 / 重新选择");
   const selected = await roleRequest(deps, scope, request);
   const equip = evolutionProposalTools(deps, org, scope, evolution);
-  // Explicit delegation is handled above. A conversation cannot infer a new dispatch.
-  yield* deps.runtime.run(
-    await equip({ ...selected, tools: selected.tools.filter((t) => t.name !== "message_bot") }),
-    ctx,
-  );
+  // Explicit delegation is handled above. Private conversations cannot infer a new dispatch,
+  // while active AI organization members retain message_bot to collaborate with same-org seats.
+  const turnTools = hasAiOrgTeammates
+    ? selected.tools
+    : selected.tools.filter((t) => t.name !== "message_bot");
+  yield* deps.runtime.run(await equip({ ...selected, tools: turnTools }), ctx);
 }

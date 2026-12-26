@@ -151,11 +151,15 @@ class MailAdapter extends HttpDataAdapter {
     private readonly uid: string,
     private readonly reads = { current: new AbortController() },
     private readonly onForwardedToBot?: (notice: ForwardedNotice) => void,
+    private readonly onMailboxReady?: (mailboxId: string) => void,
   ) {
     super(mailOptions(spaceId, signal, settle, reads));
     this.spaceId = spaceId;
   }
   private readonly spaceId: string;
+  hasMailbox() {
+    return Boolean(this.mailboxId);
+  }
   override async listBots(
     query?: Parameters<HttpDataAdapter["listBots"]>[0],
     options?: Parameters<HttpDataAdapter["listBots"]>[1],
@@ -188,6 +192,7 @@ class MailAdapter extends HttpDataAdapter {
     return result;
   }
   stopReads() {
+    if (!this.mailboxId) return;
     this.reads.current.abort();
     this.reads.current = new AbortController();
   }
@@ -201,13 +206,15 @@ class MailAdapter extends HttpDataAdapter {
         result &&
         typeof result === "object" &&
         "mailboxId" in result &&
-        typeof result.mailboxId === "string"
+        typeof result.mailboxId === "string" &&
+        result.mailboxId
       ) {
         if (this.mailboxId && this.mailboxId !== result.mailboxId) {
           this.settle("forbidden");
           throw Error("mailbox changed");
         }
         this.mailboxId = result.mailboxId;
+        this.onMailboxReady?.(result.mailboxId);
       }
       if (this.pending.delete(step) && !this.pending.size) this.settle("ready");
       return result;
@@ -251,6 +258,10 @@ export function Mail({
   const [forwardedNotice, setForwardedNotice] = useState<ForwardedNotice | null>(null);
   const startup = useRef(onStartup);
   startup.current = onStartup;
+  const onMailboxReady = useRef(bridge?.onMailboxReady);
+  onMailboxReady.current = bridge?.onMailboxReady;
+  const authenticatedMailbox = useRef(bridge?.authenticatedMailbox);
+  authenticatedMailbox.current = bridge?.authenticatedMailbox;
   useEffect(() => {
     const controller = new AbortController();
     setForwardedNotice(null);
@@ -266,14 +277,31 @@ export function Mail({
         (notice) => {
           if (!controller.signal.aborted) setForwardedNotice(notice);
         },
+        (mailboxId) => {
+          if (controller.signal.aborted) return;
+          if (authenticatedMailbox.current) authenticatedMailbox.current.current = mailboxId;
+          onMailboxReady.current?.(mailboxId);
+        },
       ),
     );
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (authenticatedMailbox.current) authenticatedMailbox.current.current = "";
+    };
   }, [spaceId, uid]);
   const visible = bridge?.visible ?? true;
+  const wasVisible = useRef(visible);
   useLayoutEffect(() => {
-    if (!visible) adapter?.stopReads();
-  }, [visible, adapter]);
+    const previouslyVisible = wasVisible.current;
+    wasVisible.current = visible;
+    if (!visible) {
+      if (adapter?.hasMailbox()) adapter.stopReads();
+      return;
+    }
+    if (!previouslyVisible && adapter && !adapter.hasMailbox()) {
+      void bridge?.handle.current?.refresh();
+    }
+  }, [visible, adapter, bridge?.handle]);
   useEffect(() => {
     if (!adapter || !visible) return;
     let cancelled = false;

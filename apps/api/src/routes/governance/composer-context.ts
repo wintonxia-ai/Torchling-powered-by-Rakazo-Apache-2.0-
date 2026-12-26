@@ -42,7 +42,12 @@ type Subject = {
   scope: Scope;
   channel: Channel;
   conversation: string;
+  kind?: string;
 };
+const DEFAULT_TOPIC = { generation: "0", start_seq: 0 } as const;
+function usesDefaultTopicBoundary(kind: string | undefined) {
+  return kind === "ai-organization" || kind === "project";
+}
 const supervised = z.object({
   turns: z.array(
     z.object({
@@ -232,7 +237,11 @@ export async function contextStatus(
             },
           })
         : null;
-    const topic = thread ? await composerTopic(db, org, spaceId, userId, conversation) : null;
+    const topic = thread
+      ? usesDefaultTopicBoundary(subject.kind)
+        ? { ...DEFAULT_TOPIC }
+        : await composerTopic(db, org, spaceId, userId, conversation)
+      : null;
     let turns: Turn[] = mark.turns ?? [];
     let summary = thread ? (thread.historyCompactionSummary ?? "") : (mark.summary ?? "");
     const store = (id: string) =>
@@ -379,8 +388,9 @@ export async function contextStatus(
     const saved = await db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM public.threads WHERE id=${conversation} FOR UPDATE`;
       if (
+        !usesDefaultTopicBoundary(subject.kind) &&
         (await composerTopic(tx, org, spaceId, userId, conversation)).generation !==
-        before.topicGeneration
+          before.topicGeneration
       )
         return { count: 0 };
       await tx.$queryRaw`SELECT set_config('app.composer_manual',${conversation},true)`;

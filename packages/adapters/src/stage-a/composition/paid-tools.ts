@@ -60,21 +60,25 @@ export const MANAGED_DESKTOP_TOOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 const WEDRIVE_READ_RE =
-  /(?:微盘|空间微盘|空间文档|企业微盘|文档中心|共享空间|项目空间|项目文档|合同|报价|文档|文件列表|查文件|读文件|space_list|space_read|\.(?:docx|xlsx|pptx|pdf|torchdoc|tldoc|md)\b)/iu;
+  /(?:微盘|空间微盘|空间文档|企业微盘|文档中心|共享空间|项目空间|项目文档|合同|报价|文档|附件|文件列表|查文件|读文件|公式|汇总|分页|第\s*\d+\s*[页行]|space_list|space_read|attachment_read|\.(?:docx|xlsx|pptx|pdf|torchdoc|tldoc|md|csv|txt)\b)/iu;
+const DOCUMENT_FILENAME_RE =
+  /\b[a-z0-9._-]+\.(?:pdf|xlsx|xls|docx|doc|pptx|ppt|csv|tsv|txt|md|markdown|json|yaml|yml|torchdoc|tldoc)\b/giu;
 const NEGATED_DESKTOP_CLAUSE_RE =
-  /(?:不要|别|勿|无需|不用|不需要|禁止|严禁|免于|不必)[^，。；！？\n]{0,16}(?:云电脑|云端桌面|托管桌面|桌面端|桌面|浏览器|终端|命令行|打开网页|进电脑)/giu;
+  /(?:不要|别|勿|无需|不用|不需要|禁止|严禁|免于|不必)[^，。；！？\n]{0,16}(?:云电脑|云端桌面|托管桌面|桌面端|桌面|浏览器|终端|命令行|打开网页|进电脑|shell)/giu;
 const DESKTOP_INTENT_RE =
   /(?:云电脑|云端桌面|托管桌面|打开桌面|操作桌面|桌面端|桌面应用|浏览器|打开网页|访问网页|打开网站|访问网站|爬网站|爬取|抓取网页|网页登录|自动登录|登录页|登录网站|登录门户|登录系统|fill_secret|fill_code|接管|takeover|终端|命令行|执行命令|运行命令|运行脚本|执行脚本|截屏|截图|点击页面|点击按钮|操作页面|https?:\/\/|(?:打开|访问|查看|进入|登录|浏览|检查|爬|抓取)[^，。；！？\n]{0,16}\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\b|\bshell\b|\bterminal\b|\bbrowser\b|\bdesktop\b|computer_observe|computer_act|sandbox)/iu;
 
 /**
  * True only when the user affirmatively asks to operate the cloud computer,
  * desktop, browser, terminal, or live web pages (ignoring negated clauses such
- * as "不要唤醒云电脑").
+ * as "不要唤醒云电脑" and plain document filenames such as "report.pdf" or "pricing.xlsx").
  */
 export function hasExplicitDesktopWakeIntent(prompt: string): boolean {
   const text = prompt.trim();
   if (!text) return false;
-  const affirmative = text.replace(NEGATED_DESKTOP_CLAUSE_RE, " ");
+  const affirmative = text
+    .replace(NEGATED_DESKTOP_CLAUSE_RE, " ")
+    .replace(DOCUMENT_FILENAME_RE, " ");
   return DESKTOP_INTENT_RE.test(affirmative);
 }
 

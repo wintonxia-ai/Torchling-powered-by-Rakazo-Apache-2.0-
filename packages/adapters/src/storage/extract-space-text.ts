@@ -1,10 +1,9 @@
-import * as XLSX from "@e965/xlsx";
 import { inspectContent } from "../doc-engine/content-inspector.js";
 import { convertDocx, extractPptx } from "../doc-engine/ooxml-converter.js";
+import { extractPdfDocument, extractPdfFallback, formatPdfPages } from "./pdf-extract.js";
+import { extractXlsxWorkbook, formatXlsxCompactText } from "./xlsx-extract.js";
 
 const DEFAULT_CHUNK = 12000;
-const MAX_XLSX_ROWS_PER_SHEET = 500;
-const MAX_XLSX_COLS = 50;
 const TEXT_EXTENSIONS = new Set([
   "txt",
   "md",
@@ -41,7 +40,7 @@ const TEXT_EXTENSIONS = new Set([
   "torchling",
   "standard",
 ]);
-const OFFICE_EXTRACTABLE_EXTENSIONS = new Set(["docx", "xlsx", "pptx"]);
+const OFFICE_EXTRACTABLE_EXTENSIONS = new Set(["docx", "xlsx", "pptx", "pdf"]);
 
 function fileExt(name: string): string {
   const dot = name.lastIndexOf(".");
@@ -55,6 +54,7 @@ export function isExtractableSpaceFile(name: string, media = ""): boolean {
     media === "application/json" ||
     media === "application/yaml" ||
     media === "application/x-yaml" ||
+    media === "application/pdf" ||
     TEXT_EXTENSIONS.has(ext) ||
     OFFICE_EXTRACTABLE_EXTENSIONS.has(ext)
   );
@@ -77,40 +77,8 @@ function sliceText(
 
 function extractXlsxText(bytes: Buffer): string {
   inspectContent("source.xlsx", bytes);
-  const workbook = XLSX.read(bytes, {
-    type: "buffer",
-    cellFormula: false,
-    cellHTML: false,
-    dense: true,
-  });
-  const sections: string[] = [];
-  for (const sheetName of workbook.SheetNames) {
-    const sheet = workbook.Sheets[sheetName];
-    if (!sheet) continue;
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-      header: 1,
-      defval: "",
-      blankrows: false,
-    });
-    const lines: string[] = [`## Sheet: ${sheetName}`];
-    const limitedRows = rows.slice(0, MAX_XLSX_ROWS_PER_SHEET);
-    for (const row of limitedRows) {
-      if (!Array.isArray(row)) continue;
-      const cells = row.slice(0, MAX_XLSX_COLS).map((cell) =>
-        String(cell ?? "")
-          .replace(/[\r\n\t]+/g, " ")
-          .trim(),
-      );
-      if (cells.some((c) => c.length > 0)) {
-        lines.push(cells.join("\t"));
-      }
-    }
-    if (rows.length > MAX_XLSX_ROWS_PER_SHEET) {
-      lines.push(`... (${rows.length - MAX_XLSX_ROWS_PER_SHEET} more rows omitted)`);
-    }
-    sections.push(lines.join("\n"));
-  }
-  return sections.join("\n\n");
+  const workbook = extractXlsxWorkbook(bytes);
+  return formatXlsxCompactText(workbook);
 }
 
 function extractPptxText(bytes: Buffer): string {
@@ -135,7 +103,7 @@ export type ExtractedSpaceExcerpt = {
 
 /**
  * Safely extracts a bounded UTF-8 text excerpt from a WeDrive file payload.
- * Supports plain text/code/CSV/JSON as well as OOXML office documents (.docx, .xlsx, .pptx).
+ * Supports plain text/code/CSV/JSON, OOXML office documents (.docx, .xlsx, .pptx), and PDF.
  */
 export function extractSpaceFileExcerpt(
   name: string,
@@ -193,6 +161,12 @@ export function extractSpaceFileExcerpt(
     return { name, media, size: bytes.length, ...sliced };
   }
 
+  if (ext === "pdf" || media === "application/pdf") {
+    const doc = extractPdfFallback(bytes);
+    const sliced = sliceText(formatPdfPages(doc), safeOffset);
+    return { name, media, size: bytes.length, ...sliced };
+  }
+
   return {
     name,
     media,
@@ -200,4 +174,25 @@ export function extractSpaceFileExcerpt(
     excerpt: undefined,
     truncated: false,
   };
+}
+
+/**
+ * Async variant used by storage tool handlers so PDF extraction uses the primary
+ * pdfjs-dist in-process engine (with pure-Node fallback) without waking any cloud computer.
+ */
+export async function extractSpaceFileExcerptAsync(
+  name: string,
+  media: string,
+  bytes: Buffer,
+  offset = 0,
+  signal?: AbortSignal,
+): Promise<ExtractedSpaceExcerpt> {
+  const ext = fileExt(name);
+  if (ext === "pdf" || media === "application/pdf") {
+    const safeOffset = Math.max(0, Math.floor(offset));
+    const doc = await extractPdfDocument(bytes, { signal });
+    const sliced = sliceText(formatPdfPages(doc), safeOffset);
+    return { name, media, size: bytes.length, ...sliced };
+  }
+  return extractSpaceFileExcerpt(name, media, bytes, offset);
 }

@@ -186,3 +186,28 @@ it("allows only explicit reconciliation for uncertain deliveries", async () => {
     previewDigest: preview.previewDigest,
   });
 });
+
+it("offers reversible two-step cancel confirmation and renders save.error visibly on failure", async () => {
+  send.mockResolvedValueOnce(Response.json({ ok: false, error: "版本已冲突" }, { status: 409 }));
+  await show();
+  await click("调整时间或取消");
+  await click("取消日程");
+  expect(host.textContent).toContain("确认仅取消本地日程");
+  expect(host.textContent).toContain("请再点一次确认取消本地日程");
+  expect(host.textContent).toContain("放弃");
+  expect(send).not.toHaveBeenCalled();
+
+  await click("放弃");
+  expect(host.textContent).toContain("取消日程");
+  expect(host.textContent).not.toContain("确认仅取消本地日程");
+  expect(send).not.toHaveBeenCalled();
+
+  await click("取消日程");
+  await click("确认仅取消本地日程");
+  await waitText("版本或影响已变化，请重新核对。");
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0]?.[0]).toBe("/api/torchling/schedule/events/cancel");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "版本或影响已变化，请重新核对。",
+  );
+});

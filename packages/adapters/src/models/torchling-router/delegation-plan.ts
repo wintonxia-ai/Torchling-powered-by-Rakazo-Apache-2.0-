@@ -30,24 +30,29 @@ type Target = {
 // Called inside the delivery transaction. The parent run serializes duplicate calls.
 // The native task and the return receipt attach to this same plan ID.
 export async function planDelegation(tx: Tx, org: string, run: Origin, target: Target) {
-  const [source] = await tx.$queryRaw<{ task: string; message: string | null; main: boolean }[]>`
-    SELECT r."taskId" AS task,r."sourceMessageId" AS message,COALESCE(h.main_bot,team.leader)=r."botId" AS main
+  const [source] = await tx.$queryRaw<
+    { task: string; message: string | null; main: boolean; ai_org_id: string | null }[]
+  >`
+    SELECT r."taskId" AS task,
+      r."sourceMessageId" AS message,
+      (h.main_bot=r."botId" OR team.ai_org_id IS NOT NULL) AS main,
+      team.ai_org_id AS ai_org_id
     FROM public.runs r JOIN public.threads t ON t.id=r."threadId" AND t."spaceId"=r."spaceId" AND t."botId"=r."botId" AND t."userId"=r."userId"
     LEFT JOIN LATERAL (
       SELECT p.main_bot FROM torchling_governance.personal_workspaces p
        WHERE p.org=${org} AND p.uid=r."userId" AND p.space=r."spaceId" FOR SHARE OF p
     ) h ON true
     LEFT JOIN LATERAL (
-      SELECT a.leader FROM torchling_governance.ai_organizations a
-       JOIN torchling_governance.current_private_coordinators w ON w.org=a.org AND w.owner_id=a.owner_id AND w.space_id=a.space_id AND w.bot=a.leader
-       WHERE ${target.kind}='bot' AND a.org=${org} AND a.owner_id=r."userId" AND a.space_id=r."spaceId" FOR SHARE OF a,w
+      SELECT a.id AS ai_org_id,a.leader FROM torchling_governance.ai_organizations a
+       JOIN torchling_governance.ai_org_members am ON am.ai_org=a.id AND am.bot=r."botId"
+       WHERE ${target.kind}='bot' AND a.org=${org} AND a.owner_id=r."userId" AND a.space_id=r."spaceId" AND a.archived_at IS NULL FOR SHARE OF a,am
     ) team ON true
     JOIN public.member m ON m."organizationId"=${org} AND m."userId"=r."userId" AND m.role IN ('owner','admin','member')
     JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
     JOIN public.spaces s ON s.id=r."spaceId" AND s."organizationId"=${org} AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
     JOIN public.bots b ON b.id=r."botId" AND b."archivedAt" IS NULL AND b."spaceId"=r."spaceId" AND b."userId"=r."userId"
     WHERE r.id=${run.id} AND r."botId"=${run.botId} AND r."userId"=${run.userId} AND r."spaceId"=${run.spaceId}
-      AND r."threadId"=${run.threadId} AND r.status='running' AND (h.main_bot IS NOT NULL OR team.leader IS NOT NULL)
+      AND r."threadId"=${run.threadId} AND r.status='running' AND (h.main_bot IS NOT NULL OR team.ai_org_id IS NOT NULL)
     FOR UPDATE OF r FOR SHARE OF m,u,b,s`;
   if (!source) return { error: "当前运行没有私人工作台派工权限。" } as const;
   const digest = createHash("sha256").update(target.task).digest("hex");
@@ -59,13 +64,17 @@ export async function planDelegation(tx: Tx, org: string, run: Origin, target: T
     if (prior.decision === "denied" || prior.sent_message || prior.engineering_turn !== null)
       return { plan: prior, replay: true } as const;
   }
-  const [executor] = await tx.$queryRaw<
-    { space: string }[]
-  >`SELECT b."spaceId" AS space FROM public.bots b
-    WHERE b.id=${target.id} AND b.id<>${run.botId} AND b."archivedAt" IS NULL
-    AND ((${target.kind}='bot' AND b."spaceId"=${run.spaceId} AND b."userId"=${run.userId})
-      OR (${target.kind}='openhands' AND EXISTS(SELECT 1 FROM torchling_governance.public_bot_catalog p WHERE p.org=${org} AND p.bot=b.id AND p.space=b."spaceId")))
-    AND torchling_governance.bot_access_workspace(${org},${run.userId},b.id,b."spaceId") IS NOT NULL FOR SHARE OF b`;
+  const [executor] = source.ai_org_id
+    ? await tx.$queryRaw<{ space: string }[]>`SELECT b."spaceId" AS space FROM public.bots b
+        JOIN torchling_governance.ai_org_members tm ON tm.ai_org=${source.ai_org_id} AND tm.bot=b.id
+        WHERE b.id=${target.id} AND b.id<>${run.botId} AND b."archivedAt" IS NULL
+        AND ${target.kind}='bot' AND b."spaceId"=${run.spaceId} AND b."userId"=${run.userId}
+        AND torchling_governance.bot_access_workspace(${org},${run.userId},b.id,b."spaceId") IS NOT NULL FOR SHARE OF b,tm`
+    : await tx.$queryRaw<{ space: string }[]>`SELECT b."spaceId" AS space FROM public.bots b
+        WHERE b.id=${target.id} AND b.id<>${run.botId} AND b."archivedAt" IS NULL
+        AND ((${target.kind}='bot' AND b."spaceId"=${run.spaceId} AND b."userId"=${run.userId})
+          OR (${target.kind}='openhands' AND EXISTS(SELECT 1 FROM torchling_governance.public_bot_catalog p WHERE p.org=${org} AND p.bot=b.id AND p.space=b."spaceId")))
+        AND torchling_governance.bot_access_workspace(${org},${run.userId},b.id,b."spaceId") IS NOT NULL FOR SHARE OF b`;
   const effective =
     executor && source.main
       ? await effectiveTaskRoles(tx, org, { ...run, spaceId: executor.space, botId: target.id })
@@ -105,7 +114,9 @@ export async function planDelegation(tx: Tx, org: string, run: Origin, target: T
     denial ??
     (target.kind === "openhands"
       ? "派工身份、工程目标与执行岗位校验通过，长期 Grant 由网关核验。"
-      : "主 Bot 身份、私人空间、执行者和岗位校验通过。");
+      : source.ai_org_id
+        ? "AI 组织成员身份、同空间成员与执行岗位校验通过。"
+        : "主 Bot 身份、私人空间、执行者和岗位校验通过。");
   if (prior) {
     if (!denial) return { plan: prior, replay: false } as const;
     const [updated] = await tx.$queryRaw<

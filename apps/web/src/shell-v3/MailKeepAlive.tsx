@@ -126,6 +126,7 @@ function Panel({
   const navigate = useNavigate();
   const handle = useRef<TorchlingMountHandle | null>(null);
   const mailbox = useRef("");
+  const authenticatedMailbox = useRef("");
   const target = useRef<{ requestId: string; thread: string } | undefined>(undefined);
   const [reference, setReference] = useState<Reference>();
   const [display, setDisplay] = useState<"pick" | "draft">();
@@ -140,6 +141,13 @@ function Panel({
   const pendingRef = useRef<Pending | undefined>(undefined);
   const controller = useRef(new AbortController());
   const active = visible || !!display;
+  const currentSpace = data.spaces.find((s) => s.id === space);
+  const actionSpace =
+    currentSpace?.kind === "shared"
+      ? (data.spaces.find((s) => s.kind === "private")?.id ??
+        data.spaces.find((s) => s.kind === "project" || s.kind === "ai-organization")?.id ??
+        space)
+      : space;
   const invalidate = useCallback(() => {
     controller.current.abort();
     lock(true);
@@ -148,6 +156,7 @@ function Panel({
     setIdentity("");
     target.current = undefined;
     mailbox.current = "";
+    authenticatedMailbox.current = "";
     if (identity) clearComposeSnap(identity);
     setPending(undefined);
     setDisplay(undefined);
@@ -156,15 +165,47 @@ function Panel({
     bind(undefined);
     cache.removeQueries({ queryKey: ["torchling", data.uid, "torchlink", space] });
   }, [cache, data.uid, space, bind, identity]);
+  const syncMailbox = useCallback(
+    (mailboxId: string) => {
+      if (!mailboxId || controller.current.signal.aborted) return false;
+      if (mailbox.current && mailbox.current !== mailboxId) {
+        invalidate();
+        setIdentity("");
+        return false;
+      }
+      mailbox.current = mailboxId;
+      setIdentity(
+        mailKey(
+          data.uid,
+          access.org ?? location.origin,
+          space,
+          mailboxId,
+          access.sessionEpoch,
+          access.permissionEpoch,
+        ),
+      );
+      setReady(true);
+      return true;
+    },
+    [access.org, access.permissionEpoch, access.sessionEpoch, data.uid, invalidate, space],
+  );
   useLayoutEffect(() => {
     const current = new AbortController();
     controller.current = current;
     return () => {
       current.abort();
       pendingRef.current?.finish(result(pendingRef.current.req.requestId, "cancelled"));
+      pendingRef.current = undefined;
       bind(undefined);
     };
   }, [bind]);
+  useEffect(() => {
+    if (visible || !pendingRef.current) return;
+    const stale = pendingRef.current;
+    pendingRef.current = undefined;
+    setPending(undefined);
+    stale.finish(result(stale.req.requestId, "cancelled"));
+  }, [visible]);
   useLayoutEffect(() => {
     if (!ready || invalid) return;
     const token = controller.current.signal;
@@ -207,7 +248,17 @@ function Panel({
   }, [ready, invalid, id, bind, space, reference]);
   const send = async (req: Action, choice: Parameters<typeof command>[1]) => {
     const signal = controller.current.signal;
+    if (
+      (req.type === "mail.toTask" || req.type === "mail.toSchedule") &&
+      (!choice.start || Number.isNaN(choice.start.getTime()))
+    ) {
+      const message = "请选择有效的时间后再确认";
+      toast.error(message);
+      return result(req.requestId, "denied", undefined, message);
+    }
     try {
+      const payload = command(req, choice);
+      const targetSpace = req.type === "mail.referenceSelected" ? space : actionSpace;
       const response = await fetch("/api/v1/torchling/torchlink/host-actions", {
         method: "POST",
         signal,
@@ -215,13 +266,31 @@ function Panel({
         credentials: "same-origin",
         redirect: "error",
         cache: "no-store",
-        headers: { "content-type": "application/json", "x-rakazo-space-id": space },
-        body: JSON.stringify(command(req, choice)),
+        headers: { "content-type": "application/json", "x-rakazo-space-id": targetSpace },
+        body: JSON.stringify(payload),
       });
       signal.throwIfAborted();
-      if (response.status === 401 || response.status === 403) invalidate();
-      if (!response.ok)
-        return result(req.requestId, response.status === 409 ? "conflict" : "denied");
+      const sharedUnwritable =
+        response.status === 403 && currentSpace?.kind === "shared" && targetSpace === space;
+      if (response.status === 401 || (response.status === 403 && !sharedUnwritable)) invalidate();
+      if (!response.ok) {
+        const message = sharedUnwritable
+          ? "当前共享空间不支持直接写入任务或日程，请切换到私人空间后重试"
+          : response.status === 401
+            ? "邮箱会话已失效，请重新验证邮箱"
+            : response.status === 403
+              ? "当前空间无权执行该邮件操作，请核对空间权限"
+              : response.status === 409
+                ? "该邮件操作已存在冲突，请刷新后重试"
+                : "邮件操作未能完成，请稍后重试";
+        toast.error(message);
+        return result(
+          req.requestId,
+          response.status === 409 ? "conflict" : "denied",
+          undefined,
+          message,
+        );
+      }
       const value = await response.json();
       signal.throwIfAborted();
       if (
@@ -229,17 +298,21 @@ function Panel({
         value.tainted !== true ||
         typeof value.resourceRef !== "string"
       )
-        throw Error();
+        throw Error("邮件操作返回结果异常，请稍后重试");
       if (req.type !== "mail.referenceSelected") {
         if (req.type === "mail.toSchedule" && choice.start) {
           const day = isoDay(choice.start);
+          const scheduleQuery =
+            targetSpace !== space
+              ? `date=${day}&spaceId=${encodeURIComponent(targetSpace)}`
+              : `date=${day}`;
           toast.success(
             `已创建日程：${scheduleWhen(choice.start)} 至 ${scheduleWhen(new Date(choice.start.getTime() + 3600000))}`,
             {
               duration: 15000,
               action: {
                 label: "查看日程",
-                onClick: () => navigate(`/w/schedule?date=${day}`),
+                onClick: () => navigate(`/w/schedule?${scheduleQuery}`),
               },
             },
           );
@@ -254,8 +327,12 @@ function Panel({
       }
       void cache.invalidateQueries({ queryKey: ["torchling", data.uid] });
       return result(req.requestId, "created", value.resourceRef);
-    } catch {
-      return result(req.requestId, "denied");
+    } catch (error) {
+      if (signal.aborted) return result(req.requestId, "cancelled");
+      const message =
+        error instanceof Error && error.message ? error.message : "邮件操作未能完成，请稍后重试";
+      toast.error(message);
+      return result(req.requestId, "denied", undefined, message);
     }
   };
   const action = async (req: Action) => {
@@ -265,24 +342,16 @@ function Panel({
       return;
     }
     if (req.type === "mail.ready" && req.mailboxId) {
-      if (mailbox.current && mailbox.current !== req.mailboxId) {
-        invalidate();
-        setIdentity("");
-        return;
-      }
-      mailbox.current = req.mailboxId;
-      setIdentity(
-        mailKey(
-          data.uid,
-          access.org ?? location.origin,
-          space,
-          req.mailboxId,
-          access.sessionEpoch,
-          access.permissionEpoch,
-        ),
-      );
-      setReady(true);
+      syncMailbox(req.mailboxId);
       return;
+    }
+    if (
+      !mailbox.current &&
+      req.mailboxId &&
+      authenticatedMailbox.current &&
+      req.mailboxId === authenticatedMailbox.current
+    ) {
+      syncMailbox(req.mailboxId);
     }
     if (req.type === "mail.inviteStatus") {
       // Treat the envelope as a hint only. Never forward its payload or create a calendar entry.
@@ -296,14 +365,31 @@ function Panel({
       if (req.mailboxId === mailbox.current) toast.success("草稿已保存");
       return;
     }
-    if (!validMailRequest(req, mailbox.current)) return result(req.requestId, "denied");
+    if (!validMailRequest(req, mailbox.current)) {
+      const message = !mailbox.current
+        ? "邮箱尚未完成初始化，请稍后重试"
+        : "邮件会话状态异常，请刷新邮箱后重试";
+      if (
+        req.type === "mail.toTask" ||
+        req.type === "mail.toSchedule" ||
+        req.type === "mail.saveAttachment"
+      )
+        toast.error(message);
+      return result(req.requestId, "denied", undefined, message);
+    }
     if (req.type === "mail.referenceSelected") {
       if (target.current?.requestId !== req.requestId) return result(req.requestId, "denied");
       return send(req, { targetThread: target.current.thread });
     }
     if (!visible || pendingRef.current) return result(req.requestId, "denied");
     return new Promise<Result>((finish) => {
-      const entry = { req, finish };
+      let settled = false;
+      const settle = (out: Result) => {
+        if (settled) return;
+        settled = true;
+        finish(out);
+      };
+      const entry: Pending = { req, finish: settle };
       pendingRef.current = entry;
       setPending(entry);
     });
@@ -397,6 +483,7 @@ function Panel({
         onClick={() => {
           controller.current = new AbortController();
           mailbox.current = "";
+          authenticatedMailbox.current = "";
           lock(false);
         }}
       >
@@ -431,7 +518,18 @@ function Panel({
           key={id}
           uid={data.uid}
           spaceId={space}
-          bridge={{ visible: active, handle, action, capabilities, invalidate }}
+          bridge={{
+            visible: active,
+            handle,
+            action,
+            capabilities,
+            invalidate,
+            onMailboxReady: (mailboxId) => {
+              authenticatedMailbox.current = mailboxId;
+              syncMailbox(mailboxId);
+            },
+            authenticatedMailbox,
+          }}
         >
           {visible && data.spaces.some((s) => s.id === space && s.kind === "private") ? (
             <Suspense fallback={null}>
@@ -443,18 +541,24 @@ function Panel({
       {visible && pending && (
         <Confirm
           key={pending.req.requestId}
-          space={space}
+          space={actionSpace}
           identity={identity}
           invalidate={invalidate}
           signal={controller.current.signal}
           req={pending.req}
           done={async (choice) => {
-            const out = choice
-              ? await send(pending.req, choice)
-              : result(pending.req.requestId, "cancelled");
-            pending.finish(out);
-            pendingRef.current = undefined;
-            setPending(undefined);
+            const current = pending;
+            try {
+              const out = choice
+                ? await send(current.req, choice)
+                : result(current.req.requestId, "cancelled");
+              current.finish(out);
+            } finally {
+              if (pendingRef.current === current) pendingRef.current = undefined;
+              setPending((activePending) =>
+                activePending === current ? undefined : activePending,
+              );
+            }
           }}
         />
       )}

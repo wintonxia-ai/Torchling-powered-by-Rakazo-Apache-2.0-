@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import { inflateRawSync } from "node:zlib";
 import type {
   AdapterContext,
   ArtifactStore,
@@ -9,71 +8,21 @@ import type {
 import type { MessageBlock } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import { companyWorkspaceOrg, storedMessageBlocks } from "@rakazo/db";
+import { extractPdfDocument, formatPdfPages } from "./pdf-extract.js";
 import { attachmentData } from "./thread-artifacts.prompt.js";
+import {
+  extractXlsxWorkbook,
+  formatXlsxCompactText,
+  inspectWorkbook,
+  MAX_XLSX_FILE_BYTES,
+} from "./xlsx-extract.js";
 
-const maxFile = 8 * 1024 * 1024;
-const maxExpanded = 16 * 1024 * 1024;
+const maxFile = MAX_XLSX_FILE_BYTES;
 const decode = (b: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(b);
 function reject(): never {
   throw Error("格式不支持、含外部引用或超出解析上限");
 }
 
-// Check the central directory and bound actual decompression before invoking the workbook parser.
-function inspectWorkbook(bytes: Uint8Array) {
-  const b = Buffer.from(bytes);
-  const end = b.length - 22;
-  if (
-    end < 0 ||
-    b.readUInt32LE(end) !== 0x06054b50 ||
-    b.readUInt16LE(end + 4) ||
-    b.readUInt16LE(end + 6)
-  )
-    reject();
-  const count = b.readUInt16LE(end + 10);
-  let at = b.readUInt32LE(end + 16),
-    remaining = maxExpanded;
-  if (!count || count > 512 || at + b.readUInt32LE(end + 12) !== end) reject();
-  const names = new Set<string>();
-  for (let i = 0; i < count; i++) {
-    if (b.readUInt32LE(at) !== 0x02014b50) reject();
-    const offset = b.readUInt32LE(at + 42),
-      method = b.readUInt16LE(at + 10),
-      size = b.readUInt32LE(at + 20),
-      expected = b.readUInt32LE(at + 24);
-    const name = decode(b.subarray(at + 46, at + 46 + b.readUInt16LE(at + 28)));
-    if (
-      names.has(name) ||
-      /vba|macro|externalLinks|embeddings|connections\.xml|\.bin$|\.\./i.test(name) ||
-      b.readUInt16LE(at + 8) & 1 ||
-      b.readUInt32LE(offset) !== 0x04034b50 ||
-      method !== b.readUInt16LE(offset + 8) ||
-      decode(b.subarray(offset + 30, offset + 30 + b.readUInt16LE(offset + 26))) !== name ||
-      (b.readUInt16LE(offset + 6) & 1) !== 0 ||
-      (!(b.readUInt16LE(offset + 6) & 8) &&
-        (b.readUInt32LE(offset + 18) !== size || b.readUInt32LE(offset + 22) !== expected)) ||
-      expected > remaining ||
-      ![0, 8].includes(method)
-    )
-      reject();
-    names.add(name);
-    const first = offset + 30 + b.readUInt16LE(offset + 26) + b.readUInt16LE(offset + 28);
-    if (first + size > b.readUInt32LE(end + 16)) reject();
-    const slice = b.subarray(first, first + size);
-    const value =
-      method === 0 ? slice : inflateRawSync(slice, { maxOutputLength: Math.max(1, expected) });
-    if (value.length !== expected) reject();
-    remaining -= value.length;
-    if (
-      /\.(?:xml|rels)$/i.test(name) &&
-      /<!DOCTYPE|<!ENTITY|TargetMode\s*=\s*["']External|<Override[^>]*macroEnabled|<f\b[^>]*>[^<]*(?:\[|HYPERLINK|WEBSERVICE|DDE)/i.test(
-        decode(value),
-      )
-    )
-      reject();
-    at += 46 + b.readUInt16LE(at + 28) + b.readUInt16LE(at + 30) + b.readUInt16LE(at + 32);
-  }
-  if (at !== end || !names.has("xl/workbook.xml")) reject();
-}
 function csv(text: string) {
   const rows: string[] = [];
   let fields: string[] = [],
@@ -108,36 +57,17 @@ function csv(text: string) {
   }
   return rows.join("\n");
 }
+
 export async function extractText(name: string, bytes: Uint8Array) {
   if (!bytes.length || bytes.length > maxFile) reject();
   if (/\.xlsx$/i.test(name)) {
     inspectWorkbook(bytes);
-    const xlsx = await import("@e965/xlsx");
-    const book = xlsx.read(bytes, {
-      type: "array",
-      cellFormula: false,
-      cellHTML: false,
-      cellStyles: false,
-      bookVBA: false,
-      sheetRows: 20001,
-    });
-    const result: string[] = [];
-    let chars = 0;
-    for (const sheet of book.SheetNames) {
-      const tab = book.Sheets[sheet];
-      if (!tab || tab["!fullref"]) reject();
-      for (const id of Object.keys(tab)) {
-        if (id.startsWith("!")) continue;
-        const cell = tab[id];
-        if (cell?.l || cell?.f) reject();
-        if (cell?.v === undefined || !String(cell.v).trim()) continue;
-        const line = `${sheet}!${id} ${String(cell.v)}`;
-        chars += line.length;
-        if (result.length > 100000 || chars > maxExpanded) reject();
-        result.push(line);
-      }
-    }
-    return result.join("\n");
+    const workbook = extractXlsxWorkbook(bytes);
+    return formatXlsxCompactText(workbook);
+  }
+  if (/\.pdf$/i.test(name)) {
+    const doc = await extractPdfDocument(bytes, { maxBytes: maxFile });
+    return formatPdfPages(doc);
   }
   if (!/\.(md|txt|csv)$/i.test(name)) reject();
   const text = decode(bytes).replace(/\r\n?/g, "\n");
@@ -149,6 +79,7 @@ export async function extractText(name: string, bytes: Uint8Array) {
     .map((line, i) => `${String(i + 1)} ${line}`)
     .join("\n");
 }
+
 export async function pdfPages(
   sandbox: SandboxProvider,
   computer: ComputerRef,
@@ -174,7 +105,40 @@ export async function pdfPages(
     .filter(Boolean)
     .join("\n");
 }
+
 type Scope = AdapterContext & { botId: string; threadId: string; messageId?: string };
+
+/**
+ * Verifies attachment topic/space authorization without modifying SQL:
+ * - In personal workspaces, enforces torchling_governance.composer_topic() start_seq boundary.
+ * - In AI organizations (which have no personal_workspaces row), verifies active membership in
+ *   torchling_governance.ai_organizations + ai_org_members directly.
+ */
+export async function verifyAttachmentTopicAccess(
+  prisma: Pick<PrismaClient, "$queryRaw">,
+  org: string,
+  scope: { spaceId: string; userId: string; botId: string; threadId: string },
+  messageSeq: number,
+): Promise<boolean> {
+  const [topic] = await prisma.$queryRaw<
+    { start_seq: number }[]
+  >`SELECT start_seq FROM torchling_governance.composer_topic(${org},${scope.spaceId},${scope.userId},${scope.threadId})`;
+  if (topic) {
+    return messageSeq >= topic.start_seq;
+  }
+  const [aiOrg] = await prisma.$queryRaw<{ ok: boolean }[]>`SELECT TRUE AS ok
+    FROM torchling_governance.ai_organizations a
+    JOIN torchling_governance.ai_org_members m ON m.ai_org = a.id
+    WHERE a.org = ${org}
+      AND a.owner_id = ${scope.userId}
+      AND a.space_id = ${scope.spaceId}
+      AND m.bot = ${scope.botId}
+      AND a.paused_at IS NULL
+      AND a.archived_at IS NULL
+    LIMIT 1`;
+  return aiOrg?.ok === true;
+}
+
 type Segment = {
   key: string;
   expires: number;
@@ -184,6 +148,35 @@ type Segment = {
   length: number;
 };
 const handles = new Map<string, Segment>();
+
+function detectPageRangeFromSlice(slice: string, totalPages: number) {
+  const matches = Array.from(slice.matchAll(/(?:^|\n)第(\d+)页\b/g), (m) => Number(m[1]));
+  if (!matches.length) return { pageStart: 1, pageEnd: Math.min(1, totalPages), totalPages };
+  return {
+    pageStart: matches[0]!,
+    pageEnd: matches[matches.length - 1]!,
+    totalPages,
+  };
+}
+
+function detectRowRangeFromSlice(slice: string, totalRows: number, sheet?: string) {
+  const matches = Array.from(slice.matchAll(/(?:^|\n)R(\d+):/g), (m) => Number(m[1]));
+  if (!matches.length) {
+    return {
+      ...(sheet ? { sheet } : {}),
+      rowStart: 1,
+      rowEnd: Math.min(1, totalRows),
+      totalRows,
+    };
+  }
+  return {
+    ...(sheet ? { sheet } : {}),
+    rowStart: matches[0]!,
+    rowEnd: matches[matches.length - 1]!,
+    totalRows,
+  };
+}
+
 export async function attachmentText(
   deps: { prisma: PrismaClient; artifacts?: ArtifactStore },
   ctx: Scope,
@@ -244,10 +237,8 @@ export async function attachmentText(
           !storedMessageBlocks(message).some((b) => b.kind === "file" && b.artifactId === id)
         )
           reject();
-        const [topic] = await deps.prisma.$queryRaw<
-          { start_seq: number }[]
-        >`SELECT start_seq FROM torchling_governance.composer_topic(${org},${ctx.spaceId},${ctx.userId},${ctx.threadId})`;
-        if (!topic || message.seq < topic.start_seq) reject();
+        const ok = await verifyAttachmentTopicAccess(deps.prisma, org, ctx, message.seq);
+        if (!ok) reject();
       };
       await authorized();
       const row = await deps.prisma.artifact.findFirst({
@@ -261,13 +252,32 @@ export async function attachmentText(
       )
         reject();
       const isPDF = /\.pdf$/i.test(row.name);
-      const text = isPDF ? await pdf?.(id) : await extractText(row.name, bytes);
+      const isXlsx = /\.xlsx$/i.test(row.name);
+
+      let text = "";
+      let pdfMeta: Awaited<ReturnType<typeof extractPdfDocument>> | undefined;
+      let xlsxMeta: ReturnType<typeof extractXlsxWorkbook> | undefined;
+
+      if (isPDF) {
+        if (pdf) {
+          text = await pdf(id);
+        } else {
+          pdfMeta = await extractPdfDocument(bytes, { maxBytes: maxFile, signal: ctx.signal });
+          text = formatPdfPages(pdfMeta);
+        }
+      } else if (isXlsx) {
+        xlsxMeta = extractXlsxWorkbook(bytes);
+        text = formatXlsxCompactText(xlsxMeta);
+      } else {
+        text = await extractText(row.name, bytes);
+      }
       if (!text?.trim()) reject();
       await authorized();
       const part = previous ? Number(match?.[2]) : 1;
       const start = (part - 1) * length;
       if (start >= text.length) reject();
       const handle = match?.[1] ?? randomUUID();
+      const truncated = start + length < text.length;
       if (text.length > length) {
         if (handles.size >= 512) handles.delete(handles.keys().next().value!);
         handles.set(handle, {
@@ -279,18 +289,61 @@ export async function attachmentText(
           length,
         });
       }
+      const body = text.slice(start, start + length);
+      const primarySheet = xlsxMeta?.sheets[0];
+
       result.push({
+        artifactId: id,
         name: row.name,
+        kind: isPDF ? "pdf" : isXlsx ? "xlsx" : "text",
+        ...(pdfMeta
+          ? {
+              totalPages: pdfMeta.totalPages,
+              extractedPages: pdfMeta.extractedPages,
+              ...(pdfMeta.ocrRequiredPages.length
+                ? { ocrRequiredPages: pdfMeta.ocrRequiredPages }
+                : {}),
+              readRange: detectPageRangeFromSlice(body, pdfMeta.totalPages),
+            }
+          : {}),
+        ...(xlsxMeta
+          ? {
+              totalSheets: xlsxMeta.totalSheets,
+              sheetNames: xlsxMeta.sheetNames,
+              totalRows: primarySheet?.stats.totalRows ?? 0,
+              stats: xlsxMeta.sheets.map((s) => s.stats),
+              readRange: detectRowRangeFromSlice(
+                body,
+                primarySheet?.stats.totalRows ?? 0,
+                primarySheet?.name,
+              ),
+            }
+          : {}),
         part,
         total: Math.ceil(text.length / length),
         range: [start + 1, Math.min(start + length, text.length)],
-        body: text.slice(start, start + length),
-        limit: isPDF ? "仅前 64 页可提取的文字，未进行 OCR" : undefined,
-        next: start + length < text.length ? `读取附件分段 ${handle} ${part + 1}` : undefined,
+        truncated,
+        body,
+        limit: isPDF
+          ? pdfMeta?.ocrRequiredPages.length
+            ? `共 ${pdfMeta.totalPages} 页（进程内逐页提取）；第 ${pdfMeta.ocrRequiredPages.join(",")} 页未检测到文本层（需 OCR）`
+            : pdfMeta
+              ? `共 ${pdfMeta.totalPages} 页（进程内逐页提取，未进行 OCR）`
+              : "仅可提取的文字，未进行 OCR"
+          : undefined,
+        readToolHint: truncated
+          ? isPDF
+            ? `正文已截断。如需读取未注入页码或全文检索，请调用只读工具 attachment_read({ artifactId: "${id}", mode: "pages" | "search", ... })，严禁调用 shell 或唤醒云电脑。`
+            : isXlsx
+              ? `正文已截断。stats 已基于 100% 全量行精确计算，严禁基于截断行估算总价；如需查看未展示行或检索特定记录，请调用只读工具 attachment_read({ artifactId: "${id}", mode: "rows" | "search", ... })，严禁调用 shell 或唤醒云电脑。`
+              : `正文已截断。如需读取更多行或检索全文，请调用只读工具 attachment_read({ artifactId: "${id}", mode: "rows" | "search", ... })。`
+          : undefined,
+        next: truncated ? `读取附件分段 ${handle} ${part + 1}` : undefined,
       });
     } catch {
       ctx.signal.throwIfAborted();
       result.push({
+        artifactId: id,
         name,
         error:
           "未读取正文。权限、文件格式、大小或解析器不可用，请改传 UTF-8 文本或较小的无宏工作簿。",

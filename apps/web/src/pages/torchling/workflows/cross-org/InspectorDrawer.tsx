@@ -437,6 +437,35 @@ function EdgeEditor({
   );
   const from = graph.nodes.find((n) => n.nodeId === edge.fromNodeId);
   const targets = graph.nodes.filter((n) => from && canConnect(graph, from, n));
+  const sameSpaceOnly = Boolean(
+    !current &&
+      from &&
+      targets.length === 0 &&
+      graph.nodes.some((n) => n.nodeId !== from.nodeId && n.spaceId === from.spaceId) &&
+      !graph.nodes.some((n) => n.spaceId !== from.spaceId),
+  );
+  const noOtherSpaceTargets = Boolean(!current && from && targets.length === 0);
+  const missingReasons: string[] = [];
+  if (!current) {
+    if (!from) {
+      missingReasons.push("请先选择「来源节点」");
+    } else if (!targets.length) {
+      missingReasons.push(
+        sameSpaceOnly
+          ? "当前画布节点均在同一空间，跨组织连线需连接不同空间的节点"
+          : "当前来源节点暂无可连接的其他空间节点（已连线、同空间或会形成环路）",
+      );
+    } else if (!targets.some((t) => t.nodeId === edge.toNodeId)) {
+      missingReasons.push("请选择「目标节点」");
+    }
+  }
+  if (!edge.contract.trim()) {
+    missingReasons.push("请填写必填项「交接要求」");
+  }
+  if (!edge.allowedFields.includes("title")) {
+    missingReasons.push("需保留「任务标题」字段");
+  }
+  const canSubmit = missingReasons.length === 0;
   const patch = (value: Partial<Edge>) => update({ ...edge, ...value });
   const [confirm, ask] = useState(false);
   const last = !!disconnect && graph.edges.length === 1;
@@ -473,6 +502,31 @@ function EdgeEditor({
               onValueChange={(id) => patch({ toNodeId: id })}
             />
           </Labeled>
+          {noOtherSpaceTargets && (
+            <div
+              role="status"
+              data-testid="cross-org-same-space-guidance"
+              className="rounded-xl border border-border bg-muted/60 px-3.5 py-3 text-body-sm leading-6 text-muted-foreground"
+            >
+              <p className="font-medium text-foreground">
+                {sameSpaceOnly
+                  ? "同空间多席位不可在跨组织画布直接连线"
+                  : "当前来源节点暂无可连接的其他空间节点"}
+              </p>
+              <p className="mt-1">
+                跨组织工作流仅连接不同空间或组织；若需配置同一 AI 组织内多席位流转，请前往对应 AI
+                组织的内部工作流进行编排。
+              </p>
+              <a
+                href="/w/org/ai-orgs"
+                data-testid="cross-org-goto-ai-orgs"
+                className="mt-2 inline-flex items-center gap-1 font-medium text-primary underline underline-offset-4"
+              >
+                前往 AI 组织内部工作流
+                <ArrowRight size={14} aria-hidden />
+              </a>
+            </div>
+          )}
         </>
       )}
       <p className="flex items-start gap-2 text-body-sm leading-6 text-muted-foreground">
@@ -498,9 +552,11 @@ function EdgeEditor({
           ))}
         </div>
       </Labeled>
-      <Labeled title="交接要求">
+      <Labeled title="交接要求 *">
         <Textarea
           aria-label="交接要求"
+          required
+          placeholder="请填写交接交付物与验收标准，例如：提交脱敏需求单并由目标空间确认"
           value={edge.contract}
           onChange={(e) => patch({ contract: e.target.value })}
         />
@@ -521,13 +577,18 @@ function EdgeEditor({
           onCheckedChange={(requireReview) => patch({ requireReview })}
         />
       </FieldLabel>
+      {!canSubmit && (
+        <p
+          role="status"
+          data-testid="edge-missing-reasons"
+          className="rounded-lg border border-border bg-muted/60 px-3 py-2 text-body-sm leading-6 text-muted-foreground"
+        >
+          {`尚不可${current ? "应用修改" : "建立连线"}：${missingReasons.join("；")}`}
+        </p>
+      )}
       <Button
         size="lg"
-        disabled={
-          !edge.contract.trim() ||
-          !edge.allowedFields.includes("title") ||
-          (!current && !targets.some((t) => t.nodeId === edge.toNodeId))
-        }
+        disabled={!canSubmit}
         onClick={() => {
           const edges = current
             ? graph.edges.map((e) => (e.edgeId === edge.edgeId ? edge : e))

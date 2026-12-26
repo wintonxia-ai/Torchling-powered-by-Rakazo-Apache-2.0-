@@ -282,6 +282,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
   const canEditVoiceAndRoutines = Boolean(edit && !isReadOnlySupervision);
   const effectiveComputer = computer ?? snapshot?.computer ?? null;
   const showComputerCard =
+    Boolean(personal) &&
     !isReadOnlySupervision &&
     status === "ready" &&
     !bot.archivedAt &&

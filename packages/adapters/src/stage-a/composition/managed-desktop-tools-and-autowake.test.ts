@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { deflateSync } from "node:zlib";
 import type { AgentRunRequest, AgentRuntimeEvent } from "@rakazo/adapter-kit";
 import type { Scope, StepRequest } from "@rakazo/contracts/stage-a";
 import { StepLayersSchema, ToolDefinitionSchema } from "@rakazo/contracts/stage-a";
@@ -5,11 +7,13 @@ import { multiPositionAfterTool as fixture } from "@rakazo/contracts/stage-a/fix
 import type { Pool, PrismaClient } from "@rakazo/db";
 import * as dbModule from "@rakazo/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as computerLifecycleModule from "../../computers/computer-lifecycle.js";
 import { withAutomatedLabels } from "../../messaging/automated-messages.js";
 import { TOOL_IMAGES_LABEL, TOOL_IMAGES_TEXT } from "../../messaging/automated-messages.prompt.js";
 import * as modelRolesModule from "../../models/model-roles.js";
 import { runTorchlingTurn } from "../../models/torchling-router/route.js";
 import type { Deps } from "../../models/torchling-router/turn-routing.js";
+import { prepareRunComputer } from "../../runs/assembly/run-assembly-capabilities.js";
 import { managedDesktopTurnInstruction } from "../../runs/assembly/run-instructions.prompt.js";
 import { readOnlySpaceTools } from "../../storage/storage.tool-definition.js";
 import { builtinAgentTools } from "../../tools/builtin.tool-definition.js";
@@ -1223,5 +1227,307 @@ describe("M-11 & M-25: managed desktop tools, WeDrive auto-wake suppression, and
     expect(mountedNames.has("browser_act")).toBe(true);
     expect(mountedNames.has("request_secret")).toBe(true);
     expect(mountedNames.has("shell")).toBe(true);
+  });
+
+  it("R1-C-03: large PDF/Excel attachments never trigger desktop wake intent, call provisionComputer 0 times, and admit attachment_read as read-only without approval cards", async () => {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+    vi.spyOn(dbModule, "managedDesktop").mockResolvedValue({ enabled: true });
+    vi.spyOn(dbModule, "enterpriseFundsAvailable").mockResolvedValue(true);
+    vi.spyOn(modelRolesModule, "enterpriseComputerChoice").mockResolvedValue({
+      role: "computer",
+      supportsImages: true,
+      provider: computerModel.provider,
+      modelId: computerModel.id,
+      credentialId: computerModel.connectionId,
+    } as never);
+
+    // 1. Attachment/formula/page/row lookup prompts (including filenames like report-30p.pdf or pricing-200.xlsx)
+    //    must NEVER be mistaken for explicit desktop/web wake intent.
+    for (const prompt of [
+      "帮我查看 report-30p.pdf 第 28 页的内容",
+      "请检查 pricing-200.xlsx 的公式汇总总价和第 187 行",
+      "读取附件并分页查看第 28 页暗标",
+      "核对附件 Excel 的 SUM 公式汇总，不要唤醒云电脑",
+    ]) {
+      expect(hasExplicitDesktopWakeIntent(prompt)).toBe(false);
+      expect(isPureWeDriveReadRequest(prompt)).toBe(true);
+      const dormantCtx = makePaidRunContext("stopped");
+      const offeredDesktopTools = builtinAgentTools.filter((t) =>
+        MANAGED_DESKTOP_TOOL_NAMES.has(t.name),
+      );
+      const paid = await paidTurn(dormantCtx.ctx as never, {
+        runId: "run-doc-no-wake",
+        threadId: "t-1",
+        botId: "bot-main",
+        model: { provider: "xiaomi", id: "mimo-v2.6-flash" },
+        computerModel,
+        instructions: "",
+        prompt,
+        history: [],
+        tools: [...readOnlySpaceTools, ...offeredDesktopTools],
+      })?.(
+        {
+          orgId: "org",
+          userId: "u-1",
+          spaceId: "space-private",
+          botId: "bot-main",
+          threadId: "t-1",
+          channel: "native",
+        },
+        fakePool,
+      );
+      expect(paid).toBeUndefined();
+    }
+
+    // 2. prepareRunComputer with a 30-page PDF attachment calls provisionComputer strictly 0 times
+    const buildSyntheticPdf = (pageTexts: readonly string[]): Buffer => {
+      const objects: Buffer[] = [];
+      const kidsRefs = Array.from({ length: pageTexts.length }, (_, i) => `${4 + i * 2} 0 R`);
+      objects.push(Buffer.from("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n", "latin1"));
+      objects.push(
+        Buffer.from(
+          `2 0 obj\n<< /Type /Pages /Kids [${kidsRefs.join(" ")}] /Count ${pageTexts.length} >>\nendobj\n`,
+          "latin1",
+        ),
+      );
+      objects.push(
+        Buffer.from(
+          "3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+          "latin1",
+        ),
+      );
+      for (let i = 0; i < pageTexts.length; i++) {
+        const pageObjNum = 4 + i * 2;
+        const contentObjNum = 5 + i * 2;
+        objects.push(
+          Buffer.from(
+            `${pageObjNum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObjNum} 0 R >>\nendobj\n`,
+            "latin1",
+          ),
+        );
+        const escaped = pageTexts[i]!.replace(/\\/g, "\\\\")
+          .replace(/\(/g, "\\(")
+          .replace(/\)/g, "\\)");
+        const compressed = deflateSync(
+          Buffer.from(`BT\n/F1 11 Tf\n50 740 Td\n(${escaped}) Tj\nET`, "latin1"),
+        );
+        objects.push(
+          Buffer.concat([
+            Buffer.from(
+              `${contentObjNum} 0 obj\n<< /Length ${compressed.length} /Filter /FlateDecode >>\nstream\n`,
+              "latin1",
+            ),
+            compressed,
+            Buffer.from("\nendstream\nendobj\n", "latin1"),
+          ]),
+        );
+      }
+      const chunks: Buffer[] = [Buffer.from("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n", "latin1")];
+      const offsets: number[] = [0];
+      let cursor = chunks[0]!.length;
+      for (const obj of objects) {
+        offsets.push(cursor);
+        chunks.push(obj);
+        cursor += obj.length;
+      }
+      const xrefOffset = cursor;
+      const xrefLines = [`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`];
+      for (let i = 1; i <= objects.length; i++) {
+        xrefLines.push(`${String(offsets[i]!).padStart(10, "0")} 00000 n \n`);
+      }
+      chunks.push(
+        Buffer.from(
+          `${xrefLines.join("")}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`,
+          "latin1",
+        ),
+      );
+      return Buffer.concat(chunks);
+    };
+    const provisionSpy = vi.spyOn(computerLifecycleModule, "provisionComputer");
+    const pdfBytes = buildSyntheticPdf(
+      Array.from({ length: 30 }, (_, i) =>
+        i + 1 === 28 ? "Page 28 DEEP-P28-9941" : `Page ${i + 1} content`,
+      ),
+    );
+    const pdfArtifact = {
+      id: "art-30p",
+      spaceId: "space-private",
+      userId: "u-1",
+      botId: "bot-main",
+      name: "report-30p.pdf",
+      mimeType: "application/pdf",
+      size: pdfBytes.byteLength,
+      hash: createHash("sha256").update(pdfBytes).digest("hex"),
+      storageKey: "storage-30p",
+    };
+    const turnBlocks = [
+      { kind: "file" as const, artifactId: pdfArtifact.id, name: pdfArtifact.name },
+    ];
+    const mockPrisma = {
+      artifact: {
+        findMany: vi.fn(async () => [pdfArtifact]),
+        findFirst: vi.fn(async () => pdfArtifact),
+      },
+      message: {
+        findFirst: vi.fn(async () => ({ id: "msg-pdf", seq: 1, blocks: turnBlocks })),
+      },
+      $queryRaw: vi.fn(async () => [{ start_seq: 0 }]),
+    };
+    const prepared = await prepareRunComputer(
+      {
+        deps: {
+          prisma: mockPrisma,
+          artifacts: { get: vi.fn(async () => pdfBytes) },
+          sandbox: {
+            describe: () => ({ capabilities: { graphical: false } }),
+            provision: vi.fn(),
+          },
+        },
+        run: {
+          id: "run-pdf-nowake",
+          userId: "u-1",
+          spaceId: "space-private",
+          botId: "bot-main",
+          threadId: "t-1",
+          trigger: "user",
+        },
+        runId: "run-pdf-nowake",
+        workerId: "worker-1",
+        fence: 1,
+        computerUse: { reason: "none" },
+        secrets: [],
+      } as never,
+      {
+        records: {
+          bot: {
+            id: "bot-main",
+            userId: "u-1",
+            computer: {
+              id: "comp-1",
+              scope: "dedicated",
+              kind: "docker",
+              state: "stopped",
+              homeKey: "home-1",
+              providerRef: "prov-1",
+            },
+          },
+        },
+        connected: {
+          context: {
+            userId: "u-1",
+            spaceId: "space-private",
+            botId: "bot-main",
+            signal,
+          },
+          runAbortController: new AbortController(),
+        },
+        turnContext: {
+          currentTurnMessage: { id: "msg-pdf" },
+          history: [],
+          historyMessages: [],
+          turnBlocks,
+        },
+        model: {
+          scripted: true,
+          resolved: { acceptsImages: false },
+          runModelId: "mimo-v2.6-flash",
+          runModelProvider: "xiaomi",
+        },
+      } as never,
+    );
+    expect(provisionSpy).not.toHaveBeenCalled();
+    expect(prepared.runComputer.ready).toBeUndefined();
+    expect(prepared.attachedFilesPrompt).toContain("report-30p.pdf");
+    expect(prepared.attachedFilesPrompt).toContain("DEEP-P28-9941");
+    expect(prepared.attachedFilesPrompt).toContain("attachment_read");
+
+    // 3. Stage-A evaluatePolicy and checkAction admit attachment_read as pure read-only (0 Allow Shell / confirmation)
+    expect(evaluatePolicy({ action: "attachment_read", tainted: true }).decision).not.toBe("deny");
+    const scope: Scope = {
+      orgId: "org",
+      userId: "user-1",
+      spaceId: "space-private",
+      botId: "bot-main",
+      threadId: "thread-1",
+      channel: "native",
+    };
+    const identity = reference("user", "1", "identity");
+    const policyRef = reference("policy", "1", "policy");
+    const modelRef = reference("mimo-v2.6-flash", "1", "mimo");
+    const appointment = reference("pos", "1", "pos");
+    const authAuthority = {
+      member: { role: "member", space_role: "owner", policy: { mode: "auto_review", ask: [] } },
+      row: { owner: "user-1", owner_id: null, epoch: "1" },
+      identity,
+      position: { appointment },
+      skills: [],
+    } as never;
+    const classified = classifyEffect(
+      {
+        scope,
+        actor: scope.userId,
+        decider: scope.userId,
+        operationId: "op-attachment-read",
+        action: "attachment_read",
+        objects: [identity],
+        recipients: [],
+        count: 1,
+        bytes: 40,
+        reversible: true,
+        impact: "tool",
+        contentDigest: digest({ artifactId: "art-30p", mode: "pages", pageStart: 28 }),
+        expiresAt: "2099-01-01T00:00:00Z",
+      },
+      {
+        ref: policyRef,
+        batch: 5,
+        largeBytes: 65536,
+        mandatory: ["tool", "commit"],
+        [fundedTool]: "attachment_read",
+      },
+    );
+    const baseFacts = tenantFacts(scope, authAuthority, classified.effect, modelRef, false, true);
+    const checked = checkAction(
+      {
+        ...subject,
+        scope,
+        identity,
+        actorMode: "position",
+        position: { ...fixture.before.position!, appointment, additions: [] },
+        selectedModel: modelRef,
+        skills: [],
+      },
+      classified.effect,
+      {
+        ...baseFacts,
+        confirmation: {
+          ...baseFacts.confirmation,
+          required: ["mandatory"],
+        },
+      },
+    );
+    expect(checked.allowed).toBe(true);
+    expect(checked.decision).toBe("allow");
+
+    // Enterprise explicit deny on attachment_read still blocks it
+    const denied = checkAction(
+      {
+        ...subject,
+        scope,
+        identity,
+        actorMode: "position",
+        position: { ...fixture.before.position!, appointment, additions: [] },
+        selectedModel: modelRef,
+        skills: [],
+      },
+      classified.effect,
+      {
+        ...baseFacts,
+        policyLayers: { enterprise: { deny: ["attachment_read"] } },
+      },
+    );
+    expect(denied.allowed).toBe(false);
+    expect(denied.decision).toBe("deny");
   });
 });

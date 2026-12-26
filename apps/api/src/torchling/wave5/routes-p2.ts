@@ -220,11 +220,31 @@ export function mountWave5P2(app: Hono, opt: Wave5P2Options) {
     events + "/people",
     handle(() => (ctx) => directory(ctx)),
   );
-  app.delete(
-    events,
-    requestBodyLimit(1024),
-    handle((_, b) => (ctx) => removeEvent(ctx, parse(deleteEvent, b).id)),
-  );
+  const v1Events = "/api/v1/torchling/schedule/events";
+  const deleteEventByIdBody = z.strictObject({
+    id: uuid.optional(),
+    spaceId: z.string().trim().min(1).max(160).optional(),
+  });
+  const deleteByBody = handle((c, b) => (ctx) => {
+    const space = c.req.header("x-rakazo-space-id");
+    check(space === ctx.spaceId && !space.includes(","), 403);
+    return removeEvent(ctx, parse(deleteEvent, b).id);
+  });
+  const deleteByParam = handle((c, b) => (ctx) => {
+    const space = c.req.header("x-rakazo-space-id");
+    check(space === ctx.spaceId && !space.includes(","), 403);
+    const eventId = id(c);
+    if (b !== undefined) {
+      const payload = parse(deleteEventByIdBody, b);
+      if (payload.id !== undefined) check(payload.id === eventId, 400);
+      if (payload.spaceId !== undefined) check(payload.spaceId === ctx.spaceId, 403);
+    }
+    return removeEvent(ctx, eventId);
+  });
+  app.delete(events, requestBodyLimit(1024), deleteByBody);
+  app.delete(v1Events, requestBodyLimit(1024), deleteByBody);
+  app.delete(`${events}/:id`, requestBodyLimit(1024), deleteByParam);
+  app.delete(`${v1Events}/:id`, requestBodyLimit(1024), deleteByParam);
   post("/schedule/backfill", (ctx) => backfillWorkSchedules(ctx));
   get("/schedule/work-items", async (ctx, c) => {
     const q = new URL(c.req.url).searchParams;

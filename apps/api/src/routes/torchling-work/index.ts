@@ -191,13 +191,29 @@ function workHandler(
         const write =
           c.req.method === "POST" || c.req.method === "PATCH" || c.req.method === "DELETE";
         if (write) {
-          if (
-            c.req.header("origin") !== webOrigin ||
-            c.req.header("content-type")?.split(";")[0]?.trim() !== "application/json"
-          )
-            throw new WorkError(403, true);
-          check(!new URL(c.req.url).search, 400);
-          body = await readJson(c);
+          if (c.req.header("origin") !== webOrigin) throw new WorkError(403, true);
+          const contentType = c.req.header("content-type")?.split(";")[0]?.trim();
+          const scheduleIdDelete =
+            c.req.method === "DELETE" &&
+            /^\/api\/(?:v1\/)?torchling\/schedule\/events\/[^/]+$/i.test(c.req.path);
+          if (scheduleIdDelete) {
+            if (contentType && contentType !== "application/json") throw new WorkError(403, true);
+            check(!new URL(c.req.url).search, 400);
+            const rawText = await c.req.text();
+            if (rawText.trim()) {
+              if (contentType !== "application/json") throw new WorkError(403, true);
+              try {
+                body = JSON.parse(rawText);
+              } catch (error) {
+                if (error instanceof SyntaxError) throw new WorkError(400);
+                throw error;
+              }
+            }
+          } else {
+            if (contentType !== "application/json") throw new WorkError(403, true);
+            check(!new URL(c.req.url).search, 400);
+            body = await readJson(c);
+          }
           if (wavePool(pool)) {
             check(space && space === spaceId && !space.includes(","), 403);
             if (body && typeof body === "object" && "spaceId" in body)

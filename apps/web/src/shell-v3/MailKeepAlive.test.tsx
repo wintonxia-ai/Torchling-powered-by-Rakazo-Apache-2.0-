@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   permissionEpoch: 0,
   blocked: false,
   spaces: ["s", "s2", "project"],
+  spaceKinds: {} as Record<string, string>,
   probes: vi.fn(),
   org: "org",
   denied: false,
@@ -25,7 +26,10 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("./workspace-context", () => ({
   useWorkspace: () => ({
-    data: { uid: state.user, spaces: state.spaces.map((id) => ({ id })) },
+    data: {
+      uid: state.user,
+      spaces: state.spaces.map((id) => ({ id, kind: state.spaceKinds[id] })),
+    },
     activeSpaceId: state.space,
     route: state.route,
     denied: state.denied,
@@ -74,6 +78,7 @@ beforeEach(() => {
     blocked: false,
     space: "s",
     spaces: ["s", "s2", "project"],
+    spaceKinds: {},
     mounts: 0,
     disposed: 0,
     bridge: undefined,
@@ -507,6 +512,203 @@ it("clears compose drafts on logout navigation reset and ignores send clicks out
     });
     expect(Object.keys(sessionStorage).filter((key) => key.includes("mail.compose"))).toEqual([]);
   } finally {
+    await close();
+  }
+});
+
+it("accepts mail.toTask via authenticated mailbox backfill without mail.ready and clears pending deadlock across route switches", async () => {
+  state.route = "workbench";
+  const success = vi.spyOn(toast, "success").mockReturnValue("toast");
+  const errorToast = vi.spyOn(toast, "error").mockReturnValue("toast");
+  const fetchMock = vi.fn(async () =>
+    Response.json({
+      source: "external_mail",
+      tainted: true,
+      resourceRef: "work-1",
+    }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const { render, close } = mailbox();
+  try {
+    await render();
+    expect(state.bridge?.visible).toBe(false);
+    // Simulate MailAdapter session handshake completing while hidden, without mail.ready being delivered.
+    state.bridge!.authenticatedMailbox!.current = "box-auth";
+
+    state.route = "mail";
+    await render();
+    expect(state.bridge?.visible).toBe(true);
+
+    // Mismatched mailboxId must still be denied with 0 POST.
+    let deniedRes: unknown;
+    await act(async () => {
+      deniedRes = await state.bridge?.action({
+        v: 1,
+        type: "mail.toTask",
+        requestId: "task-bad",
+        nonce: "n",
+        issuedAt: new Date().toISOString(),
+        mailboxId: "spoofed-box",
+        threadId: "thread",
+        messageId: "message",
+        payload: { subject: "伪造" },
+      });
+    });
+    expect(deniedRes).toMatchObject({ status: "denied" });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Open confirm modal for mail.toTask, then navigate away before confirming.
+    let firstPending: Promise<unknown> | undefined;
+    await act(async () => {
+      firstPending = state.bridge?.action({
+        v: 1,
+        type: "mail.toTask",
+        requestId: "task-cancelled",
+        nonce: "n",
+        issuedAt: new Date().toISOString(),
+        mailboxId: "box-auth",
+        threadId: "thread",
+        messageId: "message",
+        payload: { subject: "未确认任务" },
+      });
+    });
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+    state.route = "workbench";
+    await render();
+    await expect(firstPending).resolves.toMatchObject({
+      requestId: "task-cancelled",
+      status: "cancelled",
+    });
+
+    // Return to /w/mail and verify subsequent click is NOT deadlocked and posts cleanly.
+    state.route = "mail";
+    await render();
+    let secondPending: Promise<unknown> | undefined;
+    await act(async () => {
+      secondPending = state.bridge?.action({
+        v: 1,
+        type: "mail.toTask",
+        requestId: "task-ok",
+        nonce: "n",
+        issuedAt: new Date().toISOString(),
+        mailboxId: "box-auth",
+        threadId: "thread",
+        messageId: "message",
+        payload: { subject: "季度跟进" },
+      });
+    });
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    await act(async () => {
+      [...dialog.querySelectorAll("button")].find((b) => b.textContent === "确认")!.click();
+      await secondPending;
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/torchling/torchlink/host-actions",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({ "x-rakazo-space-id": "s" }),
+      }),
+    );
+    await expect(secondPending).resolves.toMatchObject({
+      requestId: "task-ok",
+      status: "created",
+      resourceRef: "work-1",
+    });
+    expect(success).toHaveBeenCalledWith("已创建个人任务");
+  } finally {
+    success.mockRestore();
+    errorToast.mockRestore();
+    vi.unstubAllGlobals();
+    await close();
+  }
+});
+
+it("routes host-actions to the authorized private space from a shared space and surfaces non-2xx errors via toast", async () => {
+  state.route = "mail";
+  state.spaces = ["local-shared", "private-home"];
+  state.spaceKinds = { "local-shared": "shared", "private-home": "private" };
+  state.space = "local-shared";
+  const success = vi.spyOn(toast, "success").mockReturnValue("toast");
+  const errorToast = vi.spyOn(toast, "error").mockReturnValue("toast");
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({
+        source: "external_mail",
+        tainted: true,
+        resourceRef: "work-shared-1",
+      }),
+    )
+    .mockResolvedValueOnce(new Response(JSON.stringify({ error: "boom" }), { status: 500 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const { host, render, close } = mailbox();
+  try {
+    await render();
+    await act(async () => {
+      state.bridge?.onMailboxReady?.("box-shared");
+    });
+
+    let okPending: Promise<unknown> | undefined;
+    await act(async () => {
+      okPending = state.bridge?.action({
+        v: 1,
+        type: "mail.toTask",
+        requestId: "task-from-shared",
+        nonce: "n",
+        issuedAt: new Date().toISOString(),
+        mailboxId: "box-shared",
+        threadId: "thread",
+        messageId: "message",
+        payload: { subject: "共享页转任务" },
+      });
+    });
+    const dialog1 = document.querySelector('[role="dialog"]')!;
+    await act(async () => {
+      [...dialog1.querySelectorAll("button")].find((b) => b.textContent === "确认")!.click();
+      await okPending;
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/torchling/torchlink/host-actions",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({ "x-rakazo-space-id": "private-home" }),
+      }),
+    );
+    expect(host.textContent).not.toContain("重新验证邮箱");
+
+    // Non-2xx response must surface toast.error and never silently swallow.
+    let failPending: Promise<unknown> | undefined;
+    await act(async () => {
+      failPending = state.bridge?.action({
+        v: 1,
+        type: "mail.toSchedule",
+        requestId: "sch-500",
+        nonce: "n",
+        issuedAt: new Date().toISOString(),
+        mailboxId: "box-shared",
+        threadId: "thread",
+        messageId: "message",
+        payload: { subject: "服务端异常" },
+      });
+    });
+    const dialog2 = document.querySelector('[role="dialog"]')!;
+    await act(async () => {
+      [...dialog2.querySelectorAll("button")].find((b) => b.textContent === "确认")!.click();
+      await failPending;
+    });
+    await expect(failPending).resolves.toMatchObject({
+      requestId: "sch-500",
+      status: "denied",
+    });
+    expect(errorToast).toHaveBeenCalledWith("邮件操作未能完成，请稍后重试");
+  } finally {
+    success.mockRestore();
+    errorToast.mockRestore();
+    vi.unstubAllGlobals();
     await close();
   }
 });

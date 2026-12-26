@@ -12,6 +12,8 @@ export type MailBridge = {
   invalidate: () => void;
   capabilities: TorchlingHostCapabilities;
   action: (request: TorchlingHostActionRequest) => Promise<TorchlingHostActionResult | undefined>;
+  onMailboxReady?: (mailboxId: string) => void;
+  authenticatedMailbox?: RefObject<string>;
 };
 export const capabilities: TorchlingHostCapabilities = {
   protocolVersion: 1,
@@ -36,8 +38,16 @@ export function result(
   requestId: string,
   status: TorchlingHostActionResult["status"],
   resourceRef?: string,
+  message?: string,
 ): TorchlingHostActionResult {
-  return { v: 1, type: "host.action.result", requestId, status, resourceRef };
+  return {
+    v: 1,
+    type: "host.action.result",
+    requestId,
+    status,
+    resourceRef,
+    ...(message ? { message } : {}),
+  };
 }
 export function validMailRequest(req: TorchlingHostActionRequest, mailbox: string) {
   return (
@@ -79,6 +89,7 @@ export function command(
       ownerKind: choice.disk.kind + "_disk",
     };
   if ((req.type === "mail.toTask" || req.type === "mail.toSchedule") && choice.start) {
+    if (Number.isNaN(choice.start.getTime())) throw Error("请选择有效时间");
     return {
       ...base,
       startAt: choice.start.toISOString(),

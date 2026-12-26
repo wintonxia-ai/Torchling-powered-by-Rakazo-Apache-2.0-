@@ -23,6 +23,7 @@ import { companyWorkspaceOrg, startPrivateWorkflow } from "@rakazo/db";
 import { creatorGuide, enterpriseNormDesignerGuide } from "@rakazo/db/stage-a";
 import type { DmVerifier } from "../../models/torchling-router/route-plan.js";
 import { verifyDmTurn } from "../../models/torchling-router/route-plan.js";
+import { aiOrgRoutingPeers } from "../../models/torchling-router/routing-peers.js";
 import type { Deps, Scope } from "../../models/torchling-router/turn-routing.js";
 import { reply } from "../../models/torchling-router/turn-routing.js";
 import {
@@ -248,24 +249,34 @@ export async function* dispatch(
         }
       }
       if (name === "message_bot" && args.intent === "request") {
-        if (
-          typeof args.bot_id !== "string" ||
-          manual ||
-          scope.publicConversation ||
-          !scope.allowHandoff
-        )
-          throw Error("本轮禁止派发");
-        await startPrivateWorkflow.intent.checkEntry({
-          kind: "delegation",
-          phase: "execute",
-          trigger: "04",
-          org,
-          actor: scope.userId,
-          space: scope.spaceId,
-          fromBot: scope.botId,
-          targetBot: args.bot_id,
-          data: { runId: request.runId, message: args.message },
-        });
+        if (manual || scope.publicConversation || !scope.allowHandoff) throw Error("本轮禁止派发");
+        const aiPeers = (await aiOrgRoutingPeers(deps.prisma, org, scope)).filter(
+          (peer) => typeof peer?.id === "string" && typeof peer?.self === "boolean",
+        );
+        if (aiPeers.some((peer) => peer.self)) {
+          const targetId = typeof args.bot_id === "string" ? args.bot_id.trim() : "";
+          const targetName = typeof args.confirm_name === "string" ? args.confirm_name.trim() : "";
+          const matched = aiPeers.filter(
+            (peer) =>
+              !peer.self &&
+              ((targetId && peer.id === targetId) ||
+                (!targetId && targetName && peer.name === targetName)),
+          );
+          if (matched.length !== 1) throw Error("目标 Bot 不在当前 AI 组织有效协作范围内");
+        } else {
+          if (typeof args.bot_id !== "string") throw Error("本轮禁止派发");
+          await startPrivateWorkflow.intent.checkEntry({
+            kind: "delegation",
+            phase: "execute",
+            trigger: "04",
+            org,
+            actor: scope.userId,
+            space: scope.spaceId,
+            fromBot: scope.botId,
+            targetBot: args.bot_id,
+            data: { runId: request.runId, message: args.message },
+          });
+        }
       }
       return initial?.(name, args, ...rest);
     };

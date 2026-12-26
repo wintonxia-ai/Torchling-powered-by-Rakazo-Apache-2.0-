@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { act } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { InlineComputerCard } from "../../components/messages/InlineComputerCard";
 import { speaker } from "../../lib/calls/tts";
 import { QueryUserProvider } from "../../lib/query/query";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
@@ -901,7 +902,7 @@ it("renders the 3 living cards (routines, disabled computer quick-enable, voice)
   );
   expect(setComputer).toHaveBeenCalledWith({
     botId: "b",
-    mode: "dedicated",
+    mode: "team",
     managedDesktop: true,
   });
 });
@@ -1117,4 +1118,94 @@ it("hides「去岗位管理调整」in BotSettingsDialog when the user lacks pos
   const dialog = document.querySelector<HTMLElement>('[data-testid="bot-settings-dialog"]')!;
   expect(dialog.querySelector('[data-testid="bot-settings-position-card"]')).toBeTruthy();
   expect(dialog.querySelector('[data-testid="bot-position-manage-button"]')).toBeNull();
+});
+
+it("R1-A-02: never mounts WorkbenchComputerCard or fires POST /rpc/computer/status when switching across AI org seat bots, and InlineComputerCard guards non-private spaces", async () => {
+  workspace.activeSpaceId = "team";
+  const computerStatusCalls = vi.fn(async () => ({
+    botId: "seat-1",
+    mode: "dedicated",
+    kind: "docker",
+    state: "stopped",
+  }));
+  const fetchSpy = vi.fn(async () => Response.json({ models: [], selected: null }));
+  vi.stubGlobal("fetch", fetchSpy);
+
+  const seats = ["seat-1", "seat-2", "seat-3", "seat-4"].map((id, index) => ({
+    id,
+    color: "gray",
+    spaceId: "team",
+    threadId: `thread-${id}`,
+    name: `组织席位 ${index + 1}`,
+    description: "AI 组织成员",
+    instructions: "",
+    updatedAt: "2026-12-25T00:00:00Z",
+    createdAt: "2026-12-14T00:00:00Z",
+  })) as Bot[];
+
+  for (const seat of seats) {
+    const orgCard = {
+      mode: "organization" as const,
+      spaceId: "team",
+      botId: seat.id,
+      name: seat.name,
+      leader: seat.id === "seat-1",
+      assignmentId: null,
+    } as Card;
+    await act(async () =>
+      root.render(
+        <QueryUserProvider value="u">
+          <MemoryRouter>
+            <SpaceRpcProvider spaceId="team">
+              <DeskContext.Provider
+                value={{
+                  card: orgCard,
+                  spaceId: "team",
+                  uid: "u",
+                  open: vi.fn(),
+                  rpc: { computer: { status: computerStatusCalls } } as never,
+                }}
+              >
+                <WorkbenchDetails
+                  bot={seat}
+                  read={{
+                    botId: seat.id,
+                    threadId: seat.threadId,
+                    spaceId: "team",
+                    status: "ready",
+                  }}
+                  snapshot={{ ...snapshot, botId: seat.id, threadId: seat.threadId }}
+                  peers={seats}
+                  openPeer={vi.fn()}
+                  computerRpc={{ status: computerStatusCalls as never }}
+                />
+              </DeskContext.Provider>
+            </SpaceRpcProvider>
+          </MemoryRouter>
+        </QueryUserProvider>,
+      ),
+    );
+    await act(flush);
+    expect(host.querySelector('aside [data-testid="workbench-computer-card"]')).toBeNull();
+  }
+  expect(computerStatusCalls).not.toHaveBeenCalled();
+
+  // InlineComputerCard also refuses to fire computer.status for non-private spaceKind
+  await act(async () =>
+    root.render(
+      <QueryUserProvider value="u">
+        <InlineComputerCard
+          blocks={[{ kind: "steps", steps: [{ label: "browser_navigate", count: 1 }] }]}
+          uid="u"
+          spaceId="team"
+          botId="seat-1"
+          spaceKind="ai-organization"
+          rpc={{ status: computerStatusCalls as never }}
+        />
+      </QueryUserProvider>,
+    ),
+  );
+  await act(flush);
+  expect(host.querySelector('[data-testid="inline-computer-card"]')).toBeNull();
+  expect(computerStatusCalls).not.toHaveBeenCalled();
 });

@@ -708,3 +708,79 @@ it("checks Kahn layout, 390px overview, two-way reachability, duplicates and cyc
   const same: Graph = { ...g, nodes: g.nodes.map((n) => ({ ...n, spaceId: "same" })) };
   expect(validateGraph(same)).toContain("不同空间");
 });
+
+it("R1-A-03: explains missing contract requirement on cross-space edge and enables submit once filled", async () => {
+  const threeNodes = g.nodes.slice(0, 3);
+  await mount({
+    ...active,
+    flows: [{ ...first, graph: { nodes: threeNodes, edges: [] } }],
+  });
+  await ready("法务合规审查");
+  expect(host.querySelector('[data-testid="cross-org-boundary-banner"]')?.textContent).toContain(
+    "交接要求",
+  );
+  await click("从需求立项与拆分连线");
+  await click("研发方案与实现");
+  const submit = find("建立连线")!;
+  expect(submit.disabled).toBe(true);
+  const reasons = document.querySelector('[data-testid="edge-missing-reasons"]');
+  expect(reasons?.textContent).toContain("交接要求");
+  const contractInput = document.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="交接要求"]',
+  )!;
+  expect(contractInput.required).toBe(true);
+  expect(contractInput.placeholder).toContain("交接");
+  expect(text()).toContain("交接要求 *");
+  clean();
+
+  await input("交接要求", "交付脱敏需求说明并由研发负责人确认");
+  expect(document.querySelector('[data-testid="edge-missing-reasons"]')).toBeNull();
+  expect(find("建立连线")?.disabled).toBe(false);
+  await click("建立连线");
+  expect(text()).toContain("存草稿");
+});
+
+it("R1-A-03: renders explicit same-space boundary guidance and /w/org/ai-orgs link when all canvas nodes share one space", async () => {
+  const sameSpaceNodes = [
+    { ...g.nodes[0]!, nodeId: "n_seat_a", title: "统筹席位", spaceId: "spc_product_01" },
+    {
+      ...g.nodes[1]!,
+      nodeId: "n_seat_b",
+      title: "方案席位",
+      spaceId: "spc_product_01",
+      spaceName: "产品规划中心",
+    },
+  ];
+  await mount({
+    ...active,
+    flows: [{ ...first, graph: { nodes: sameSpaceNodes, edges: [] } }],
+  });
+  await ready("方案席位");
+  expect(host.querySelector('[data-testid="cross-org-boundary-banner"]')?.textContent).toContain(
+    "同一空间",
+  );
+  await click("添加连线");
+  const sourceSelect = document.querySelector<HTMLElement>('[aria-label="来源节点"]')!;
+  await act(async () => {
+    sourceSelect.click();
+    await flush();
+  });
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) =>
+    el.textContent?.includes("统筹席位"),
+  );
+  expect(option).toBeDefined();
+  await act(async () => {
+    option!.click();
+    await flush();
+  });
+  const guidance = document.querySelector('[data-testid="cross-org-same-space-guidance"]');
+  expect(guidance?.textContent).toContain("同空间多席位不可在跨组织画布直接连线");
+  const aiOrgLink = document.querySelector<HTMLAnchorElement>(
+    '[data-testid="cross-org-goto-ai-orgs"]',
+  );
+  expect(aiOrgLink?.getAttribute("href")).toBe("/w/org/ai-orgs");
+  expect(document.querySelector('[data-testid="edge-missing-reasons"]')?.textContent).toContain(
+    "同一空间",
+  );
+  expect(find("建立连线")?.disabled).toBe(true);
+});

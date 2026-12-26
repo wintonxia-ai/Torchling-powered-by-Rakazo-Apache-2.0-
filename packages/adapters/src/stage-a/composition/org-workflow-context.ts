@@ -11,6 +11,8 @@ type Member = { bot: string; name: string; leader: boolean };
 type Workflow = { organization: string; version: number; nodes: Nodes; members: Member[] };
 const discipline =
   "讨论分工与交接时必须严格按以上实际步骤与席位流转，严禁自交本席或虚构未在流中的席位名称。";
+const collabDiscipline =
+  "跨席协作或按步交接时请调用 message_bot 并传入目标席位的 bot_id，严禁在正文中伪造转交结果。";
 const size = (value: string) => Array.from(value).length;
 const safe = (value: string) =>
   cleanModelText(
@@ -19,14 +21,23 @@ const safe = (value: string) =>
       .replaceAll("【你所在席位】", "")
       .replace(/[【】|｜]/gu, " "),
   );
+const safeBotId = (value: string) => value.replace(/[\r\n【】|｜（）()]/gu, "").trim();
 
-export function renderOrgWorkflowContext(flow: Workflow, botId: string) {
+export function renderOrgWorkflowContext(
+  flow: Workflow,
+  botId: string,
+  options?: { includeBotIds?: boolean },
+) {
   const { nodes, version, members } = flow;
   const org = safe(flow.organization);
   if (!org || !nodes.length || !members.some((m) => m.bot === botId)) return null;
+  const includeBotIds = options?.includeBotIds === true;
+  const maxLength = includeBotIds ? 1600 : 900;
   const header =
     "【" + clipField(org, 48) + "内部工作流 v" + version + " · 共" + nodes.length + "步】";
-  const budget = Math.floor((900 - size(header) - size(discipline) - 1) / nodes.length) - 1;
+  const footer = includeBotIds ? [discipline, collabDiscipline] : [discipline];
+  const footerSize = footer.reduce((acc, line) => acc + size(line) + 1, 0);
+  const budget = Math.floor((maxLength - size(header) - footerSize) / nodes.length) - 1;
   const lines = [header];
   // The four public seats are A→B→C→D→A. Custom flows need not follow this order.
   const publicFlow =
@@ -40,9 +51,11 @@ export function renderOrgWorkflowContext(flow: Workflow, botId: string) {
     const fields = [node.name, member.name, node.entry, node.duty, node.handoff].map(safe);
     if (!fields[1]) return null;
     const prefix = i + 1 + ". " + (publicFlow ? "ABCDA"[i] + "席 " : "");
+    const botTag =
+      includeBotIds && safeBotId(member.bot) ? "（bot_id: " + safeBotId(member.bot) + "）" : "";
     const mark =
       (member.leader ? "（负责人）" : "") + (member.bot === botId ? "【你所在席位】" : "");
-    const remaining = budget - size(prefix + mark + "｜｜输入：；职责：；交接：");
+    const remaining = budget - size(prefix + botTag + mark + "｜｜输入：；职责：；交接：");
     // Share unused space with long handoffs, keeping every step and its assignee.
     const limits = [0, 0, 0, 0, 0];
     let left = remaining;
@@ -61,6 +74,7 @@ export function renderOrgWorkflowContext(flow: Workflow, botId: string) {
         step +
         "｜" +
         seat +
+        botTag +
         mark +
         "｜输入：" +
         entry +
@@ -70,8 +84,8 @@ export function renderOrgWorkflowContext(flow: Workflow, botId: string) {
         handoff,
     );
   }
-  const text = [...lines, discipline].join("\n");
-  return size(text) <= 900 && isPublicModelText(text) ? text : null;
+  const text = [...lines, ...footer].join("\n");
+  return size(text) <= maxLength && isPublicModelText(text) ? text : null;
 }
 
 export async function loadOrgWorkflowContext(db: Pick<PoolClient, "query">, s: Scope) {
@@ -110,6 +124,7 @@ export async function loadOrgWorkflowContext(db: Pick<PoolClient, "query">, s: S
     renderOrgWorkflowContext(
       { organization: first.organization, version: first.version, nodes, members: rows },
       s.botId,
+      { includeBotIds: s.channel === "native" },
     )
   );
 }

@@ -242,12 +242,17 @@ describe("Stage-A project assistant WeDrive read-only tools and XML anti-leak gu
     });
 
     expect(sent).toHaveLength(1);
-    expect(sent[0]?.tools.map((t) => t.name)).toEqual(["space_list", "space_read"]);
+    expect(sent[0]?.tools.map((t) => t.name)).toEqual([
+      "space_list",
+      "space_read",
+      "attachment_read",
+    ]);
     expect(sent[0]?.tools).toStrictEqual(readOnlySpaceTools);
     expect(sent[0]?.instructions).toContain("space_list / space_read");
     expect(verified.mock.calls[0]?.[1].tools.map((t) => t.name)).toEqual([
       "space_list",
       "space_read",
+      "attachment_read",
     ]);
   });
 

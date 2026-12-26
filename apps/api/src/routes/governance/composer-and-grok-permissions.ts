@@ -330,7 +330,10 @@ export function mountComposer(
           await authorizeThread();
           const secretStore = deps.secretStore;
           if (!secretStore) throw new ComposerFailure(503, "企业模型服务未配置");
-          const topic = await composerTopic(prisma, org, scope.spaceId, userId, conversation);
+          const topic =
+            meta.kind === "ai-organization" || meta.kind === "project"
+              ? { generation: "0", start_seq: 0 }
+              : await composerTopic(prisma, org, scope.spaceId, userId, conversation);
           const source = await prisma.message.findFirst({
             where: {
               threadId: conversation,
@@ -438,7 +441,15 @@ export function mountComposer(
             pool,
             prisma,
             deps,
-            { home: session.actor.spaceId, org, sid, scope, channel, conversation },
+            {
+              home: session.actor.spaceId,
+              org,
+              sid,
+              scope,
+              channel,
+              conversation,
+              kind: meta.kind,
+            },
             command,
             action === "compact",
             infer,

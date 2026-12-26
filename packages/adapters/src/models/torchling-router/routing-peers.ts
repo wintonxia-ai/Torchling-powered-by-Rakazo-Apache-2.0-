@@ -20,3 +20,22 @@ export async function privateRoutingPeers(
       AND NOT EXISTS(SELECT 1 FROM public.space_members o WHERE o."spaceId"=s.id AND o."userId"<>h.uid)
     ORDER BY b.name,b.id FOR SHARE OF m,u,s,b,c,t`;
 }
+
+export async function aiOrgRoutingPeers(
+  db: Pick<PrismaClient, "$queryRaw">,
+  org: string,
+  scope: { userId: string; spaceId: string; botId: string },
+) {
+  return db.$queryRaw<{ id: string; name: string; main: boolean; self: boolean }[]>`
+    SELECT b.id,b.name,b.id=o.leader AS main,b.id=${scope.botId} AS self
+    FROM torchling_governance.ai_organizations o
+    JOIN torchling_governance.ai_org_members am ON am.ai_org=o.id
+    JOIN public.member m ON m."organizationId"=o.org AND m."userId"=o.owner_id AND m.role IN ('owner','admin','member')
+    JOIN public."user" u ON u.id=o.owner_id AND u."deactivatedAt" IS NULL
+    JOIN public.spaces s ON s.id=o.space_id AND s."organizationId"=o.org AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
+    JOIN public.bots b ON b.id=am.bot AND b."spaceId"=s.id AND b."userId"=o.owner_id AND b."archivedAt" IS NULL
+    JOIN public.threads t ON t."botId"=b.id AND t."spaceId"=s.id AND t."userId"=o.owner_id AND t."groupId" IS NULL AND t."externalConversationId" IS NULL
+    WHERE o.org=${org} AND o.owner_id=${scope.userId} AND o.space_id=${scope.spaceId} AND o.archived_at IS NULL
+      AND torchling_governance.bot_access_workspace(o.org,o.owner_id,b.id,o.space_id) IS NOT NULL
+    ORDER BY (b.id=o.leader) DESC,b.name,b.id FOR SHARE OF o,am,m,u,s,b,t`;
+}
