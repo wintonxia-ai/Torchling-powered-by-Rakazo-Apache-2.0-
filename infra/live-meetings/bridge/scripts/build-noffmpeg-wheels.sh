@@ -250,6 +250,8 @@ import sys
 import sysconfig
 
 ban = re.compile(sys.argv[1].encode("ascii"), re.I)
+# Only tool output contains formatted hex addresses such as 0x26480.
+output_ban = re.compile(ban.pattern.replace(b"x264|x265", rb"(?<!\b0)x26[45]"), re.I)
 root = Path(sysconfig.get_path("platlib"))
 wheels = sorted(Path("wheelhouse").glob("*.whl"))
 if len(wheels) != 2:
@@ -285,7 +287,9 @@ for wheel in wheels:
                 raise SystemExit("forbidden native marker in " + name)
             for command in (["readelf", "-d", "--wide"], ["readelf", "-Ws"], ["ldd"]):
                 result = subprocess.check_output([*command, path], stderr=subprocess.STDOUT)
-                if not result or b"not found" in result.lower() or ban.search(result):
+                if match := output_ban.search(result):
+                    raise SystemExit(f"forbidden marker {match.group()!r} in {command} output for {name}")
+                if not result or (command[0] == "ldd" and b"not found" in result.lower()):
                     raise SystemExit(f"invalid {command} output for {name}")
                 if "-Ws" not in command:
                     print(" ".join(command), result.decode(), sep="\n")
