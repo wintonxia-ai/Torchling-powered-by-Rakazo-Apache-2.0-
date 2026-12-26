@@ -25,7 +25,7 @@ Explore the [official website](https://www.torchling.com), launch the [web works
 | Pillar | What Torchling Provides |
 | --- | --- |
 | **Unified Organization** | Human colleagues and AI teammates collaborate inside four isolated workspace tiers (Private, Project, Public Service, and AI Evolution Organization) with shared tasks, workflows, native mail, calendar, and real-time collaborative documents. |
-| **Organizational Capability** | Structured four-dimensional online governance (**D1** AI-native enterprise norms, **D2** role charters, **D3** bot profiles, **D4** three-tier skills), local vector retrieval (`bge-small-zh-v1.5`), MCP integrations, and encrypted credential vaults. |
+| **Organizational Capability** | Structured four-dimensional online governance (**D1** AI-native enterprise norms, **D2** role charters, **D3** bot profiles, **D4** four-lane skills: Official / Enterprise / Custom / Bot-Trained), local vector retrieval (`bge-small-zh-v1.5`), MCP integrations, and encrypted credential vaults. |
 | **Continuous Evolution** | Teach-by-demonstration skills, immutable execution receipts, red/blue evolution governance (Evolution Officer + independent Evolution Evaluator), and user-sovereign lifecycle controls. |
 | **Open Execution** | Dual execution runtime combining container-isolated **Managed Cloud Computers** (with idle hibernation) and **Local Computer Runtime (CLI)**, plus secure external host integration via Ed25519-signed APIs. |
 
@@ -34,7 +34,7 @@ Explore the [official website](https://www.torchling.com), launch the [web works
 ## Key Capabilities
 
 - **Four-Tier Workspace Isolation & RBAC** — Private, Project, Public Service, and AI Evolution spaces enforced by fine-grained RBAC and PostgreSQL `FORCE RLS` row-level security.
-- **Four-Dimensional Online Governance (D1–D4)** — Every enterprise starts with a clean default norm refined conversationally via the built-in Enterprise Norm Designer with version rollback, paired with structured role charters, bot profiles, and built-in / enterprise / personal skills.
+- **Four-Dimensional Online Governance (D1–D4)** — Every enterprise starts with a clean default norm refined conversationally via the Enterprise Norm Designer with version rollback, paired with structured role charters, bot profiles, and four-lane skill management (Official / Enterprise / Custom / Bot-Trained) under a 5-slot active cap.
 - **Dual-Track Real-Time Collaborative Office** — Native `.torchdoc` collaborative editing (TipTap + Yjs with offline-resilient reconnect merge) alongside isolated-origin stock ONLYOFFICE Docs Community Edition 10.0.0 for `.docx`, `.xlsx`, and `.pptx`, plus 7-format lightweight preview (`.dxf` CAD, `.obj`/`.glb` 3D models, `.eml`, PDF, spreadsheets, and documents).
 - **Managed Cloud Computers, Local Runtime & Encrypted Vault** — Isolated Docker cloud computers with automatic idle hibernation, local machine binding via the Torchling CLI (supporting Codex, MiMo, DSH, and Cursor), and an encrypted vault for blind credential filling, TOTP codes, and human-in-the-loop takeover.
 - **Unified Enterprise Model Pool & Cost Control** — Connect mainstream cloud models centrally under a monthly RMB budget hard cap with per-member usage accounting, while keeping vector search and voice STT/TTS strictly local with zero outbound knowledge leakage.
@@ -59,9 +59,9 @@ Configure every AI teammate's workspace boundary, role charter, persona, skills,
 </td>
 <td width="50%" valign="top">
 
-### Governance & Built-in Skill Center
+### Four-Lane Skill Center (Official / Enterprise / Custom / Bot-Trained)
 
-Ship out of the box with read-only organizational governance skills (creating AI organizations, drafting norms, defining six-section roles, structured decisions) alongside office workflows and custom skills.
+Organize general office/governance skills, engineering/design/QA/enterprise standards, personal custom `SKILL.md` skills, and teach-by-demonstration skills into four clear lanes under a 5-slot active model.
 
 <img src="./docs/public/screenshots/02-skills-governance.png" alt="Torchling governance and built-in skill center" width="100%">
 
@@ -156,11 +156,11 @@ For full single-host private deployment, row-level security isolation, local emb
 | Frequently Asked Questions | [docs/public/faq.md](./docs/public/faq.md) |
 | Open-Source License, Attribution & Privacy | [docs/public/attribution-and-privacy.md](./docs/public/attribution-and-privacy.md) |
 | TorchLink Bot Identity & Mail Platform | [docs/public/torchlink.md](./docs/public/torchlink.md) |
-| Built-in Capabilities Overview | [docs/public/capabilities-overview.md](./docs/public/capabilities-overview.md) |
-| Official Built-in Skills Library | [docs/public/skills-library.md](./docs/public/skills-library.md) |
+| Governance & Capabilities Overview | [docs/public/capabilities-overview.md](./docs/public/capabilities-overview.md) |
+| Four-Lane Skills Directory (Official / Enterprise / Custom / Bot-Trained) | [docs/public/skills-library.md](./docs/public/skills-library.md) |
 | Standard Position Templates | [docs/public/position-templates.md](./docs/public/position-templates.md) |
-| Default AI Organization Templates | [docs/public/org-templates.md](./docs/public/org-templates.md) |
-| Product Documentation Center | [www.torchling.com/docs/](https://www.torchling.com/docs/) |
+| AI Organization Templates | [docs/public/org-templates.md](./docs/public/org-templates.md) |
+| Unified Product Documentation (Torchling + TorchLink) | [www.torchling.com/docs/](https://www.torchling.com/docs/) |
 | 14-Chapter Interactive User Manual | [www.torchling.com/docs/manual.html](https://www.torchling.com/docs/manual.html) |
 
 ---
