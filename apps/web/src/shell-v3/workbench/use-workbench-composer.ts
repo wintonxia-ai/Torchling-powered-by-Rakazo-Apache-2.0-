@@ -38,10 +38,18 @@ export function useWorkbenchComposer(
     panel,
     setPanel,
   } = sessionState.state;
-  const { searchParams, setSearchParams, botsRef, firstBotDue, snapshot, rightPanel } =
-    sessionState.sync;
+  const {
+    searchParams,
+    setSearchParams,
+    botsRef,
+    firstBotDue,
+    snapshot,
+    rightPanel,
+    routeThreadId,
+  } = sessionState.sync;
   const { pages, inGroup, active, activeGroup, computerState, read, refreshThread } =
     conversation.state;
+  const activeThreadId = conversation.state.activeThreadId ?? active?.threadId;
   const {
     routeChat,
     activeBotId,
@@ -72,7 +80,7 @@ export function useWorkbenchComposer(
       activeSpace.personalMainBotId === active.id,
   );
   const topicStartSeq = useTopicBoundaryStartSeq({
-    enabled: personalPrimary,
+    enabled: personalPrimary && !routeThreadId,
     uid: userId,
     spaceId: active?.spaceId,
     botId: active?.id,
@@ -83,11 +91,11 @@ export function useWorkbenchComposer(
       personalPrimary &&
       snapshot &&
       !snapshot.groupId &&
-      snapshot.threadId === active?.threadId &&
+      snapshot.threadId === activeThreadId &&
       (!snapshot.botId || snapshot.botId === active?.id)
         ? applyTopicBoundaryToSnapshot(snapshot, topicStartSeq)
         : snapshot,
-    [active?.id, active?.threadId, personalPrimary, snapshot, topicStartSeq],
+    [active?.id, activeThreadId, personalPrimary, snapshot, topicStartSeq],
   );
   const view = useTranscriptView({
     snapshot: visibleSnapshot,
@@ -180,7 +188,7 @@ export function useWorkbenchComposer(
       inGroup ||
       !active ||
       !mailCanUseInSpace(mail, active.spaceId) ||
-      active.threadId !== ref.thread ||
+      activeThreadId !== ref.thread ||
       activeSnapshot?.threadId !== ref.thread ||
       composerRunning
     )
@@ -204,7 +212,7 @@ export function useWorkbenchComposer(
     return new Proxy(rpc, {
       get: (target, prop) => (prop === "threads" ? threads : Reflect.get(target, prop)),
     });
-  }, [rpc, mail, inGroup, active, activeSnapshot?.threadId, composerRunning]);
+  }, [rpc, mail, inGroup, active, activeSnapshot?.threadId, activeThreadId, composerRunning]);
   const composer = useComposerActions({
     explicit: desk?.card
       ? { uid: desk.uid, spaceId: desk.spaceId, botId: desk.card.botId }
@@ -213,6 +221,7 @@ export function useWorkbenchComposer(
     rpc: scopedRpc,
     pageSession: pages.session,
     activeId: active?.id,
+    threadId: routeThreadId,
     inGroup,
     groupId,
     activeBotId,

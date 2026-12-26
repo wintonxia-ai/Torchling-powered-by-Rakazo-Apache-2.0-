@@ -609,6 +609,7 @@ function SessionApp() {
                     {[
                       "/w",
                       "/w/workbench/:botId?",
+                      "/w/workbench/:botId/chats/:threadId",
                       "/w/workbench/g/:groupId",
                       "/w/workbench/supervision/:assignmentId",
                       "/w/live-meetings/:meetingId",
@@ -618,6 +619,7 @@ function SessionApp() {
                       "/governance/*",
                       "/app",
                       "/app/:botId",
+                      "/app/:botId/chats/:threadId",
                       "/app/g/:groupId",
                       "/app/project/:projectId",
                       "/app/public/:publicId",
@@ -667,6 +669,7 @@ function SessionApp() {
                     )}
                     <Route path="/app/g/:groupId" element={<ShellPage />} />
                     <Route path="/app/:botId" element={<ShellPage />} />
+                    <Route path="/app/:botId/chats/:threadId" element={<ShellPage />} />
                     <Route element={<CallLayout />}>
                       <Route path="/app/board" element={<BoardPage />} />
                     </Route>

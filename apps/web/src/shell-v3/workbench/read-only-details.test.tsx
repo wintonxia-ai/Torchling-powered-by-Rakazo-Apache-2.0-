@@ -1623,3 +1623,48 @@ it("keeps an admin AI organization Bot manage dialog read-only", async () => {
     writes.mock.calls.some(([, method]) => typeof method === "string" && method !== "GET"),
   ).toBe(false);
 });
+
+it("keeps the AI organization topic right rail authorized with Home thread identity", async () => {
+  const bot = {
+    id: "b",
+    color: "gray",
+    spaceId: "team",
+    threadId: "t",
+    name: "实例",
+    description: "受限名片",
+    instructions: "起草",
+    updatedAt: "2026-12-14T00:00:00Z",
+    createdAt: "2026-12-14T00:00:00Z",
+  } as Bot;
+  const topicSnapshot = {
+    ...snapshot,
+    threadId: "topic-1",
+    messages: [{ threadId: "topic-1", role: "user", blocks: [{ kind: "text", text: "专题内容" }] }],
+  } as unknown as ThreadSnapshot;
+  await act(async () =>
+    root.render(
+      <QueryUserProvider value="u">
+        <MemoryRouter>
+          <SpaceRpcProvider spaceId="team">
+            <DeskContext.Provider value={null}>
+              <WorkbenchDetails
+                bot={bot}
+                activeThreadId="topic-1"
+                read={{ botId: "b", threadId: "topic-1", spaceId: "team", status: "ready" }}
+                snapshot={topicSnapshot}
+                peers={[bot]}
+                openPeer={vi.fn()}
+              />
+            </DeskContext.Provider>
+          </SpaceRpcProvider>
+        </MemoryRouter>
+      </QueryUserProvider>,
+    ),
+  );
+  await act(async () => {
+    await flush();
+  });
+  const aside = host.querySelector("aside")!;
+  expect(aside.textContent).not.toContain("无权查看");
+  expect(aside.textContent).toContain("受限名片");
+});

@@ -6,7 +6,6 @@ import {
   ChevronRight,
   ExternalLink,
   Menu,
-  MessageSquarePlus,
   MessagesSquare,
   MoreHorizontal,
   Phone,
@@ -37,8 +36,6 @@ export function ChatHeader({
   onOpenNavigation,
   onTogglePanel,
   onCall,
-  onNewTopic,
-  newTopicPending = false,
   embeddedActions,
   desktopAction,
 }: {
@@ -59,9 +56,6 @@ export function ChatHeader({
   onOpenNavigation: () => void;
   onTogglePanel: () => void;
   onCall: (bot: Bot) => void;
-  /** Shown only for the private primary Bot to open a clean topic boundary without deleting audit history. */
-  onNewTopic?: () => void;
-  newTopicPending?: boolean;
 }) {
   const { t } = useLingui();
   const macChrome = windowChromeKind(desktopBridge()) === "darwin";
@@ -138,29 +132,6 @@ export function ChatHeader({
   }, [embedded, panelOpen, inGroup]);
   const secondaryActions = (
     <>
-      {embeddedBot && onNewTopic ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          data-testid="new-topic-trigger"
-          aria-label="新开干净会话"
-          title="新开干净会话"
-          disabled={newTopicPending}
-          className="app-no-drag h-8 min-w-8 shrink-0 px-1.5 text-muted-foreground hover:text-foreground sm:h-9 sm:px-2.5"
-          onClick={() => {
-            setMoreOpen(false);
-            onNewTopic();
-          }}
-        >
-          <MessageSquarePlus
-            aria-hidden
-            data-icon="inline-start"
-            strokeWidth={1.75}
-            className="size-4 shrink-0"
-          />
-          <span className="sr-only sm:not-sr-only">新开干净会话</span>
-        </Button>
-      ) : null}
       {embeddedBot && desktopAction}
       {embeddedActions}
       {(phoneCallsEnabled || Boolean(callUnavailableReason)) && !inGroup && active ? (

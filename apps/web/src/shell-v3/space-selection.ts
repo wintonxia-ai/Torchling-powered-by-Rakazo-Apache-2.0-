@@ -5,7 +5,7 @@ import { workingSpaces } from "./directory";
 
 type Selection = {
   module?: string;
-  conversation?: { space: string; bot?: string; assignment?: string };
+  conversation?: { space: string; bot?: string; assignment?: string; threadId?: string };
 };
 
 function read(key: string): Selection {
@@ -20,6 +20,7 @@ function read(key: string): Selection {
               space: chat.space,
               bot: chat.bot || undefined,
               assignment: typeof chat.assignment === "string" ? chat.assignment : undefined,
+              threadId: typeof chat.threadId === "string" ? chat.threadId : undefined,
             }
           : undefined,
     };
@@ -65,9 +66,18 @@ export function useSpaceSelection(
   const previous = memory.key === key ? memory.value : read(key);
   const spaces = data?.uid === uid ? workingSpaces(data) : [];
   const home = spaces.find((s) => s.kind === "private")?.id;
+  const appChat = useMatch("/app/:botId/chats/:threadId");
+  const workbenchChat = useMatch("/w/workbench/:botId/chats/:threadId");
   const app = useMatch("/app/:botId")?.params.botId;
   const workbench = useMatch("/w/workbench/:botId")?.params.botId;
-  const bot = workbench ?? app ?? params.get("privateBot") ?? undefined;
+  const bot =
+    workbenchChat?.params.botId ??
+    appChat?.params.botId ??
+    workbench ??
+    app ??
+    params.get("privateBot") ??
+    undefined;
+  const threadId = workbenchChat?.params.threadId ?? appChat?.params.threadId;
   const assignment = useMatch("/w/workbench/supervision/:assignmentId")?.params.assignmentId;
   const chat = previous.conversation;
   const account = isAccountCapability(route) || route.startsWith("settings/");
@@ -107,10 +117,10 @@ export function useSpaceSelection(
       ) &&
       !data.publicBots.some((b) => b.id === bot) &&
       !params.has("privateBot") &&
-      (workbench || app || pathname === "/w/workbench") &&
+      (workbenchChat || appChat || workbench || app || pathname === "/w/workbench") &&
       eligible(active.id, bot)
     )
-      next.conversation = { space: active.id, bot };
+      next.conversation = { space: active.id, bot, threadId };
     if (!resume && lostResume) setLostResume(undefined);
     if (next.conversation?.assignment && revoked.includes(next.conversation.assignment)) {
       next.conversation = undefined;

@@ -42,6 +42,8 @@ type Rpc = {
     send: ReturnType<typeof vi.fn>;
     sendWithRoutines: ReturnType<typeof vi.fn>;
     retry: ReturnType<typeof vi.fn>;
+    stop: ReturnType<typeof vi.fn>;
+    answer: ReturnType<typeof vi.fn>;
   };
 };
 
@@ -133,7 +135,14 @@ beforeEach(() => {
     },
     routines: { testRun: vi.fn() },
     artifacts: { create: vi.fn() },
-    threads: { get: vi.fn(), send: vi.fn(), sendWithRoutines: vi.fn(), retry: vi.fn() },
+    threads: {
+      get: vi.fn(),
+      send: vi.fn(),
+      sendWithRoutines: vi.fn(),
+      retry: vi.fn(),
+      stop: vi.fn(),
+      answer: vi.fn(),
+    },
   };
   root = createQueryRoot(document.createElement("div"));
   act(() => root.render(<Harness />));
@@ -726,7 +735,8 @@ function failedReply(runId: string): ThreadSnapshot {
       error: "terminated",
       retryable: true,
     },
-  } as ThreadSnapshot;
+    messages: [],
+  } as unknown as ThreadSnapshot;
 }
 
 function pendingRetry() {
@@ -946,4 +956,38 @@ it("keeps a seen direct failure retryable through consent and coalesces receipt 
   pending.resolve({ runId: "next" });
   await flush();
   expect(latest.transcriptProps.retryReceipt).toBeUndefined();
+});
+
+it("sends stop and answer with the viewed topic threadId after leaving Home", async () => {
+  rpc.threads.stop.mockResolvedValue({});
+  rpc.threads.answer.mockResolvedValue({});
+  refreshThread = async () =>
+    ({ threadId: "topic-1", botId: "bot-1", messages: [] }) as unknown as ThreadSnapshot;
+  activeSnapshot = {
+    botId: "bot-1",
+    threadId: "home-1",
+    messages: [],
+  } as unknown as ThreadSnapshot;
+  act(() => root.render(<Harness />));
+  await flush();
+  activeSnapshot = {
+    botId: "bot-1",
+    threadId: "topic-1",
+    messages: [],
+  } as unknown as ThreadSnapshot;
+  act(() => root.render(<Harness extras={{ threadId: "topic-1" }} />));
+  await flush();
+  await act(async () => {
+    await latest.stopRun();
+  });
+  expect(rpc.threads.stop).toHaveBeenCalledWith({ botId: "bot-1", threadId: "topic-1" });
+  await act(async () => {
+    await latest.answerMessage(
+      { id: "ask-1", runId: "run-1", threadId: "topic-1" } as ThreadMessage,
+      "继续",
+    );
+  });
+  expect(rpc.threads.answer).toHaveBeenCalledWith(
+    expect.objectContaining({ botId: "bot-1", threadId: "topic-1", messageId: "ask-1" }),
+  );
 });

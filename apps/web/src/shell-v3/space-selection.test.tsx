@@ -121,3 +121,56 @@ it("keeps explicit module and conversation choices independent across remounts, 
     vi.unstubAllGlobals();
   }
 });
+
+it("writes, clears, and resumes a topic threadId from real workbench chat routes", async () => {
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const directory: Directory = {
+    uid: "alice",
+    admin: false,
+    bots: [{ id: "bot-1", name: "助手", isMain: true }],
+    spaces: [{ id: "private", kind: "private", name: "家" }],
+    publicBots: [],
+    people: [],
+  };
+  function Probe({ data }: { data: Directory }) {
+    const { pathname, search } = useLocation();
+    const params = new URLSearchParams(search);
+    const state = useSpaceSelection(
+      data.uid,
+      data,
+      workspaceRoute(pathname, params),
+      pathname,
+      params,
+      [],
+    );
+    return <output>{JSON.stringify(state)}</output>;
+  }
+  async function visit(path: string) {
+    await act(async () =>
+      root.render(
+        <MemoryRouter key={path} initialEntries={[path]}>
+          <Probe data={directory} />
+        </MemoryRouter>,
+      ),
+    );
+    return JSON.parse(sessionStorage.getItem("torchling:workspace-selection:alice") ?? "null");
+  }
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    expect((await visit("/app/bot-1/chats/topic-1")).conversation).toMatchObject({
+      bot: "bot-1",
+      threadId: "topic-1",
+    });
+    expect((await visit("/app/bot-1")).conversation?.threadId).toBeUndefined();
+    await visit("/app/bot-1/chats/topic-1");
+    const resumed = await visit("/w/workbench");
+    expect(resumed.conversation).toMatchObject({ bot: "bot-1", threadId: "topic-1" });
+    expect(JSON.parse(el.textContent ?? "{}").rememberedBot).toBe("bot-1");
+  } finally {
+    await act(async () => root.unmount());
+    for (const uid of ["alice", "bob"])
+      sessionStorage.removeItem(`torchling:workspace-selection:${uid}`);
+    vi.unstubAllGlobals();
+  }
+});

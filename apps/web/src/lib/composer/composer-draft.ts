@@ -346,9 +346,19 @@ export function writeComposerDraft(
   }
 }
 
-/** The composer key for a chat: one bot's chat or a group's. */
-export function composerDraftKey(target: { botId: string } | { groupId: string }): string {
-  return "botId" in target ? `bot:${target.botId}` : `group:${target.groupId}`;
+/** The composer key for a chat: one bot's chat or a group's. Home keeps `bot:${botId}`. */
+export function composerDraftKey(
+  target: { botId: string; threadId?: string } | { groupId: string },
+): string {
+  if ("groupId" in target) return `group:${target.groupId}`;
+  return target.threadId ? `bot:${target.botId}:thread:${target.threadId}` : `bot:${target.botId}`;
+}
+
+export function botIdFromComposerDraftKey(draftKey: string): string | undefined {
+  if (!draftKey.startsWith("bot:")) return undefined;
+  const rest = draftKey.slice(4);
+  const cut = rest.indexOf(":thread:");
+  return cut === -1 ? rest : rest.slice(0, cut);
 }
 
 const composerOffers = createKeyedListeners<string>();

@@ -108,7 +108,13 @@ export function workspaceRoute(pathname: string, params: URLSearchParams) {
   if (retired === "/w/space/all") return "space/all";
   if (/^\/(?:w|torchling)\/drive(?:\/|$)/i.test(pathname)) return "space/drive";
   if (/^\/(?:w|torchling)\/docs(?:\/|$)/i.test(pathname)) return "space/docs";
-  const [, base, leaf, part, id] = pathname.replace(/\/+$/, "").split("/");
+  const parts = pathname.replace(/\/+$/, "").split("/");
+  const [, base, leaf, part, id] = parts;
+  if (
+    (base === "app" && part === "chats" && id) ||
+    (base === "w" && leaf === "workbench" && parts[4] === "chats" && parts[5])
+  )
+    return "workbench";
   if (base === "w" && leaf === "live-meetings" && part && !id) return "live-meetings/" + part;
   if (base === "w" && leaf === "schedule" && !part) return "calendar";
   if (base === "w" && leaf === "settings") return `settings/${part ?? "general"}`;

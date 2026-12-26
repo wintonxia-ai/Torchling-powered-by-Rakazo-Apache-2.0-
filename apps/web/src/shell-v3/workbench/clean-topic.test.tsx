@@ -6,19 +6,14 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  readComposerDraft,
-  readComposerRetryNonce,
-  writeComposerDraft,
-  writeComposerRetryNonce,
-} from "../../lib/composer/composer-draft";
+import { readComposerDraft } from "../../lib/composer/composer-draft";
 import { queryClient as appQueryClient } from "../../lib/query/query";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
 import { WorkbenchChatArea } from "./chat-area";
 import {
   applyTopicBoundaryToSnapshot,
   readStoredTopicBoundary,
-  TOPIC_RESET_EVENT,
+  writeStoredTopicBoundary,
 } from "./clean-topic";
 import { PrivateTopics } from "./insight-panels";
 import type { WorkbenchController } from "./use-workbench-controller";
@@ -59,7 +54,9 @@ vi.mock("../../pages/shell/chat/transcript", () => ({
   },
 }));
 vi.mock("../../pages/shell/chat/CompanyPrivateChat", () => ({ CompanyPrivateChat: () => null }));
-vi.mock("../../pages/shell/composer/chat-composer-area", () => ({ ChatComposerArea: () => null }));
+vi.mock("../../pages/shell/composer/chat-composer-area", () => ({
+  ChatComposerArea: () => <div data-testid="mock-composer" />,
+}));
 vi.mock("../../components/billing/SubscriptionGate", () => ({
   useBilling: () => ({ status: null }),
 }));
@@ -158,13 +155,35 @@ describe("private primary Bot clean topic flow", () => {
       },
       read: {},
       computerControls: {},
-      rpc: { threads: { stop } },
+      rpc: {
+        threads: {
+          stop,
+          list: vi.fn(async () => ({ items: [] })),
+          create: vi.fn(async () => ({
+            id: "topic-2",
+            isHome: false,
+            title: null,
+            archivedAt: null,
+            status: "idle",
+            unread: false,
+          })),
+        },
+      },
+      navigate: vi.fn(),
+      queries: {
+        threads: {
+          get: {
+            queryKey: ({ input }: { input: unknown }) => ["threads", "get", input],
+          },
+        },
+        voice: { status: { key: () => ["voice"] } },
+      },
       ...overrides,
     } as unknown as WorkbenchController;
     return { controller, refreshActiveThread, clearOpenThread, clearReply, setSendError, stop };
   }
 
-  it("shows 新开干净会话 button only for the private primary Bot and hides it for non-primary Bots", async () => {
+  it("hides the old clean-topic header button and shows the multi-thread bar for writable 1v1 bots", async () => {
     const { controller } = makeController();
     await act(async () => {
       root.render(
@@ -175,87 +194,29 @@ describe("private primary Bot clean topic flow", () => {
         </QueryClientProvider>,
       );
     });
-    expect(host.querySelector('[data-testid="new-topic-trigger"]')).toBeTruthy();
+    expect(host.querySelector('[data-testid="new-topic-trigger"]')).toBeNull();
+    expect(host.textContent).not.toContain("新开干净会话");
+    expect(host.querySelector('[data-testid="thread-tab-bar"]')).toBeTruthy();
+    expect(host.querySelector('[data-testid="thread-tab-create"]')).toBeTruthy();
 
-    // Non-primary private Bot (personalMainBotId !== active.id) MUST hide the button.
-    const secondary = makeController({
-      active: {
-        id: "helper-bot",
-        spaceId: "home",
-        name: "辅助助手",
-        threadId: "thread-2",
-        color: BOT_COLORS[1],
-      } as WorkbenchController["active"],
-      activeSnapshot: {
-        threadId: "thread-2",
-        botId: "helper-bot",
-        messages: [],
-        olderCursor: null,
-        cursor: 0,
-        run: null,
-      } as WorkbenchController["activeSnapshot"],
-    }).controller;
+    const grouped = makeController({ inGroup: true, groupId: "g1" }).controller;
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
           <MemoryRouter>
-            <WorkbenchChatArea {...secondary} embedded />
+            <WorkbenchChatArea {...grouped} embedded />
           </MemoryRouter>
         </QueryClientProvider>,
       );
     });
-    expect(host.querySelector('[data-testid="new-topic-trigger"]')).toBeNull();
+    expect(host.querySelector('[data-testid="thread-tab-bar"]')).toBeNull();
   });
 
-  it("stops an active run before calling new-topic and smoothly refreshes without location.reload", async () => {
-    const calls: string[] = [];
+  it("creates a physical topic thread from the tab bar without location.reload", async () => {
     const reloadSpy = vi.fn();
     vi.stubGlobal("location", { ...window.location, reload: reloadSpy });
-
-    writeComposerDraft("bot:main-bot", "未发送草稿");
-    writeComposerRetryNonce("bot:main-bot", "nonce-1");
-
-    const { controller, refreshActiveThread, clearOpenThread, clearReply, setSendError, stop } =
-      makeController({
-        composerRunning: true,
-        activeSnapshot: {
-          threadId: "thread-1",
-          botId: "main-bot",
-          messages: [{ id: "m1", threadId: "thread-1", seq: 1, role: "user", blocks: [] }],
-          olderCursor: null,
-          cursor: 1,
-          run: { id: "run-1", status: "running" },
-        } as unknown as WorkbenchController["activeSnapshot"],
-      });
-    stop.mockImplementation(async () => {
-      calls.push("stop");
-      return { ok: true };
-    });
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL | Request) => {
-        const url =
-          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-        if (url.includes("/insights/context")) {
-          calls.push("boundary");
-          return Response.json({
-            uid: "u1",
-            botId: "main-bot",
-            spaceId: "home",
-            data: { boundary: { generation: 2, startSeq: 1, nextMessageSeq: 7 } },
-          });
-        }
-        if (url.includes("/threads/thread-1/new-topic")) {
-          calls.push("new-topic");
-          return Response.json({ generation: 3, startSeq: 7 });
-        }
-        throw new Error(`Unexpected fetch: ${url}`);
-      }),
-    );
-
-    const invalidateSpy = vi.spyOn(appQueryClient, "invalidateQueries");
-
+    const navigate = vi.fn();
+    const { controller } = makeController({ navigate });
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
@@ -265,34 +226,21 @@ describe("private primary Bot clean topic flow", () => {
         </QueryClientProvider>,
       );
     });
-
-    const btn = host.querySelector<HTMLButtonElement>('[data-testid="new-topic-trigger"]')!;
+    const btn = host.querySelector<HTMLButtonElement>('[data-testid="thread-tab-create"]')!;
     await act(async () => {
       btn.click();
-      btn.click(); // double-click must be ignored by idempotency lock
       await flush();
     });
-
-    expect(calls).toEqual(["stop", "boundary", "new-topic"]);
-    expect(stop).toHaveBeenCalledExactlyOnceWith({ botId: "main-bot" });
+    expect(controller.rpc.threads.create).toHaveBeenCalledWith({ botId: "main-bot" });
+    expect(navigate).toHaveBeenCalledWith("/app/main-bot/chats/topic-2");
     expect(reloadSpy).not.toHaveBeenCalled();
     expect(readComposerDraft("bot:main-bot")).toBe("");
-    expect(readComposerRetryNonce("bot:main-bot")).toBeNull();
-    expect(clearReply).toHaveBeenCalled();
-    expect(setSendError).toHaveBeenCalledWith(null);
-    expect(clearOpenThread).toHaveBeenCalled();
-    expect(refreshActiveThread).toHaveBeenCalled();
-    expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: ["torchling", "insights", "u1", "main-bot"],
-    });
   });
 
-  it("rescues a 409 response by stopping the run, reloading boundary, and retrying new-topic once", async () => {
-    const calls: string[] = [];
-    let boundaryReads = 0;
-    let topicPosts = 0;
-
-    const { controller, refreshActiveThread, stop } = makeController({
+  it("upgrades the error recovery bar to create a physical topic thread", async () => {
+    const navigate = vi.fn();
+    const { controller } = makeController({
+      navigate,
       composer: {
         transcriptProps: {},
         sendMessage: vi.fn(),
@@ -303,41 +251,6 @@ describe("private primary Bot clean topic flow", () => {
         displayedRunError: null,
       } as unknown as WorkbenchController["composer"],
     });
-    stop.mockImplementation(async () => {
-      calls.push("stop");
-      return { ok: true };
-    });
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL | Request) => {
-        const url =
-          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-        if (url.includes("/insights/context")) {
-          boundaryReads += 1;
-          calls.push(`boundary:${boundaryReads}`);
-          return Response.json({
-            uid: "u1",
-            botId: "main-bot",
-            spaceId: "home",
-            data: {
-              boundary:
-                boundaryReads === 1
-                  ? { generation: 1, startSeq: 0, nextMessageSeq: 4 }
-                  : { generation: 1, startSeq: 0, nextMessageSeq: 5 },
-            },
-          });
-        }
-        if (url.includes("/threads/thread-1/new-topic")) {
-          topicPosts += 1;
-          calls.push(`new-topic:${topicPosts}`);
-          if (topicPosts === 1) return Response.json({ error: "busy" }, { status: 409 });
-          return Response.json({ generation: 2, startSeq: 5 });
-        }
-        throw new Error(`Unexpected fetch: ${url}`);
-      }),
-    );
-
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
@@ -347,94 +260,47 @@ describe("private primary Bot clean topic flow", () => {
         </QueryClientProvider>,
       );
     });
-
-    // Error recovery bar also surfaces a one-click clean-topic trigger.
     const recoveryBtn = host.querySelector<HTMLButtonElement>(
       '[data-testid="error-new-topic-trigger"]',
     )!;
     expect(recoveryBtn).toBeTruthy();
-
+    expect(recoveryBtn.textContent).toBe("新建专题会话");
     await act(async () => {
       recoveryBtn.click();
       await flush();
     });
-
-    expect(calls).toEqual(["boundary:1", "new-topic:1", "stop", "boundary:2", "new-topic:2"]);
-    expect(refreshActiveThread).toHaveBeenCalled();
+    expect(controller.rpc.threads.create).toHaveBeenCalledWith({ botId: "main-bot" });
+    expect(navigate).toHaveBeenCalledWith("/app/main-bot/chats/topic-2");
   });
 
-  it("smoothly switches topic in PrivateTopics without location.reload while preserving 回看旧话题", async () => {
-    const reloadSpy = vi.fn();
-    vi.stubGlobal("location", { ...window.location, reload: reloadSpy });
-
-    const resetEvents: CustomEvent[] = [];
-    const listener = (e: Event) => resetEvents.push(e as CustomEvent);
-    window.addEventListener(TOPIC_RESET_EVENT, listener);
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL | Request) => {
-        const url =
-          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-        if (url.includes("/threads/thread-1/new-topic")) {
-          return Response.json({ generation: 2, startSeq: 5 });
-        }
-        return Response.json({ ok: true });
-      }),
-    );
-
-    try {
-      await act(async () => {
-        root.render(
-          <QueryClientProvider client={client}>
-            <SpaceRpcProvider spaceId="home">
-              <PrivateTopics
-                focus={{ uid: "u1", bot: "main-bot", thread: "thread-1" }}
-                thread="thread-1"
-                name="私人主助手"
-                space="home"
-                boundary={{
-                  generation: 1,
-                  startSeq: 1,
-                  nextMessageSeq: 5,
-                  previous: [{ id: "old-1", prompt: "旧提问", answer: "旧回复" }],
-                }}
-              />
-            </SpaceRpcProvider>
-          </QueryClientProvider>,
-        );
-      });
-
-      // Preserves 回看旧话题 entry.
-      expect(host.textContent).toContain("回看旧话题");
-
-      const openBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-        (b) => b.textContent === "开新话题",
-      )!;
-      await act(async () => openBtn.click());
-
-      const confirmBtn = [
-        ...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
-      ].find((b) => b.textContent === "开新话题")!;
-      await act(async () => {
-        confirmBtn.click();
-        await flush();
-      });
-
-      expect(reloadSpy).not.toHaveBeenCalled();
-      expect(resetEvents).toHaveLength(1);
-      expect(resetEvents[0]?.detail).toMatchObject({
-        uid: "u1",
-        spaceId: "home",
-        botId: "main-bot",
-        threadId: "thread-1",
-      });
-    } finally {
-      window.removeEventListener(TOPIC_RESET_EVENT, listener);
-    }
+  it("keeps stored topic boundaries read-only in PrivateTopics without the old three buttons", async () => {
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <SpaceRpcProvider spaceId="home">
+            <PrivateTopics
+              focus={{ uid: "u1", bot: "main-bot", thread: "thread-1" }}
+              thread="thread-1"
+              name="私人主助手"
+              space="home"
+              boundary={{
+                generation: 1,
+                startSeq: 1,
+                nextMessageSeq: 5,
+                previous: [{ id: "old-1", prompt: "旧提问", answer: "旧回复" }],
+              }}
+            />
+          </SpaceRpcProvider>
+        </QueryClientProvider>,
+      );
+    });
+    expect(host.textContent).toContain("旧提问");
+    expect(host.textContent).not.toContain("开新话题");
+    expect(host.textContent).not.toContain("一键清空");
+    expect(host.textContent).not.toContain("回看旧话题");
   });
 
-  it("clears old thread history immediately on 新开干净会话 and stays clean across F5 reload", async () => {
+  it("keeps Home topic-boundary history hidden across F5 reload", async () => {
     const oldMessages = [
       { id: "m1", threadId: "thread-1", seq: 1, role: "user", blocks: [] },
       { id: "m2", threadId: "thread-1", seq: 6, role: "bot", blocks: [] },
@@ -468,7 +334,7 @@ describe("private primary Bot clean topic flow", () => {
       }),
     );
 
-    const { controller, refreshActiveThread } = makeController({
+    const { controller } = makeController({
       activeSnapshot: staleSnapshot,
       view: {
         transcriptProps: {
@@ -488,18 +354,20 @@ describe("private primary Bot clean topic flow", () => {
       );
     });
 
-    // Before clicking, old messages are rendered in the transcript.
-    expect(host.querySelector('[data-testid="mock-transcript"]')?.textContent).toContain(
-      "m1@1,m2@6",
-    );
-
-    const btn = host.querySelector<HTMLButtonElement>('[data-testid="new-topic-trigger"]')!;
-    await act(async () => {
-      btn.click();
-      await flush();
+    writeStoredTopicBoundary("u1", "home", "main-bot", "thread-1", {
+      generation: 3,
+      startSeq: 7,
     });
-
-    expect(refreshActiveThread).toHaveBeenCalled();
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <WorkbenchChatArea {...controller} embedded />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+    expect(host.querySelector('[data-testid="new-topic-trigger"]')).toBeNull();
     expect(readStoredTopicBoundary("u1", "home", "main-bot", "thread-1")).toEqual({
       generation: 3,
       startSeq: 7,
@@ -628,5 +496,86 @@ describe("private primary Bot clean topic flow", () => {
     expect(sliced?.messages.map((m) => m.id)).toEqual(["m10", "pending:n1", "progress:run-live"]);
     expect(sliced?.olderCursor).toBe(11);
     expect(sliced?.run?.id).toBe("run-live");
+  });
+
+  it("restores the composer immediately after unarchiving the viewed topic", async () => {
+    const archived = {
+      id: "topic-2",
+      isHome: false,
+      title: "旧专题",
+      archivedAt: "2026-12-01T00:00:00Z",
+      status: "idle",
+      unread: false,
+    };
+    const snapshot = {
+      threadId: "topic-2",
+      botId: "main-bot",
+      archivedAt: "2026-12-01T00:00:00Z",
+      messages: [{ id: "m1", threadId: "topic-2", seq: 1, role: "user", blocks: [] }],
+      olderCursor: null,
+      cursor: 1,
+      run: null,
+    };
+    const { controller, refreshActiveThread } = makeController({
+      routeThreadId: "topic-2",
+      activeThreadId: "topic-2",
+      activeSnapshot: snapshot as unknown as WorkbenchController["activeSnapshot"],
+      rpc: {
+        threads: {
+          stop: vi.fn(async () => ({ ok: true })),
+          list: vi.fn(async () => ({
+            items: [
+              {
+                id: "thread-1",
+                isHome: true,
+                title: null,
+                archivedAt: null,
+                status: "idle",
+                unread: false,
+              },
+              archived,
+            ],
+          })),
+          restore: vi.fn(async () => ({ ...archived, archivedAt: null })),
+        },
+      } as unknown as WorkbenchController["rpc"],
+    });
+    refreshActiveThread.mockImplementation(async () => {
+      snapshot.archivedAt = null as unknown as string;
+      controller.activeSnapshot = {
+        ...snapshot,
+        archivedAt: null,
+      } as unknown as WorkbenchController["activeSnapshot"];
+    });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <WorkbenchChatArea {...controller} embedded />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+    await act(async () => {
+      await flush();
+    });
+    expect(host.querySelector('[data-testid="thread-archived-banner"]')).toBeTruthy();
+    expect(host.querySelector('[data-testid="mock-composer"]')).toBeNull();
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="thread-archived-restore"]')!.click();
+      await flush();
+    });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <WorkbenchChatArea {...controller} embedded />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+    expect(refreshActiveThread).toHaveBeenCalled();
+    expect(host.querySelector('[data-testid="thread-archived-banner"]')).toBeNull();
+    expect(host.querySelector('[data-testid="mock-composer"]')).toBeTruthy();
   });
 });

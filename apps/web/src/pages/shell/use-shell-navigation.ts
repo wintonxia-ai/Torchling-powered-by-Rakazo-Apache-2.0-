@@ -97,11 +97,13 @@ export function useShellNavigation() {
 /** Where an alert opens: a team-chat conversation's own page, a group, or the bot's chat. */
 export function chatAlertRoute(
   alert: Pick<ChatAlert, "botId" | "groupId"> &
-    Partial<Pick<ChatAlert, "spaceId" | "externalConversationId">>,
+    Partial<Pick<ChatAlert, "spaceId" | "externalConversationId" | "threadId">>,
 ): string {
   if (alert.externalConversationId && alert.spaceId)
     return externalConversationAsksPath(alert.externalConversationId, alert.spaceId);
-  return alert.groupId ? `/app/g/${alert.groupId}` : `/app/${alert.botId}`;
+  if (alert.groupId) return `/app/g/${alert.groupId}`;
+  if (alert.threadId) return `/app/${alert.botId}/chats/${alert.threadId}`;
+  return `/app/${alert.botId}`;
 }
 
 /** The chat to land on: the first one in the list, so not a snoozed one while any other is listed. */

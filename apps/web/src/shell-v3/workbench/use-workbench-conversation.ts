@@ -58,6 +58,7 @@ export function useWorkbenchConversation(sessionState: WorkbenchSession) {
   } = sessionState.state;
   const {
     botId,
+    routeThreadId,
     seed,
     startChat,
     navigationRevision,
@@ -154,7 +155,16 @@ export function useWorkbenchConversation(sessionState: WorkbenchSession) {
     activeBotId,
     openVoiceSettings: () => openSettings("voice"),
   });
-  const read = useChatRead({ rpc, active, groupId, activeGroup, setBots, setGroups });
+  const activeThreadId = routeThreadId ?? active?.threadId;
+  const read = useChatRead({
+    rpc,
+    active,
+    groupId,
+    activeGroup,
+    setBots,
+    setGroups,
+    threadId: routeThreadId,
+  });
   // A chat that wakes while it is open is already seen: read it, which ends the snooze.
   const openChatWoke = active
     ? chatWoke(active, snoozeNow)
@@ -196,6 +206,7 @@ export function useWorkbenchConversation(sessionState: WorkbenchSession) {
     markBotReadIfVisible: read.markBotReadIfVisible,
     markGroupReadOnReply: read.markGroupReadOnReply,
     meId: userId,
+    routeThreadId,
   });
   const {
     editorProps: routineEditorProps,
@@ -328,6 +339,7 @@ export function useWorkbenchConversation(sessionState: WorkbenchSession) {
       sidebar,
       inGroup,
       active,
+      activeThreadId,
       activeGroup,
       userBubble,
       computerState,

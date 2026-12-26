@@ -9,7 +9,7 @@ import { useChatRead } from "./use-chat-read";
 
 type Request = {
   kind: "markRead" | "markUnread";
-  input: { botId?: string; groupId?: string; messageId?: string };
+  input: { botId?: string; threadId?: string; groupId?: string; messageId?: string };
   resolve: () => void;
   reject: (error: Error) => void;
 };
@@ -43,7 +43,7 @@ const rpc = {
   threads: { markRead: request("markRead"), markUnread: request("markUnread") },
 } as unknown as ReturnType<typeof createSpaceRpc>;
 
-function Harness({ active, group }: { active?: Bot; group?: Group }) {
+function Harness({ active, group, threadId }: { active?: Bot; group?: Group; threadId?: string }) {
   const [bots, setBots] = useState([botA, botB]);
   const [groups, setGroups] = useState([groupG]);
   const read = useChatRead({
@@ -53,6 +53,7 @@ function Harness({ active, group }: { active?: Bot; group?: Group }) {
     activeGroup: group,
     setBots,
     setGroups,
+    threadId,
   });
   latest = { read, bots, groups };
   return null;
@@ -64,7 +65,7 @@ async function flush() {
   });
 }
 
-async function open(chat: { active?: Bot; group?: Group }) {
+async function open(chat: { active?: Bot; group?: Group; threadId?: string }) {
   act(() => root.render(<Harness {...chat} />));
   await flush();
 }
@@ -244,5 +245,19 @@ describe("useChatRead Mark as Unread", () => {
     act(() => latest.read.markGroupReadOnReply("group-g"));
     await flush();
     expect(sent()).toHaveLength(2);
+  });
+});
+
+describe("useChatRead topic threads", () => {
+  it("marks a topic read with threadId and leaves the Home unread flag alone", async () => {
+    await open({ active: botA, threadId: "topic-1" });
+    expect(requests[0]?.input).toEqual({ botId: "bot-a", threadId: "topic-1" });
+    await settle(0);
+    expect(latest.bots.find((bot) => bot.id === "bot-a")?.unread).toBe(true);
+    const again = latest.read.markBotRead("bot-a");
+    await flush();
+    expect(requests.at(-1)?.input).toEqual({ botId: "bot-a", threadId: "topic-1" });
+    await settle(requests.length - 1);
+    await act(() => again);
   });
 });

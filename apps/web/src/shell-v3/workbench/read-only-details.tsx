@@ -212,6 +212,7 @@ export type Supervision = Target & {
 };
 export const WorkbenchDetails = memo(function WorkbenchDetails({
   bot,
+  activeThreadId,
   read,
   supervision,
   snapshot,
@@ -230,6 +231,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
   onProfileSaved,
 }: {
   bot: Bot;
+  activeThreadId?: string;
   read?: DetailRead;
   supervision?: Supervision;
   snapshot?: ThreadSnapshot | null;
@@ -272,8 +274,9 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
     setSettingsOpen(false);
     setPreviewFile(null);
   }, [bot.id, bot.spaceId]);
+  const viewedThreadId = activeThreadId ?? bot.threadId;
   const matches = (t: Target) =>
-    t.botId === bot.id && t.spaceId === bot.spaceId && t.threadId === bot.threadId;
+    t.botId === bot.id && t.spaceId === bot.spaceId && t.threadId === viewedThreadId;
   const space = data.spaces.find((s) => s.id === bot.spaceId);
   const mine = space?.kind === "private" ? data.bots.find((b) => b.id === bot.id) : undefined;
   const roster = peers.filter((p) => p.spaceId === bot.spaceId);
@@ -329,7 +332,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
   );
   const current =
     status === "ready" &&
-    snapshot?.threadId === bot.threadId &&
+    snapshot?.threadId === viewedThreadId &&
     !snapshot.groupId &&
     snapshot.botId === bot.id
       ? snapshot
@@ -338,14 +341,14 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
   const focus = {
     uid: data.uid,
     bot: bot.id,
-    thread: bot.threadId,
+    thread: viewedThreadId,
     version: current?.messages.at(-1)?.id,
   };
   const others =
     current && !supervised
       ? roster.filter((p) => p.id !== bot.id && (team || data.bots.some((b) => b.id === p.id)))
       : [];
-  const messages = current?.messages.filter((m) => m.threadId === bot.threadId) ?? [];
+  const messages = current?.messages.filter((m) => m.threadId === viewedThreadId) ?? [];
   function openFile(fileRef: FileReference) {
     showDrawer(false);
     if (docPane?.openDoc(fileRef)) return;
@@ -367,7 +370,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
               mime: file.mimeType,
               space: bot.spaceId || activeSpaceId || undefined,
               botId: bot.id,
-              conversationId: bot.threadId,
+              conversationId: viewedThreadId,
             };
             return (
               <Link
@@ -591,7 +594,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
             <WorkbenchLedgerCard
               botId={bot.id}
               spaceId={bot.spaceId}
-              threadId={bot.threadId}
+              threadId={viewedThreadId}
               messages={messages}
               focus={focus}
               supervision={isReadOnlySupervision}
@@ -721,7 +724,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
           canArchive={Boolean(
             personal && mine?.isMain === false && card?.leader === false && !bot.parentBotId,
           )}
-          threadId={snapshot?.threadId ?? bot.threadId}
+          threadId={snapshot?.threadId ?? viewedThreadId}
           teamId={card?.mode === "organization" ? card.teamId : undefined}
         />
       )}

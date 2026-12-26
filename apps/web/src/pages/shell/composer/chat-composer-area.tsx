@@ -13,6 +13,7 @@ import type { ComponentProps } from "react";
 import { memo, useCallback, useMemo } from "react";
 import { Notice } from "../../../components/Notice";
 import { usePreviewTarget } from "../../../components/rich-preview/preview-ai";
+import { composerDraftKey } from "../../../lib/composer/composer-draft";
 import { enterpriseUI } from "../../../lib/enterprise";
 import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
 import { useEnterpriseAdmin } from "../../../shell-v3/enterprise-access";
@@ -34,6 +35,7 @@ export const ChatComposerArea = memo(function ChatComposerArea({
   active,
   activeGroup,
   activeSnapshot,
+  draftThreadId,
   meId,
   memberName,
   recordingSkill,
@@ -63,6 +65,7 @@ export const ChatComposerArea = memo(function ChatComposerArea({
   active: Bot | undefined;
   activeGroup: Group | undefined;
   activeSnapshot: ThreadSnapshot | null;
+  draftThreadId?: string;
   meId: string | undefined;
   memberName: (botId: string | undefined) => string | undefined;
   recordingSkill: boolean;
@@ -211,7 +214,14 @@ export const ChatComposerArea = memo(function ChatComposerArea({
   if (!active && !activeGroup) return null;
   const { replyTarget } = composer;
   const replyTargetName = replyTarget ? authorOf(replyTarget) : undefined;
-  const chatKey = inGroup ? `group:${groupId}` : `bot:${active?.id}`;
+  const topicThreadId =
+    draftThreadId ??
+    (!inGroup && activeSnapshot?.threadId && activeSnapshot.threadId !== active?.threadId
+      ? activeSnapshot.threadId
+      : undefined);
+  const chatKey = inGroup
+    ? `group:${groupId}`
+    : composerDraftKey({ botId: active?.id ?? "", threadId: topicThreadId });
   return (
     // Let messages continue behind the composer's rounded top corners.
     <div className="@container/reply pointer-events-none relative z-30 -mt-7 shrink-0 [&_[data-testid=composer-bar]]:rounded-2xl [&_[data-testid=composer-bar]]:border-input [&_[data-testid=composer-bar]]:bg-card [&_[data-testid=composer-bar]]:shadow-md [&_[data-testid=composer-bar]:focus-within]:border-tone-jade/55 [&_[data-testid=composer-bar]:focus-within]:ring-2 [&_[data-testid=composer-bar]:focus-within]:ring-tone-jade/15">

@@ -36,6 +36,7 @@ import { attachmentPickerAccept } from "../../../lib/composer/attachment-picker-
 import {
   appendComposerDraftText,
   beginComposerDraftSubmission,
+  botIdFromComposerDraftKey,
   keepComposerRetryNonce,
   readComposerDraft,
   readComposerDraftBindings,
@@ -321,7 +322,7 @@ const ComposerBody = memo(function Composer({
     queuedDictation.current = null;
     if (!visual.reviewFirst && editRevision.current === dictationSendDue) void send();
   }, [dictationSendDue, sending]);
-  const quickBotId = !standalone && draftKey.startsWith("bot:") ? draftKey.slice(4) : undefined;
+  const quickBotId = !standalone ? botIdFromComposerDraftKey(draftKey) : undefined;
   const quickAlwaysExpanded = Boolean(quickBotId) && import.meta.env.VITE_TORCHLING_V3 === "1";
   const {
     textareaRef,

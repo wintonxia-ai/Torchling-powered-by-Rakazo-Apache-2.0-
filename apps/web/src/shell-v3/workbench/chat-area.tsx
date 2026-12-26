@@ -27,7 +27,6 @@ import {
   replaceComposerDraft,
 } from "../../lib/composer/composer-draft";
 import { queryClient } from "../../lib/query/query";
-import { useEventListener } from "../../lib/use-event-listener";
 import { MemberInbox } from "../../pages/role-workbench/member-confirmation";
 import { CompanyPrivateChat } from "../../pages/shell/chat/CompanyPrivateChat";
 import { ChatColumn } from "../../pages/shell/chat/chat-column";
@@ -43,20 +42,23 @@ import { DesktopScreen, ManagedDesktop } from "../../stage-a/runtime/ManagedDesk
 import { sameSession, WaitingForTarget } from "../access-retry";
 import { MailContext, mailCanUseInSpace } from "../MailKeepAlive";
 import { navigationAccess } from "../navigation-cache";
-import type { TopicResetDetail } from "./clean-topic";
 import {
   applyTopicBoundaryToSnapshot,
-  finishCleanTopicReset,
   isMessageWithinTopicBoundary,
-  openCleanTopic,
-  TOPIC_RESET_EVENT,
   useTopicBoundaryStartSeq,
 } from "./clean-topic";
 import { VisualChatTools } from "./companion-session";
 import { WorkbenchCreateTask } from "./create-task-modal";
 import { MailReference, mailMentionTarget } from "./MailReference";
+import {
+  botThreadTarget,
+  clearRememberedThreadId,
+  topicDraftThreadId,
+  writableNativeSingleChat,
+} from "./multi-thread";
 import { withOrgCreator } from "./OrgCreator";
 import { StreamConnectionBanner } from "./StreamConnectionBanner";
+import { createTopicThread, ThreadTabBar, ThreadUnavailableCard } from "./ThreadTabBar";
 import type { Card } from "./target";
 import { DeskContext } from "./target";
 import { useInsight } from "./use-insight";
@@ -187,6 +189,9 @@ export function WorkbenchChatArea({
   speakMessage,
   callHoldsSpeaker,
   read,
+  threadRead,
+  routeThreadId,
+  activeThreadId,
   streamStatus,
   refreshActiveThread,
   loadOlder,
@@ -259,7 +264,9 @@ export function WorkbenchChatArea({
       desk.spaceId !== active.spaceId ||
       !activeSnapshot ||
       activeSnapshot.botId !== active.id ||
-      activeSnapshot.threadId !== active.threadId);
+      activeSnapshot.threadId !== (activeThreadId ?? active.threadId)) &&
+    threadRead?.status !== "denied" &&
+    !(routeThreadId && routeThreadId !== active?.threadId && threadRead?.status === "failed");
   const personalTarget = Boolean(
     embedded &&
       userId &&
@@ -271,7 +278,7 @@ export function WorkbenchChatArea({
       space.personalMainBotId === active.id,
   );
   const topicStartSeq = useTopicBoundaryStartSeq({
-    enabled: personalTarget,
+    enabled: personalTarget && !routeThreadId,
     uid: userId,
     spaceId: active?.spaceId,
     botId: active?.id,
@@ -282,11 +289,11 @@ export function WorkbenchChatArea({
       personalTarget &&
       activeSnapshot &&
       !activeSnapshot.groupId &&
-      activeSnapshot.threadId === active?.threadId &&
+      activeSnapshot.threadId === (activeThreadId ?? active?.threadId) &&
       (!activeSnapshot.botId || activeSnapshot.botId === active?.id)
         ? applyTopicBoundaryToSnapshot(activeSnapshot, topicStartSeq)
         : activeSnapshot,
-    [active?.id, active?.threadId, activeSnapshot, personalTarget, topicStartSeq],
+    [active?.id, activeThreadId, active?.threadId, activeSnapshot, personalTarget, topicStartSeq],
   );
   const visibleTranscriptProps = useMemo(() => {
     const base = view?.transcriptProps;
@@ -315,7 +322,7 @@ export function WorkbenchChatArea({
     active &&
     !inGroup &&
     !groupId &&
-    visibleSnapshot?.threadId === active.threadId &&
+    visibleSnapshot?.threadId === (activeThreadId ?? active.threadId) &&
     !visibleSnapshot.groupId &&
     (!visibleSnapshot.botId || visibleSnapshot.botId === active.id) &&
     space &&
@@ -334,7 +341,6 @@ export function WorkbenchChatArea({
   const [reading, readTopic] = useState<string>();
   const [newTopicPending, setNewTopicPending] = useState(false);
   const [inlineDesktopBotId, setInlineDesktopBotId] = useState<string | null>(null);
-  const newTopicLock = useRef(false);
   useEffect(() => {
     setInlineDesktopBotId(null);
   }, [active?.id, active?.spaceId]);
@@ -383,7 +389,7 @@ export function WorkbenchChatArea({
       "personalMainBotId" in space &&
       space.personalMainBotId &&
       space.id === active.spaceId &&
-      activeSnapshot?.threadId === active.threadId &&
+      activeSnapshot?.threadId === (activeThreadId ?? active.threadId) &&
       !activeSnapshot.groupId &&
       (!activeSnapshot.botId || activeSnapshot.botId === active.id),
   );
@@ -399,84 +405,44 @@ export function WorkbenchChatArea({
         : null,
     [active?.id, active?.spaceId, handleOpenInlineDesktop, inlineComputerEnabled, userId],
   );
-  const applySmoothTopicReset = useCallback(() => {
-    composer.clearReply?.();
-    composer.setSendError?.(null);
-    if (active?.id) composer.discardThreadAttachments?.(active.id);
-    if (active?.id && queries?.threads?.get) {
-      queryClient.removeQueries({
-        queryKey: queries.threads.get.queryKey({ input: { botId: active.id } }),
-        exact: true,
-      });
-    }
-    thread.clearOpenThread?.();
-    clearScrollRequest();
-    cancelHighlight(thread.messageScroll?.current ?? null);
-    readTopic(undefined);
-    if (refreshActiveThread) {
-      bestEffort("refresh thread after clean topic", refreshActiveThread());
-    }
-    focusComposer();
-  }, [
-    active?.id,
-    clearScrollRequest,
-    composer,
-    focusComposer,
-    queries,
-    refreshActiveThread,
-    thread,
-  ]);
-  useEventListener(window as EventTarget, TOPIC_RESET_EVENT, (event) => {
-    const detail = (event as CustomEvent<TopicResetDetail>).detail;
-    if (
-      !userId ||
-      !active ||
-      inGroup ||
-      detail.uid !== userId ||
-      detail.botId !== active.id ||
-      detail.threadId !== active.threadId
-    ) {
-      return;
-    }
-    applySmoothTopicReset();
+  const showThreadTabs = writableNativeSingleChat({
+    embedded,
+    inGroup,
+    groupId,
+    assignmentId: desk?.card?.assignmentId,
+    mode: desk?.card?.mode,
+    sharedOrPublic: isSharedOrPublicBot,
   });
-  const handleCleanTopic = useCallback(async () => {
-    if (!personal || !userId || !active?.threadId || newTopicLock.current) return;
-    newTopicLock.current = true;
+  const viewedThreadId = activeThreadId ?? active?.threadId;
+  const topicDenied = Boolean(
+    routeThreadId &&
+      active?.threadId &&
+      routeThreadId !== active.threadId &&
+      (threadRead?.status === "denied" || threadRead?.status === "failed"),
+  );
+  const topicArchived = Boolean(
+    showThreadTabs &&
+      routeThreadId &&
+      visibleSnapshot?.threadId === routeThreadId &&
+      visibleSnapshot.archivedAt,
+  );
+  const handleCreateTopic = useCallback(async () => {
+    if (!showThreadTabs || !active?.id || newTopicPending) return;
     setNewTopicPending(true);
-    const hasActiveRun = Boolean(
-      composerRunning ||
-        (activeSnapshot?.run &&
-          (activeSnapshot.run.status === "running" ||
-            activeSnapshot.run.status === "queued" ||
-            activeSnapshot.run.status === "waiting_takeover")),
-    );
     try {
-      const result = await openCleanTopic({
-        uid: userId,
-        spaceId: active.spaceId,
-        botId: active.id,
-        threadId: active.threadId,
-        running: hasActiveRun,
-        stopRun: () => rpc.threads.stop({ botId: active.id }),
-      });
-      finishCleanTopicReset({
-        client: queryClient,
-        uid: userId,
-        spaceId: active.spaceId,
-        botId: active.id,
-        threadId: active.threadId,
-        generation: result.generation,
-        startSeq: result.startSeq,
-      });
-      toast.success("已新开干净会话，旧话题可在右侧「上下文」中回看");
+      await createTopicThread(
+        rpc,
+        active.id,
+        active.threadId,
+        (path) => navigate?.(path),
+        focusComposer,
+      );
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "新开干净会话失败，请稍后重试");
+      toast.error(error instanceof Error ? error.message : "新建专题会话失败，请稍后重试");
     } finally {
-      newTopicLock.current = false;
       setNewTopicPending(false);
     }
-  }, [active, activeSnapshot?.run, composerRunning, personal, rpc, userId]);
+  }, [active?.id, active?.threadId, focusComposer, navigate, newTopicPending, rpc, showThreadTabs]);
   const wasComposerRunning = useRef(false);
   useEffect(() => {
     if (wasComposerRunning.current && !composerRunning && userId)
@@ -533,7 +499,9 @@ export function WorkbenchChatArea({
         );
         if (active)
           queryClient.removeQueries({
-            queryKey: queries.threads.get.queryKey({ input: { botId: active.id } }),
+            queryKey: queries.threads.get.queryKey({
+              input: botThreadTarget(active.id, routeThreadId),
+            }),
             exact: true,
           });
         resume();
@@ -562,12 +530,12 @@ export function WorkbenchChatArea({
   const canMentionMail = Boolean(
     mail &&
       active &&
-      (inGroup ? !!activeSnapshot?.threadId : activeSnapshot?.threadId === active.threadId) &&
+      (inGroup ? !!activeSnapshot?.threadId : activeSnapshot?.threadId === viewedThreadId) &&
       mailCanUseInSpace(mail, active.spaceId),
   );
   const mailMentionThreadId = inGroup
     ? (activeSnapshot?.threadId ?? active?.threadId)
-    : active?.threadId;
+    : viewedThreadId;
   const handleMailMention = useMemo(
     () =>
       canMentionMail && mail && mailMentionThreadId
@@ -599,16 +567,37 @@ export function WorkbenchChatArea({
               : "torch-main-canvas flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           }
         >
+          {showThreadTabs && active ? (
+            <ThreadTabBar
+              rpc={rpc}
+              botId={active.id}
+              homeThreadId={active.threadId}
+              routeThreadId={routeThreadId}
+              navigate={(path) => navigate?.(path)}
+              focusComposer={focusComposer}
+              activityKey={`${composerRunning ? "1" : "0"}:${visibleSnapshot?.run?.status ?? ""}`}
+              onRestored={() => {
+                void refreshActiveThread();
+                if (active)
+                  void queryClient.invalidateQueries({
+                    queryKey: queries.threads.get.queryKey({
+                      input: botThreadTarget(active.id, routeThreadId),
+                    }),
+                  });
+              }}
+            />
+          ) : null}
           {embedded &&
             active &&
             !inGroup &&
-            visibleSnapshot?.threadId === active.threadId &&
+            visibleSnapshot &&
+            visibleSnapshot.threadId === viewedThreadId &&
             userId &&
             visibleSnapshot.messages.length > 0 && (
               <ThreadMeetingCard
-                key={active.threadId}
+                key={viewedThreadId}
                 scope={{ uid: userId, space: active.spaceId }}
-                thread={active.threadId}
+                thread={viewedThreadId ?? active.threadId}
                 message={visibleSnapshot.messages.at(-1)?.id}
               />
             )}
@@ -616,7 +605,13 @@ export function WorkbenchChatArea({
             <GoalPrompt
               botId={active.id}
               insert={(text) => {
-                offerComposerText(composerDraftKey({ botId: active.id }), text);
+                offerComposerText(
+                  composerDraftKey({
+                    botId: active.id,
+                    threadId: topicDraftThreadId(routeThreadId, active.threadId),
+                  }),
+                  text,
+                );
                 focusComposer();
               }}
             />
@@ -644,9 +639,9 @@ export function WorkbenchChatArea({
                   "personalMainBotId" in space &&
                   space.personalMainBotId &&
                   space.id === active.spaceId &&
-                  activeSnapshot?.threadId === active.threadId &&
-                  !activeSnapshot.groupId &&
-                  (!activeSnapshot.botId || activeSnapshot.botId === active.id) ? (
+                  activeSnapshot?.threadId === viewedThreadId &&
+                  !activeSnapshot?.groupId &&
+                  (!activeSnapshot?.botId || activeSnapshot.botId === active.id) ? (
                     <>
                       <ManagedDesktop
                         key={active.id}
@@ -685,19 +680,17 @@ export function WorkbenchChatArea({
                 onOpenNavigation={desk?.open ?? (() => setMobileSidebarOpen(true))}
                 onTogglePanel={toggleChatPanel}
                 onCall={openCall}
-                onNewTopic={embedded && personal ? () => void handleCleanTopic() : undefined}
-                newTopicPending={newTopicPending}
               />
             }
             composer={
-              waitingForTarget ? (
+              topicDenied || topicArchived ? null : waitingForTarget ? (
                 <WaitingForTarget
                   key={JSON.stringify([
                     epoch,
                     desk.uid,
                     desk.spaceId,
                     desk.card?.botId,
-                    active?.threadId,
+                    viewedThreadId,
                   ])}
                   refresh={() => {
                     if (desk.uid !== userId || !sameSession(desk.uid, epoch)) return;
@@ -766,30 +759,31 @@ export function WorkbenchChatArea({
                     </Button>
                   ) : null}
                   <div className="relative shrink-0" data-composer-stack="">
-                    {embedded && personal && (composer.sendError || composer.displayedRunError) && (
+                    {showThreadTabs && (composer.sendError || composer.displayedRunError) && (
                       <div
                         data-testid="clean-topic-recovery-bar"
                         className="mx-5 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card/90 px-3 py-1.5 text-label text-muted-foreground"
                       >
-                        <span>当前会话可能受阻，可一键新开干净会话继续（旧话题保留回看）。</span>
+                        <span>当前会话可能受阻，可一键新建专题会话继续。</span>
                         <Button
                           type="button"
                           variant="outline"
                           size="xs"
                           data-testid="error-new-topic-trigger"
                           disabled={newTopicPending}
-                          onClick={() => void handleCleanTopic()}
+                          onClick={() => void handleCreateTopic()}
                         >
-                          新开干净会话
+                          新建专题会话
                         </Button>
                       </div>
                     )}
                     {!inGroup &&
                       !groupId &&
                       active &&
-                      activeSnapshot?.threadId === active.threadId &&
-                      !composerRunning && (
-                        <MailReference thread={active.threadId} space={active.spaceId} />
+                      activeSnapshot?.threadId === viewedThreadId &&
+                      !composerRunning &&
+                      viewedThreadId && (
+                        <MailReference thread={viewedThreadId} space={active.spaceId} />
                       )}
                     {!composerRunning && <VisualChatTools />}
                     <ChatComposerArea
@@ -799,6 +793,7 @@ export function WorkbenchChatArea({
                       active={active}
                       activeGroup={activeGroup}
                       activeSnapshot={visibleSnapshot}
+                      draftThreadId={topicDraftThreadId(routeThreadId, active?.threadId)}
                       meId={userId}
                       memberName={view.resolveMemberName}
                       recordingSkill={Boolean(recordingSkill)}
@@ -842,15 +837,22 @@ export function WorkbenchChatArea({
               )
             }
           >
-            {embedded &&
-            !inGroup &&
-            active &&
-            visibleSnapshot?.threadId === active.threadId &&
-            visibleSnapshot?.messages.length === 0 &&
-            !visibleSnapshot.run &&
-            !composer.sending &&
-            !composerRunning &&
-            !composer.transcriptProps.transcript ? (
+            {topicDenied && active ? (
+              <ThreadUnavailableCard
+                onHome={() => {
+                  if (userId) clearRememberedThreadId(userId);
+                  navigate?.(`/app/${active.id}`);
+                }}
+              />
+            ) : embedded &&
+              !inGroup &&
+              active &&
+              visibleSnapshot?.threadId === viewedThreadId &&
+              visibleSnapshot?.messages.length === 0 &&
+              !visibleSnapshot.run &&
+              !composer.sending &&
+              !composerRunning &&
+              !composer.transcriptProps.transcript ? (
               <div className="mt-16 flex min-h-0 flex-1 overflow-y-auto px-4 py-5">
                 <div className="torch-chat-intro m-auto flex w-full flex-col items-center gap-4 text-center">
                   <BotAvatar
@@ -882,7 +884,13 @@ export function WorkbenchChatArea({
                         size="lg"
                         className="rounded-xl"
                         onClick={() => {
-                          offerComposerText(composerDraftKey({ botId: active.id }), prompt);
+                          offerComposerText(
+                            composerDraftKey({
+                              botId: active.id,
+                              threadId: topicDraftThreadId(routeThreadId, active.threadId),
+                            }),
+                            prompt,
+                          );
                           focusComposer();
                         }}
                       >

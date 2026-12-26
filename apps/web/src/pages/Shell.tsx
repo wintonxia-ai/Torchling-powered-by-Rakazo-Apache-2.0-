@@ -147,6 +147,7 @@ function SpaceShell({
     openPeerMessages,
   } = state;
   const embeddedBot = embedded && !inGroup ? active : undefined;
+  const viewedThreadId = state.activeThreadId ?? embeddedBot?.threadId;
   const [params] = useSearchParams();
   const [routinesFor, setRoutinesFor] = useState<string>();
   // useMessageJump consumes the link once this bot's list arrives. A saved legacy
@@ -214,12 +215,7 @@ function SpaceShell({
         当前会话已不可用
       </p>
     );
-  const docPaneScopeKey = JSON.stringify([
-    shellSpaceId,
-    embeddedBot?.threadId,
-    activeGroup?.id,
-    userId,
-  ]);
+  const docPaneScopeKey = JSON.stringify([shellSpaceId, viewedThreadId, activeGroup?.id, userId]);
   const shell = (
     <BotsSidebarLayout
       userId={userId}
@@ -265,6 +261,7 @@ function SpaceShell({
           <WorkbenchDetails
             key={embeddedBot.id}
             bot={embeddedBot}
+            activeThreadId={viewedThreadId}
             read={state.threadRead}
             snapshot={state.activeSnapshot}
             computer={computerState?.computer}
@@ -457,7 +454,7 @@ function SpaceShell({
                   userId={userId}
                   spaceId={embeddedBot?.spaceId}
                   botId={embeddedBot?.id}
-                  scopeId={embeddedBot?.threadId}
+                  scopeId={viewedThreadId}
                   refresh={() => {
                     if (embeddedBot) void refreshThread(embeddedBot.id);
                   }}

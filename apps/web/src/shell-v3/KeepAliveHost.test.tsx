@@ -18,6 +18,7 @@ import {
   invalidateNavigation,
   reportNavigationStatus,
 } from "./navigation-cache";
+import { workspaceRoute } from "./registry";
 
 const workspace = {
   denied: false,
@@ -150,7 +151,7 @@ vi.mock("./section-loaders", async (importOriginal) => {
 
 function App() {
   const location = useLocation();
-  workspace.route = location.pathname.replace(/^\/w\//, "") || "messages";
+  workspace.route = workspaceRoute(location.pathname, new URLSearchParams(location.search));
   void workspace.denied;
   void workspace.data.uid;
   void workspace.rev;
@@ -247,7 +248,10 @@ afterEach(async () => {
 });
 
 async function start(path: string) {
-  workspace.route = path.replace(/^\/w\//, "").split("?")[0] || "messages";
+  workspace.route = workspaceRoute(
+    path.split("?")[0] || "/",
+    new URLSearchParams(path.split("?")[1] ?? ""),
+  );
   router = createMemoryRouter([{ path: "*", element: <App /> }], { initialEntries: [path] });
   await act(async () =>
     root.render(
@@ -436,6 +440,24 @@ it("does not let a hidden workbench rewrite jump or overlay query params", async
   expect(router.state.location.search).toContain("m=keep-m");
   expect(router.state.location.search).toContain("routine=keep-r");
   expect(router.state.location.search).toContain("meetingCalendarReturn=1");
+});
+
+it("keeps the workbench slot mounted across topic thread routes", async () => {
+  await start("/app/main");
+  await vi.waitFor(() => expect(slot("workbench")).toBeTruthy());
+  const workbenchNode = slot("workbench");
+  await go("/app/main/chats/topic-1");
+  expect(router.state.location.pathname).toBe("/app/main/chats/topic-1");
+  expect(slot("workbench")).toBe(workbenchNode);
+  expect(slot("workbench")?.hasAttribute("hidden")).toBe(false);
+  await go("/w/workbench/main/chats/topic-1");
+  expect(slot("workbench")).toBe(workbenchNode);
+  await go("/w/messages?person=peer");
+  expect(slot("workbench")).toBe(workbenchNode);
+  expect(slot("workbench")?.hasAttribute("hidden")).toBe(true);
+  await go("/app/main/chats/topic-1");
+  expect(slot("workbench")).toBe(workbenchNode);
+  expect(slot("workbench")?.hasAttribute("hidden")).toBe(false);
 });
 
 it("does not let a hidden workbench consume Escape or dictation keys", async () => {

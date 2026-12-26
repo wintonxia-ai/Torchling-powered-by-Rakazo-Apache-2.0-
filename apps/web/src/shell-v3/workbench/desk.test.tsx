@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { act } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -511,5 +514,12 @@ describe("Workbench collapsible enterprise public bots", () => {
       "储能交付项目助手",
     );
     expect(el.textContent).toContain("项目助手");
+  });
+
+  it("keeps the workbench ErrorBoundary key independent of threadId", () => {
+    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "desk.tsx"), "utf8");
+    const key = source.match(/<ErrorBoundary[\s\S]*?key=\{JSON\.stringify\(\[([\s\S]*?)\]\)\}/);
+    expect(key?.[1]).toBeTruthy();
+    expect(key?.[1]).not.toContain("threadId");
   });
 });

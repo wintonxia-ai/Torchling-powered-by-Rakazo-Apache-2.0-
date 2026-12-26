@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Menu, PanelRight, Search, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ErrorBoundary, SectionLoadFailed } from "../../components/ErrorBoundary";
 import { WorkbenchLoading } from "../../components/PageLoading";
 import { createSpaceRpc } from "../../lib/query/rpc";
@@ -23,6 +23,7 @@ import { useWorkspace } from "../workspace-context";
 import { AvatarGrid } from "./avatar-grid";
 import { Divider, detailStyle, drawerDirectoryStyle, PaneLayout } from "./columns";
 import { CompanionDirectory } from "./companion-session";
+import { readRememberedThreadId, workbenchChatPath } from "./multi-thread";
 import { usePrivateBotCreation } from "./private-bot";
 import { PublicBotManageDialog, PublicBotWorkbenchRail } from "./public-bot-details";
 import { SpaceTasks } from "./space-tasks";
@@ -280,6 +281,7 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
     assignmentId: explicitAssignment,
     botId,
     groupId,
+    threadId,
   } = slotActive ? livePath : snapshot.pathParams;
   const assignmentId = explicitAssignment ?? rememberedAssignment;
   const [liveParams, setLiveSearchParams] = useSearchParams();
@@ -461,6 +463,26 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
     card?.assignmentId ??
     card?.botId ??
     groupId;
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (!slotActive || threadId || assignmentId || groupId) return;
+    if (!/^\/w\/workbench\/?$/.test(pathname)) return;
+    const resumeBot = card?.botId ?? botId ?? rememberedBot;
+    const rememberedThread = readRememberedThreadId(uid, resumeBot);
+    if (!resumeBot || !rememberedThread) return;
+    navigate(workbenchChatPath(resumeBot, rememberedThread), { replace: true });
+  }, [
+    assignmentId,
+    botId,
+    card?.botId,
+    groupId,
+    navigate,
+    pathname,
+    rememberedBot,
+    slotActive,
+    threadId,
+    uid,
+  ]);
   useEffect(() => {
     if (!roster) return;
     const available = new Set(

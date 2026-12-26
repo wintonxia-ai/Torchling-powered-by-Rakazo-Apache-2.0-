@@ -104,6 +104,7 @@ export function useThreadSync({
   markBotReadIfVisible,
   markGroupReadOnReply,
   meId,
+  routeThreadId,
 }: {
   rpc: ReturnType<typeof createSpaceRpc>;
   queries: SpaceQueries;
@@ -124,7 +125,11 @@ export function useThreadSync({
   markGroupReadOnReply: (groupId: string) => void;
   /** The signed-in person: another member's message is new to them, their own is not. */
   meId: string | undefined;
+  routeThreadId?: string;
 }) {
+  const botTarget = (id: string) =>
+    routeThreadId ? { botId: id, threadId: routeThreadId } : { botId: id };
+  const viewedThreadId = routeThreadId ?? active?.threadId;
   const {
     snapshot,
     snapshotRef,
@@ -179,7 +184,7 @@ export function useThreadSync({
   const watching =
     active &&
     active.id === snapshot?.botId &&
-    active.threadId === snapshot?.threadId &&
+    viewedThreadId === snapshot?.threadId &&
     snapshot?.run?.trigger === "user" &&
     (snapshot.run.status === "queued" || snapshot.run.status === "running");
   useTimeout(
@@ -206,7 +211,12 @@ export function useThreadSync({
   }>();
   function readStatus(id: string, status: NonNullable<typeof threadRead>["status"]) {
     if (active && active.id === id && activeBotId.current === id)
-      setThreadRead({ botId: id, threadId: active.threadId, spaceId: active.spaceId, status });
+      setThreadRead({
+        botId: id,
+        threadId: viewedThreadId ?? active.threadId,
+        spaceId: active.spaceId,
+        status,
+      });
   }
   const groupRefreshEpoch = useRef(0);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -236,7 +246,7 @@ export function useThreadSync({
    * Each chat's last snapshot, so reopening it paints at once. The live load and
    * subscription still run and replace it, so it is only ever a first frame.
    */
-  function cachedThreadKey(target: { botId: string } | { groupId: string }) {
+  function cachedThreadKey(target: { botId: string; threadId?: string } | { groupId: string }) {
     return queries.threads.get.queryKey({ input: target });
   }
 
@@ -326,7 +336,7 @@ export function useThreadSync({
     // Apply threads.get as soon as it returns so stop/takeover status is not held behind
     // routines/skills/screen fetches (progress can advance the cursor meanwhile).
     const snap = await rpc.threads
-      .get({ botId: id }, signal ? { signal } : undefined)
+      .get(botTarget(id), signal ? { signal } : undefined)
       .catch((error: unknown) => {
         if (
           !signal?.aborted &&
@@ -338,8 +348,11 @@ export function useThreadSync({
             id,
             reason?.status === 403 ||
               reason?.status === 401 ||
+              reason?.status === 404 ||
               reason?.code === "FORBIDDEN" ||
-              reason?.code === "UNAUTHORIZED"
+              reason?.code === "UNAUTHORIZED" ||
+              reason?.code === "NOT_FOUND" ||
+              (routeThreadId && (reason?.code === "ISOLATION" || reason?.status === 404))
               ? "denied"
               : "failed",
           );
@@ -351,7 +364,7 @@ export function useThreadSync({
       activeBotId.current !== id ||
       snap.groupId ||
       (snap.botId !== undefined && snap.botId !== id) ||
-      (active.threadId && snap.threadId !== active.threadId) ||
+      (viewedThreadId && snap.threadId !== viewedThreadId) ||
       signal?.aborted ||
       epoch !== historyEpoch.current ||
       request !== threadRefreshEpoch.current
@@ -452,7 +465,7 @@ export function useThreadSync({
     setLoadingOlder(true);
     try {
       const page = await rpc.threads.messages({
-        ...(targetGroupId ? { groupId: targetGroupId } : { botId: targetBotId! }),
+        ...(targetGroupId ? { groupId: targetGroupId } : botTarget(targetBotId!)),
         before,
       });
       if (!stillCurrent()) return;
@@ -482,7 +495,7 @@ export function useThreadSync({
     showCachedComputer(active.id);
     expandedHistoryThread.current = null;
     historyEpoch.current += 1;
-    const threadKey = cachedThreadKey({ botId: active.id });
+    const threadKey = cachedThreadKey(botTarget(active.id));
     const cachedThread = pendingJump
       ? undefined
       : (queryClient.getQueryData(threadKey) ??
@@ -490,9 +503,9 @@ export function useThreadSync({
     if (
       cachedThread &&
       cachedThread.botId === active.id &&
-      cachedThread.threadId === active.threadId &&
+      cachedThread.threadId === viewedThreadId &&
       (snapshotRef.current?.botId !== active.id ||
-        snapshotRef.current?.threadId !== active.threadId) &&
+        snapshotRef.current?.threadId !== viewedThreadId) &&
       (active.threadStatus === undefined ||
         activeThreadRuns(cachedThread).some((run) => isRunWorking(run.status)) ===
           isRunWorking(active.threadStatus))
@@ -512,25 +525,29 @@ export function useThreadSync({
         const primed = bootstrappedThread.current;
         bootstrappedThread.current = null;
         // Pending search jumps load the around-page separately; avoid replacing it with latest.
-        if (primed?.botId === active.id) {
+        if (primed?.botId === active.id && (!routeThreadId || primed.threadId === routeThreadId)) {
           readStatus(active.id, "ready");
           return primed;
         }
         if (!pendingJump) return refreshThread(active.id, abort.signal);
         try {
-          const head = await rpc.threads.get({ botId: active.id }, { signal: abort.signal });
+          const head = await rpc.threads.get(botTarget(active.id), { signal: abort.signal });
           if (!abort.signal.aborted) readStatus(active.id, "ready");
           return head;
         } catch (error) {
           if (!abort.signal.aborted)
             readStatus(
               active.id,
-              (error as { code?: string } | null)?.code === "FORBIDDEN" ? "denied" : "failed",
+              ["FORBIDDEN", "UNAUTHORIZED", "NOT_FOUND", "ISOLATION"].includes(
+                (error as { code?: string } | null)?.code ?? "",
+              )
+                ? "denied"
+                : "failed",
             );
           throw error;
         }
       },
-      loadHead: () => rpc.threads.head({ botId: active.id }, { signal: abort.signal }),
+      loadHead: () => rpc.threads.head(botTarget(active.id), { signal: abort.signal }),
       refresh: snapshotRefresh.invalidate,
       currentSnapshot: () => snapshotRef.current,
       subscribe: (cursor, signal) => {
@@ -538,7 +555,7 @@ export function useThreadSync({
           void bestEffort("refresh reconnected thread", snapshotRefresh.invalidate());
         subscribed = true;
         return openLogoAvatarActivityFeed(avatarSource, snapshotRef.current, cursor, signal, () =>
-          rpc.threads.subscribe({ botId: active.id, cursor }, { signal }),
+          rpc.threads.subscribe({ ...botTarget(active.id), cursor }, { signal }),
         );
       },
       beforeEvent: (event) => {
@@ -611,7 +628,7 @@ export function useThreadSync({
       const left = snapshotRef.current;
       if (
         left?.botId === active.id &&
-        left.threadId === active.threadId &&
+        left.threadId === viewedThreadId &&
         !left.groupId &&
         !queryClient.getQueryState(threadKey)?.isInvalidated
       )
@@ -621,6 +638,7 @@ export function useThreadSync({
     active?.id,
     active?.spaceId,
     active?.threadId,
+    routeThreadId,
     markBotReadIfVisible,
     notifyBrowserForEvent,
     meId,

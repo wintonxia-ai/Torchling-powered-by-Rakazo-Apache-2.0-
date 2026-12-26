@@ -290,8 +290,7 @@ it("UX-2026-B2-09 preserves readable main bot title width and >=32px controls on
   expect(container.querySelector('[data-testid="new-topic-trigger"]')).toBeNull();
 });
 
-it("shows compact 新开干净会话 trigger on private primary Bot header and hides it otherwise", () => {
-  const onNewTopic = vi.fn();
+it("never shows the retired 新开干净会话 header trigger", () => {
   act(() =>
     root.render(
       <MemoryRouter>
@@ -316,22 +315,13 @@ it("shows compact 新开干净会话 trigger on private primary Bot header and h
             onOpenNavigation={vi.fn()}
             onTogglePanel={vi.fn()}
             onCall={vi.fn()}
-            onNewTopic={onNewTopic}
           />
         </EnterpriseAccess.Provider>
       </MemoryRouter>,
     ),
   );
-  const btn = container.querySelector<HTMLButtonElement>('[data-testid="new-topic-trigger"]')!;
-  expect(btn).toBeTruthy();
-  expect(btn.getAttribute("title")).toBe("新开干净会话");
-  expect(btn.getAttribute("aria-label")).toBe("新开干净会话");
-  expect(btn.className).toContain("h-8");
-  expect(btn.className).toContain("min-w-8");
-  expect(btn.querySelector("span")?.className).toContain("sr-only");
-  expect(btn.querySelector("span")?.className).toContain("sm:not-sr-only");
-  act(() => btn.click());
-  expect(onNewTopic).toHaveBeenCalledOnce();
+  expect(container.querySelector('[data-testid="new-topic-trigger"]')).toBeNull();
+  expect(container.textContent).not.toContain("新开干净会话");
 });
 
 it("shows a restrained disabled call button with Chinese tooltip when enterprise real-time voice is unavailable", () => {

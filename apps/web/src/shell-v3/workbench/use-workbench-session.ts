@@ -71,6 +71,7 @@ type SessionState = Pick<Navigation, "navigate" | "alive" | "overlay" | "setOver
     enterToSend: ReturnType<typeof composerEnterToSendPreference.use>;
     showToolActivity: ReturnType<typeof toolActivityPreference.use>;
     thread: ThreadState;
+    routeThreadId: string | undefined;
     botsSidebarDensity: ReturnType<typeof botsSidebarDensityPreference.use>;
     peerConversation: PeerConversation | null;
     setPeerConversation: Dispatch<SetStateAction<PeerConversation | null>>;
@@ -90,6 +91,7 @@ type SessionSync = Pick<
   ReturnType<typeof useSpaceRosterSeed> &
   Pick<Status, "messagingProviders"> & {
     botId: string | undefined;
+    routeThreadId: string | undefined;
     me: Awaited<ReturnType<RpcClient["me"]>> | undefined;
     snapshot: ThreadState["snapshot"];
     rightPanel: RightPanel;
@@ -101,7 +103,11 @@ export function useWorkbenchSession(): WorkbenchSession {
   const slotActive = useKeepAliveActive();
   const routeSnapshot = useKeepAliveRouteSnapshot();
   const livePath = useParams();
-  const { botId: routeBot, groupId } = slotActive ? livePath : routeSnapshot.pathParams;
+  const {
+    botId: routeBot,
+    groupId,
+    threadId: routeThreadId,
+  } = slotActive ? livePath : routeSnapshot.pathParams;
   const desk = useContext(DeskContext);
   const botId = desk?.card?.botId ?? routeBot;
   const shellSpaceId = desk?.spaceId ?? selectedSpaceId();
@@ -234,6 +240,7 @@ export function useWorkbenchSession(): WorkbenchSession {
       enterToSend,
       showToolActivity,
       thread,
+      routeThreadId,
       botsSidebarDensity,
       panel,
       setPanel,
@@ -248,6 +255,7 @@ export function useWorkbenchSession(): WorkbenchSession {
     },
     sync: {
       botId,
+      routeThreadId,
       seed,
       startChat,
       navigationRevision,

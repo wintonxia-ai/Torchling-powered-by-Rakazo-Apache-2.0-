@@ -52,7 +52,8 @@ export function TorchlingHome() {
   const takeover = useKeepAliveTakeover();
   const { route, data, activeSpaceId, debugView } = useWorkspace();
   const { pathname, search } = useLocation();
-  const { botId, groupId, publicId, projectId, assignmentId } = useParams();
+  const { botId, groupId, publicId, projectId, assignmentId, threadId } = useParams();
+  void threadId;
   const [params] = useSearchParams();
   const [section, tab] = route.split("/");
   // React.lazy may commit a fallback even for an already resolved import.

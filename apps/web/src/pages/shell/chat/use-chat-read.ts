@@ -4,6 +4,7 @@ import { chatWoke, createChatQueues, settleReadBoundary } from "@rakazo/core";
 import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { autoReadStillWanted } from "../../../lib/chat/auto-read";
+import { botThreadRpcTarget } from "../../../lib/composer/thread-rpc-target";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
 import { useEventListener } from "../../../lib/use-event-listener";
 
@@ -18,6 +19,7 @@ export function useChatRead({
   activeGroup,
   setBots,
   setGroups,
+  threadId,
 }: {
   rpc: ReturnType<typeof createSpaceRpc>;
   active: Bot | undefined;
@@ -25,7 +27,11 @@ export function useChatRead({
   activeGroup: Group | undefined;
   setBots: Dispatch<SetStateAction<Bot[]>>;
   setGroups: Dispatch<SetStateAction<Group[]>>;
+  threadId?: string;
 }) {
+  const botReadTarget = (id: string) => botThreadRpcTarget(id, threadId);
+  const botReadKey = (id: string) => (threadId ? `bot:${id}:thread:${threadId}` : `bot:${id}`);
+  const homeRead = !threadId;
   const manuallyUnread = useRef(new Set<string>());
   const [markedUnread, setMarkedUnread] = useState<{ visit: number; messageId: string } | null>(
     null,
@@ -37,7 +43,13 @@ export function useChatRead({
   const [readBoundary, setReadBoundary] = useState<ReadBoundary | null>(null);
   // A chat's markRead calls run one at a time so the request that opened it answers first.
   const [readInOrder] = useState(createChatQueues);
-  const openChat = groupId ? `group:${groupId}` : active ? `bot:${active.id}` : null;
+  const openChat = groupId
+    ? `group:${groupId}`
+    : active
+      ? threadId
+        ? `bot:${active.id}:thread:${threadId}`
+        : `bot:${active.id}`
+      : null;
   if (readVisit.current.chat !== openChat) {
     readVisit.current = { chat: openChat, visit: readVisit.current.visit + 1 };
   }
@@ -69,48 +81,53 @@ export function useChatRead({
   const markBotRead = useCallback(
     async (id: string, stillWanted?: () => boolean) => {
       if (!stillWanted) {
-        manuallyUnread.current.delete(id);
-        if (readVisit.current.chat === `bot:${id}`) setMarkedUnread(null);
+        manuallyUnread.current.delete(botReadKey(id));
+        if (readVisit.current.chat === botReadKey(id)) setMarkedUnread(null);
       }
-      const answer = await readInOrder(`bot:${id}`, () =>
-        !stillWanted || stillWanted() ? rpc.threads.markRead({ botId: id }) : Promise.resolve(null),
+      const answer = await readInOrder(botReadKey(id), () =>
+        !stillWanted || stillWanted()
+          ? rpc.threads.markRead(botReadTarget(id))
+          : Promise.resolve(null),
       );
       if (!answer) return undefined;
-      endBotWake(id);
-      if (!manuallyUnread.current.has(id)) updateBotUnread(id, false);
+      if (homeRead) {
+        endBotWake(id);
+        if (!manuallyUnread.current.has(botReadKey(id))) updateBotUnread(id, false);
+      }
       return answer.unreadAfterSeq;
     },
-    [readInOrder, updateBotUnread, endBotWake],
+    [endBotWake, homeRead, readInOrder, rpc, threadId, updateBotUnread],
   );
   const markBotUnread = useCallback(
     async (id: string, messageId?: string) => {
-      manuallyUnread.current.add(id);
+      manuallyUnread.current.add(botReadKey(id));
       const visit = readVisit.current.visit;
       try {
         // Through the chat's read queue, so a read already sent lands first and this one wins.
-        await readInOrder(`bot:${id}`, () =>
-          rpc.threads.markUnread({ botId: id, ...(messageId ? { messageId } : {}) }),
+        await readInOrder(botReadKey(id), () =>
+          rpc.threads.markUnread({ ...botReadTarget(id), ...(messageId ? { messageId } : {}) }),
         );
       } catch (err) {
-        manuallyUnread.current.delete(id);
+        manuallyUnread.current.delete(botReadKey(id));
         throw err;
       }
       if (messageId && readVisit.current.visit === visit) setMarkedUnread({ visit, messageId });
-      updateBotUnread(id, true);
+      if (homeRead) updateBotUnread(id, true);
     },
-    [readInOrder, updateBotUnread],
+    [homeRead, readInOrder, rpc, threadId, updateBotUnread],
   );
   // A bot the user marked unread by hand stays unread until they open it again,
   // otherwise the auto-read below would undo the action on the next window focus.
   const markBotReadIfVisible = useCallback(
     (id: string) => {
-      if (manuallyUnread.current.has(id)) return;
+      if (manuallyUnread.current.has(botReadKey(id))) return;
       if (document.visibilityState === "visible" && document.hasFocus()) {
         const visit = readVisit.current.visit;
         void markBotRead(
           id,
           () =>
-            !manuallyUnread.current.has(id) && autoReadStillWanted(readVisit.current.visit, visit),
+            !manuallyUnread.current.has(botReadKey(id)) &&
+            autoReadStillWanted(readVisit.current.visit, visit),
         )
           .then((seq) => {
             if (seq !== undefined) captureReadBoundary(visit, seq);
@@ -170,9 +187,9 @@ export function useChatRead({
   useEffect(() => {
     if (!active) return;
     // Opening a bot clears the manual unread flag so it can auto-read again.
-    manuallyUnread.current.delete(active.id);
+    manuallyUnread.current.delete(botReadKey(active.id));
     markBotReadIfVisible(active.id);
-  }, [active?.id, markBotReadIfVisible]);
+  }, [active?.id, threadId, markBotReadIfVisible]);
   const markVisibleBotRead = () => {
     if (active) markBotReadIfVisible(active.id);
   };
@@ -237,7 +254,7 @@ export function useChatRead({
 
   const markedUnreadMessageId =
     markedUnread?.visit === readVisit.current.visit &&
-    manuallyUnread.current.has(groupId ?? active?.id ?? "")
+    manuallyUnread.current.has(groupId ?? (active ? botReadKey(active.id) : ""))
       ? markedUnread.messageId
       : undefined;
   const unreadAfterSeq = readBoundary?.visit === readVisit.current.visit ? readBoundary.seq : null;

@@ -38,6 +38,13 @@ vi.mock("./use-insight", () => ({
           system: 3,
         },
         rolling: { covered: ["one"], chars: 38, digest: "dbe0270a503b" },
+        name: "主助手",
+        boundary: {
+          generation: 1,
+          startSeq: 1,
+          nextMessageSeq: 4,
+          previous: [{ id: "old-1", prompt: "旧提问", answer: "旧回复" }],
+        },
         topics: ["compressed", "active", "manual"].map((state, index) => ({
           id: state,
           state,
@@ -212,4 +219,18 @@ it("shows only two preview rows and opens the full topic table outside the discl
     host.remove();
     client.clear();
   }
+});
+
+it("shows stored topic boundaries as read-only and never renders the old single-thread buttons", () => {
+  const client = new QueryClient();
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <ContextPanel focus={{ uid: "u", bot: "bot", thread: "t" }} />
+    </QueryClientProvider>,
+  );
+  expect(html).toContain("旧提问");
+  expect(html).not.toContain("开新话题");
+  expect(html).not.toContain("一键清空");
+  expect(html).not.toContain("回看旧话题");
+  client.clear();
 });

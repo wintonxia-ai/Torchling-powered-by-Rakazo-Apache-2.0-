@@ -218,7 +218,8 @@ export function KeepAliveHost({ children }: { children: ReactNode }) {
   const loc = useLocation();
   const [params] = useSearchParams();
   const pathParams = useParams();
-  const { botId, groupId, publicId, projectId, assignmentId } = pathParams;
+  const { botId, groupId, publicId, projectId, assignmentId, threadId } = pathParams;
+  void threadId;
   const scopeKey = `${data.uid}:${access.org ?? globalThis.location.origin}:${access.sessionEpoch}:${access.permissionEpoch}`;
   const allowed = !denied && !access.blocked && (!access.uid || access.uid === data.uid);
   const slot = allowed

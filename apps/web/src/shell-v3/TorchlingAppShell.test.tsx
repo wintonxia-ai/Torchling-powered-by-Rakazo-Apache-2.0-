@@ -1238,7 +1238,6 @@ it("R2-D-MOB-01 & R2-D-MOB-02 collapse the 54px rail to a bottom bar on <768px, 
 });
 
 it("R2-D-MOB-01 folds workbench ChatHeader secondary actions into a mobile more popover without breaking desktop layout", async () => {
-  const onNewTopic = vi.fn();
   const onTogglePanel = vi.fn();
   const onCall = vi.fn();
   const chatAreaSrc = read("./workbench/chat-area.tsx");
@@ -1270,7 +1269,6 @@ it("R2-D-MOB-01 folds workbench ChatHeader secondary actions into a mobile more 
               onOpenNavigation={vi.fn()}
               onTogglePanel={onTogglePanel}
               onCall={onCall}
-              onNewTopic={onNewTopic}
             />
           </MemoryRouter>
         </QueryUserProvider>,
