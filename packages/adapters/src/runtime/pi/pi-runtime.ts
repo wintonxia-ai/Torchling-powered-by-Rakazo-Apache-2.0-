@@ -18,7 +18,9 @@ import {
 } from "@rakazo/core";
 import { getLogger } from "@rakazo/logging";
 import {
+  isInternalTermination,
   isTerminatingReplyResult,
+  isToolPauseResult,
   terminatingReplyText,
   uncertainEffectResult,
 } from "../../approvals/approval-effect.js";
@@ -30,7 +32,8 @@ import {
   unresolvedTurnCheckpointCalls,
   withoutSavedMeetingResult,
 } from "../../runs/turn/turn-checkpoint.js";
-import { restoreAuthorizedTail } from "../../stage-a/access/dispatch-guard.js";
+import { currentAccess, restoreAuthorizedTail } from "../../stage-a/access/dispatch-guard.js";
+import { recordReplayPause } from "../../stage-a/composition/usage-evidence.js";
 import { neutralizeSpeakerLabels } from "../context/history-speakers.js";
 import type { RuntimeContextDecision } from "../context/runtime-context.js";
 import { attachRejectedRequests, rejectedRequestsOf } from "../provider-request-shape.js";
@@ -544,6 +547,18 @@ export class PiAgentRuntime implements AgentRuntime {
                   withoutSavedMeetingResult(agent.state.messages.at(-1)!),
                 );
                 if (host.pausePending || isTerminatingReplyResult(result)) {
+                  if (
+                    tail &&
+                    restored.executionMode === "sequential" &&
+                    call.id !== restored.pendingToolCallId &&
+                    host.pausePending &&
+                    isInternalTermination(result) &&
+                    isToolPauseResult(result) &&
+                    !signal.aborted
+                  ) {
+                    const access = currentAccess(request.runId);
+                    if (access) recordReplayPause(access.initial.ctx, request.onUsage);
+                  }
                   if (!host.pausePending) {
                     // Replay must not run more calls or another model turn after the
                     // result that already ended this turn; its reply is the final one.

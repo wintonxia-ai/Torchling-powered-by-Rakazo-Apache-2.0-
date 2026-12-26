@@ -25,7 +25,9 @@ export const ENTERPRISE_WEB_SEARCH_UNAVAILABLE = "国内联网搜索暂时不可
 export const ENTERPRISE_WEB_SEARCH_UNCONFIGURED =
   "当前企业未配置可用的国内联网搜索，请联系管理员。";
 
-const SEARCH_TIMEOUT_MS = 15_000;
+// Leave time for both domestic endpoints and the configured fallback in a 25s turn.
+const SEARCH_TIMEOUT_MS = 8_000;
+const SEARXNG_TIMEOUT_MS = 4_000;
 const DOMESTIC_PROVIDERS = ["volcengine-ark", "dashscope"] as const;
 const ALLOWED_ORG_ROLES = new Set(["owner", "admin", "member"]);
 
@@ -99,7 +101,9 @@ export function enterpriseDomesticWebProvider(
         deps,
       );
       deps.registerSecrets?.(credentials.map((item) => item.apiKey).filter(Boolean));
-      const byFamily = new Map(credentials.map((item) => [item.family, item]));
+      const byFamily = new Map(
+        credentials.filter((item) => item.apiKey.trim()).map((item) => [item.family, item]),
+      );
       const attempts: Array<{
         id: string;
         run: () => Promise<WebSearchHit[]>;
@@ -291,7 +295,7 @@ async function jsonSearch(
 ): Promise<WebSearchHit[]> {
   const provider = webWithJsonSearch({ id, keyless: id === "searxng" }, base, load, {
     fetch: fetchImpl,
-    searchTimeoutMs: SEARCH_TIMEOUT_MS,
+    searchTimeoutMs: id === "searxng" ? SEARXNG_TIMEOUT_MS : SEARCH_TIMEOUT_MS,
   });
   return provider.search(request, context);
 }

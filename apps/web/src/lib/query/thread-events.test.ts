@@ -4,12 +4,13 @@ import type {
   ThreadMessage,
   ThreadSnapshot,
 } from "@rakazo/contracts";
-import { reconcileRefreshedThread, reduceThreadSnapshot } from "@rakazo/core";
+import { reconcileRefreshedThread, reduceThreadSnapshot, TOOL_REPLY_FAILURE } from "@rakazo/core";
 import { describe, expect, it } from "vitest";
 import {
   clearActiveThreadRuns,
   computerBusyWithRun,
   computerPanelNeedsScreen,
+  directRunReceipt,
   reduceComputerStatus,
   screenMissing,
   screenReadLoaded,
@@ -120,6 +121,61 @@ describe("thread event reduction with web state", () => {
     expect(threadRunError(next, new Set([failing.id]))).toBeNull();
     expect(threadRunError(next, new Set(["other-run"]))).toBe(
       "Provider is not configured: openrouter",
+    );
+  });
+
+  it("hides both failure surfaces after a newer user message in this thread", () => {
+    const run = {
+      ...threadRun("failed"),
+      status: "failed" as const,
+      userId: "user",
+      error: TOOL_REPLY_FAILURE,
+    };
+    const source = { ...message("source", [], 2), role: "user" as const, runId: run.id };
+    const initial = {
+      ...snapshot([
+        source,
+        message("reply", [], 3),
+        { ...source, id: "elsewhere", threadId: "other", seq: 4 },
+      ]),
+      run,
+    };
+    expect(directRunReceipt(initial, "user", "space")?.tool).toBe(true);
+    expect(threadRunError(initial)).toBe(TOOL_REPLY_FAILURE);
+    const next = reduceThreadSnapshot(
+      initial,
+      event({
+        type: "thread.message.created",
+        runId: "next",
+        payload: { role: "user", seq: 5, messageId: "new" },
+      }),
+    );
+    expect(directRunReceipt(next, "user", "space")).toBeNull();
+    expect(threadRunError(next)).toBeNull();
+    expect(next?.messages[0]).toEqual(source);
+    expect(next?.run).toEqual(run);
+  });
+
+  it("keeps a current settlement receipt checkable until a newer run appears", () => {
+    const run = {
+      ...threadRun("failed"),
+      status: "failed" as const,
+      userId: "user",
+      error: "缺少退出和用量证据，保留预占待核对",
+    };
+    const source = { ...message("source", [], 2), role: "user" as const, runId: run.id };
+    const initial = { ...snapshot([source]), run };
+    expect(directRunReceipt(initial, "user", "space")).toMatchObject({
+      tool: false,
+      retryable: false,
+      status: "failed",
+    });
+    const newer = { ...threadRun("next"), createdAt: "2026-08-16T00:00:01.000Z" };
+    const next = { ...initial, activeRuns: [newer] };
+    expect(directRunReceipt(next, "user", "space")).toBeNull();
+    expect(threadRunError(next)).toBeNull();
+    expect(threadRunError({ ...initial, activeRuns: [{ ...newer, threadId: "other" }] })).toBe(
+      run.error,
     );
   });
 

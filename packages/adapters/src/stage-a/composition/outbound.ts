@@ -287,6 +287,7 @@ type Attempt = {
   acceptsImages?: boolean;
   runId?: string;
   replay?: string[][];
+  live?: string[][];
 };
 export function checkBody(
   body: string,
@@ -332,13 +333,16 @@ function verifyBody(
   const { history, prompt } = encodeConversation(step);
   const rows: Row[] = [...history, { role: "user", content: prompt }];
   if (history[0]?.role === "assistant") rows.unshift({ role: "user", content: CONVERSATION_START });
+  // An outside read can withdraw the last paid tool. Its historical delta
+  // still needs the original dispatches even if this attempt has no paid binding.
+  const namesOnly = (names: string[]) => names.map((name) => ({ name }));
   const projected = afterTools(
     step,
     attempt?.tail ?? [],
     rows,
     chat,
-    sentTools && attempt?.replay?.length
-      ? [...attempt.replay.map((names) => names.map((name) => ({ name }))), ...sentTools]
+    attempt?.replay?.length
+      ? [...attempt.replay.map(namesOnly), ...(sentTools ?? attempt.live?.map(namesOnly) ?? [])]
       : sentTools,
     attempt?.acceptsImages ?? true,
   );

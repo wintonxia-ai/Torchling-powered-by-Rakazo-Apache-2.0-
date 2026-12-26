@@ -68,6 +68,22 @@ describe("Volcengine Ark web search", () => {
     ]);
   });
 
+  it("visits nested citation lists once and keeps the first source for the URL", () => {
+    const source = { url: "https://example.test/article", title: "Original" };
+    const visit = vi.fn(() => [source]);
+    const references = {
+      get citations() {
+        return visit();
+      },
+    };
+    const hits = arkSearchHits({
+      message: { annotations: [references] },
+      output: [{ ...source, title: "Duplicate" }],
+    });
+    expect(hits).toEqual([{ ...source, snippet: "" }]);
+    expect(visit).toHaveBeenCalledOnce();
+  });
+
   it("calls the Responses API with web_search and the Ark alias", async () => {
     vi.stubEnv("WEB_SEARCH_ARK_API_KEY", " ark-key ");
     vi.stubEnv("WEB_SEARCH_ARK_MODEL", "ep-search");

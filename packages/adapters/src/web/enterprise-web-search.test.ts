@@ -256,6 +256,67 @@ describe("enterprise domestic web search", () => {
     }
   });
 
+  it("bounds a timed-out Ark request and an empty DashScope reply before loopback", async () => {
+    enableCompanyMode();
+    const peer = await listenSearx();
+    try {
+      vi.stubEnv("WEB_SEARCH_URL", `${peer.origin}/search`);
+      const timeouts = vi.spyOn(AbortSignal, "timeout");
+      const info = vi.spyOn(getLogger(), "info");
+      const requests: string[] = [];
+      const provider = enterpriseDomesticWebProvider(new KeylessHttpWebProvider(), {
+        prisma: {} as never,
+        secretStore: { load: async () => "" },
+        context,
+        loadCredentials: async () => [
+          { family: "volcengine-ark", apiKey: ARK_KEY, model: "ep-search" },
+          { family: "dashscope", apiKey: DASHSCOPE_KEY, model: "qwen-plus" },
+        ],
+        fetch: async (input, init) => {
+          requests.push(new URL(String(input)).hostname);
+          if (requests.length === 1) throw new DOMException("deadline", "TimeoutError");
+          expect(init?.signal?.aborted).toBe(false);
+          return Response.json({ search_info: { search_results: [] } });
+        },
+      });
+      const hits = await provider.search({ query: "fallback" }, context);
+      expect(hits[0]?.url).toBe("https://example.test/local");
+      expect(requests).toEqual(["ark.cn-beijing.volces.com", "dashscope.aliyuncs.com"]);
+      expect(timeouts.mock.calls.slice(0, 3)).toEqual([[8000], [8000], [4000]]);
+      expect(
+        info.mock.calls
+          .filter(([label]) => label === "web.search.diagnostic")
+          .map(([, fields]) => fields?.outcome),
+      ).toEqual(["timeout", "empty", "ok"]);
+    } finally {
+      await peer.close();
+    }
+  });
+
+  it("skips empty enterprise credentials and only queries configured SearXNG", async () => {
+    enableCompanyMode();
+    const peer = await listenSearx();
+    try {
+      vi.stubEnv("WEB_SEARCH_URL", `${peer.origin}/search`);
+      vi.stubEnv("WEB_SEARCH_API_KEY", "unrelated");
+      const remote = vi.fn(async () => Response.json(arkPayload()));
+      const provider = enterpriseDomesticWebProvider(new KeylessHttpWebProvider(), {
+        prisma: {} as never,
+        secretStore: { load: async () => "" },
+        context,
+        fetch: remote,
+        loadCredentials: async () => [
+          { family: "volcengine-ark", apiKey: " ", model: "ep-search" },
+        ],
+      });
+      const hits = await provider.search({ query: "local" }, context);
+      expect(hits[0]?.url).toBe("https://example.test/local");
+      expect(remote).not.toHaveBeenCalled();
+    } finally {
+      await peer.close();
+    }
+  });
+
   it("respects an explicit WEB_PROVIDER and environment key", async () => {
     enableCompanyMode();
     vi.stubEnv("WEB_PROVIDER", "dashscope");

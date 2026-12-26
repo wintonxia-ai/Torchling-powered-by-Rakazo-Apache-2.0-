@@ -1333,7 +1333,9 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             const result = await budget.finish(state, hold);
             if (result && result.receipt.usage.costMicros !== null)
               item.usage?.(result.receipt.usage.costMicros);
-            if (result) await trace.usage(result.receipt, result.cache);
+            // A replay-only pause settles its hold but has no inference trace.
+            if (result && result.receipt.usage.calls !== 0)
+              await trace.usage(result.receipt, result.cache);
             return result;
           },
         };

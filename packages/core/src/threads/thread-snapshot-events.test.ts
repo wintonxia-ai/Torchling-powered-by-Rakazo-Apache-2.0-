@@ -2568,6 +2568,34 @@ it("retains an anchored private failure without error text and ignores stale suc
   ).toEqual(failed?.run);
 });
 
+it("keeps the server settlement failure after a completed tool and a visible reply", () => {
+  const run = { id: "run", trigger: "user" as const, status: "running" };
+  const called = reduceThreadSnapshot<LiveThreadSnapshot>(
+    { ...liveSnapshot(), run, activeRuns: [run] },
+    {
+      type: "agent.tool.completed",
+      runId: "run",
+      seq: 4,
+    },
+  );
+  const replied = reduceThreadSnapshot(called, {
+    type: "thread.message.created",
+    runId: "run",
+    seq: 5,
+    payload: { messageId: "reply", role: "bot", blocks: [{ kind: "text", text: "done" }] },
+  });
+  const error = "缺少退出和用量证据，保留预占待核对";
+  const failed = reduceThreadSnapshot(replied, {
+    type: "run.failed",
+    runId: "run",
+    seq: 6,
+    payload: { error, retryable: true },
+  });
+  expect(failed?.run).toMatchObject({ status: "failed", error });
+  expect(failed?.run?.retryable).not.toBe(true);
+  expect(failed?.messages.at(-1)?.id).toBe("reply");
+});
+
 it("does not trust a retry flag after a hidden tool event", () => {
   const run = { id: "run", trigger: "user" as const, status: "running" };
   const active = { ...liveSnapshot(), run, activeRuns: [run] };
@@ -2580,7 +2608,7 @@ it("does not trust a retry flag after a hidden tool event", () => {
     type: "run.failed",
     runId: "run",
     seq: 5,
-    payload: { error: "private", retryable: true },
+    payload: { error: "出站历史与本轮输入不一致 [private]", retryable: true },
   });
   expect(failed?.run?.retryable).not.toBe(true);
   expect(failed?.run?.error).toBe("本次回复未完成，工具结果未能继续处理。");

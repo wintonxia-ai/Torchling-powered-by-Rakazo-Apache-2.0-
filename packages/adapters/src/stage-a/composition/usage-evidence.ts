@@ -19,7 +19,16 @@ export type Dispatch = {
   callId?: string;
   duplicate?: boolean;
 };
-const attempts = new WeakMap<ExecutionContext, { calls: Dispatch[]; reader?: Reader }>();
+const attempts = new WeakMap<
+  ExecutionContext,
+  { calls: Dispatch[]; reader?: Reader; replayPause?: true }
+>();
+// Only Pi can attest that an authorized sequential replay stopped at the next
+// approval before starting a model call. Missing telemetry alone proves nothing.
+export function recordReplayPause(ctx: ExecutionContext, writer?: Writer) {
+  const reader = writer && readers.get(writer);
+  if (reader && !attempts.has(ctx)) attempts.set(ctx, { calls: [], reader, replayPause: true });
+}
 export function beginDispatch(ctx: ExecutionContext, writer?: Writer) {
   const attempt = attempts.get(ctx) ?? { calls: [], reader: writer && readers.get(writer) };
   attempts.set(ctx, attempt);
@@ -37,6 +46,10 @@ export async function usageEvidence(ctx: ExecutionContext, sent: number, start: 
   const attempt = attempts.get(ctx);
   if (!attempt) return;
   const { calls, reader } = attempt;
+  if (attempt.replayPause)
+    return !calls.length && sent === 0
+      ? { local: new Set<string>(), measured: [] as string[], replayPause: true as const }
+      : null;
   if (
     calls.some((c) => c.transports > 1 || c.duplicate) ||
     calls.filter((c) => c.transports === 1).length !== sent

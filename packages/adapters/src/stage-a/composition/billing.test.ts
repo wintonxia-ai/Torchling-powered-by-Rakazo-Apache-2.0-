@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import { reference } from "../intent/digest.js";
 import type { State } from "./billing.js";
 import { account, combineUsage } from "./billing.js";
-import { beginDispatch, usageWriter } from "./usage-evidence.js";
+import { beginDispatch, recordReplayPause, usageWriter } from "./usage-evidence.js";
 
 const bounds = {
   tokens: 2000000,
@@ -182,6 +182,69 @@ it("keeps missing, fractional or invalid native currency prices pending", () => 
 });
 
 const hold: Ref = { id: "hold", rev: "1", digest: "a".repeat(64) };
+it("settles a verified pause between two sequential approvals without billing another model call", async () => {
+  const rows: unknown[] = [];
+  const { service, state } = fixture(rows);
+  state.ctx = { ...ctx, trace: { ...ctx.trace, inferenceId: "resume-between-approvals" } };
+  state.sent = 0;
+  expect(await service.finish(state, hold)).toBeNull();
+  const writer = usageWriter(
+    { usageRecord: { findMany: async () => rows } } as never,
+    async () => {},
+  );
+  recordReplayPause(state.ctx, writer);
+  const exit = await service.finish(state, hold);
+  expect(exit?.receipt.usage).toMatchObject({ calls: 0, steps: 0, tokens: 0, costMicros: "0" });
+  if (!exit) throw Error("missing receipt");
+  const op = service.estimate(state).operation;
+  await service.billing(exit.tx, async (tx) => {
+    const client = {
+      query: vi
+        .fn()
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              actor: op.actor,
+              action: op.action,
+              operation_id: op.operationId,
+              operation_digest: op.digest,
+              root_id: op.rootId,
+              payer_id: tx.payer,
+              reservation_digest: hold.digest,
+              state: "held",
+              bounds,
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rowCount: 1 }),
+    };
+    const billing = startPrivateWorkflow.intent.billingPorts(() => ({ ...tx, client }));
+    const reserved = { ...hold, id: `hold-${hold.digest}` };
+    expect(await billing.settle(reserved, exit.receipt, exit.tx, exit.signal)).toEqual(
+      exit.receipt.receiptRef,
+    );
+    rows.push(first);
+    expect(await tx.verify(exit.receipt, op)).toBe(false);
+  });
+});
+it("never clears a replay pause against an attempted dispatch or a missing usage writer", async () => {
+  const { service, state } = fixture([]);
+  state.ctx = { ...ctx };
+  recordReplayPause(state.ctx);
+  expect(await service.finish(state, hold)).toBeNull();
+  const writer = usageWriter(
+    { usageRecord: { findMany: async () => [] } } as never,
+    async () => {},
+  );
+  recordReplayPause(state.ctx, writer);
+  beginDispatch(state.ctx, writer).transports++;
+  expect(await service.finish(state, hold)).toBeNull();
+  expect(state.ambiguous).toBe(true);
+});
 function resumedMimo(localCount: number) {
   const provider = "xiaomi",
     model = "mimo-v2.6-flash";

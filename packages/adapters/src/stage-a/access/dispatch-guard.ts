@@ -63,6 +63,7 @@ export type AuthorizedTurn = {
       api: string;
       tail: Context["messages"];
       replay?: string[][];
+      live?: string[][];
       runId?: string;
       emptyReasoning?: boolean;
       acceptsImages?: boolean;
@@ -246,7 +247,7 @@ export function wireGuard(
       ? {
           api,
           runId: a.initial.ctx.trace.runId,
-          replay: toolRounds(a.initial.ctx).replay,
+          ...toolRounds(a.initial.ctx),
           emptyReasoning,
           acceptsImages,
           tail: structuredClone(

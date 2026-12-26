@@ -147,10 +147,6 @@ export async function dashscopeSearch(
       messages: [{ role: "user", content: query }],
       enable_search: true,
       search_options: { enable_source: true, search_strategy: "standard" },
-      extra_body: {
-        enable_search: true,
-        search_options: { enable_source: true, search_strategy: "standard" },
-      },
     }),
   });
   return dashscopeSearchHits(payload);

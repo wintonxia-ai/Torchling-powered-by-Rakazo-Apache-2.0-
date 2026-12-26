@@ -317,7 +317,10 @@ function reduce(prev: LiveThreadSnapshot, event: ThreadSnapshotEvent): LiveThrea
           ? {
               ...endedRun,
               status: "failed",
-              error: endedRun.toolStarted ? TOOL_REPLY_FAILURE : failure,
+              error:
+                endedRun.toolStarted && failure.startsWith("出站历史与本轮输入不一致")
+                  ? TOOL_REPLY_FAILURE
+                  : failure,
               ...(payload.retryable === true &&
               !endedRun.toolStarted &&
               failure !== TOOL_REPLY_FAILURE

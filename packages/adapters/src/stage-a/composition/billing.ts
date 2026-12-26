@@ -150,17 +150,21 @@ export function account(r: Runtime, pool: Pool | undefined) {
         ))
     )
       return null;
-    const aggregate = combineUsage(
-      row,
-      state.sent ?? 0,
-      targets
-        ? targets.map(
-            (t) =>
-              config().models.find((x) => x.provider === t.provider && x.model === t.model)
-                ?.microsPerToken,
-          )
-        : rate?.microsPerToken,
-    );
+    // No provider receipt exists between two approvals in one tool batch.
+    // The exact empty scan above must also pass on the settlement re-read.
+    const aggregate = evidence?.replayPause
+      ? { id: `usage-${digest([t.inferenceId, "replay-pause"])}`, tokens: 0, micros: 0 }
+      : combineUsage(
+          row,
+          state.sent ?? 0,
+          targets
+            ? targets.map(
+                (t) =>
+                  config().models.find((x) => x.provider === t.provider && x.model === t.model)
+                    ?.microsPerToken,
+              )
+            : rate?.microsPerToken,
+        );
     if (!aggregate) return null;
     const actual = {
       tokens: aggregate.tokens,

@@ -63,10 +63,6 @@ describe("DashScope web search", () => {
         messages: [{ role: "user", content: "今日新闻" }],
         enable_search: true,
         search_options: { enable_source: true, search_strategy: "standard" },
-        extra_body: {
-          enable_search: true,
-          search_options: { enable_source: true, search_strategy: "standard" },
-        },
       });
       return Response.json({
         search_info: {

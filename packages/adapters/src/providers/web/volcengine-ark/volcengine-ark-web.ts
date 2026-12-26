@@ -45,6 +45,8 @@ function pushHit(hits: SearchHit[], value: unknown): void {
   });
 }
 
+const citationKeys = ["annotations", "citations", "references", "sources", "search_results"];
+
 function walk(value: unknown, hits: SearchHit[], depth = 0): void {
   if (depth > 8 || value == null) return;
   if (Array.isArray(value)) {
@@ -62,7 +64,7 @@ function walk(value: unknown, hits: SearchHit[], depth = 0): void {
   ) {
     pushHit(hits, row);
   }
-  for (const key of ["annotations", "citations", "references", "sources", "search_results"]) {
+  for (const key of citationKeys) {
     const nested = row[key];
     if (Array.isArray(nested)) {
       for (const item of nested) {
@@ -71,14 +73,16 @@ function walk(value: unknown, hits: SearchHit[], depth = 0): void {
           if (url) hits.push({ url, title: url, snippet: "" });
         } else walk(item, hits, depth + 1);
       }
-    }
+    } else if (nested && typeof nested === "object") walk(nested, hits, depth + 1);
   }
   for (const text of [row.text, row.content, row.output_text, row.summary]) {
     hits.push(...markdownCitationHits(text));
   }
   const message = asRecord(row.message);
   if (message) walk(message, hits, depth + 1);
-  for (const nested of Object.values(row)) {
+  for (const key of Object.keys(row)) {
+    if (key === "message" || citationKeys.includes(key)) continue;
+    const nested = row[key];
     if (nested && typeof nested === "object") walk(nested, hits, depth + 1);
   }
 }

@@ -21,6 +21,36 @@ const computerStates: ReadonlySet<unknown> = new Set<ComputerStatus["state"]>([
   "error",
 ]);
 
+// A new send may reach the thread before its run replaces the failed one.
+// Keep the durable messages and run intact for history and status checks.
+function supersededFailure(snapshot: ThreadSnapshot) {
+  const run = snapshot.run;
+  if (snapshot.groupId || run?.status !== "failed" || run.threadId !== snapshot.threadId)
+    return false;
+  if (
+    snapshot.activeRuns?.some(
+      (next) =>
+        next.id !== run.id &&
+        next.threadId === run.threadId &&
+        next.botId === run.botId &&
+        Date.parse(next.createdAt) >= Date.parse(run.createdAt),
+    )
+  )
+    return true;
+  const source = snapshot.messages.find(
+    (m) => m.threadId === run.threadId && m.role === "user" && m.runId === run.id,
+  );
+  return snapshot.messages.some(
+    (m) =>
+      m.threadId === run.threadId &&
+      m.role === "user" &&
+      m.id !== source?.id &&
+      (source?.seq != null && m.seq != null
+        ? m.seq > source.seq
+        : Date.parse(m.createdAt) > Date.parse(source?.createdAt ?? run.createdAt)),
+  );
+}
+
 /** Resolve against the durable source link. Never infer a match from text or row order. */
 export function directRunReceipt(
   snapshot: ThreadSnapshot | null,
@@ -39,6 +69,7 @@ export function directRunReceipt(
     !snapshot.botId ||
     snapshot.botId !== run.botId ||
     run.threadId !== snapshot.threadId ||
+    supersededFailure(snapshot) ||
     (run.status !== "running" && run.status !== "queued" && run.status !== "failed")
   )
     return null;
@@ -70,7 +101,13 @@ export function threadRunError(
   dismissedRunIds?: ReadonlySet<string>,
 ): string | null {
   const run = snapshot?.run;
-  if (run?.status !== "failed" || dismissedRunIds?.has(run.id)) return null;
+  if (
+    !snapshot ||
+    run?.status !== "failed" ||
+    dismissedRunIds?.has(run.id) ||
+    supersededFailure(snapshot)
+  )
+    return null;
   return run.error ?? null;
 }
 

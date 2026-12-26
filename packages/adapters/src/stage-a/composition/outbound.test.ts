@@ -13,6 +13,7 @@ import { expect, it, vi } from "vitest";
 import { approvalPausedToolResult } from "../../approvals/approval-effect.js";
 import type { TurnCheckpoint } from "../../runs/turn/turn-checkpoint.js";
 import { PiAgentRuntime } from "../../runtime/pi/pi-runtime.js";
+import { withdrawTool } from "../../runtime/pi/stage-a-bridge/hooks.js";
 import { builtinAgentTools } from "../../tools/builtin.tool-definition.js";
 import { nativeTools } from "../../tools/native-work/native-work.tool-definition.js";
 import { checkAction } from "../access/check-action.js";
@@ -65,6 +66,7 @@ const tool = {
 
 function approvedArgs(name: string, index = 0) {
   if (name === "remember") return { operations: [{ action: "add", content: "偏好绿茶" }] };
+  if (name === "web_search") return { query: "public catalog" };
   if (name === "web_fetch") return { url: "https://example.test/" + String(index) };
   if (name === "torchling_task_create") return { title: "示例任务", dueAt: "2030-01-01T09:00" };
   return { name: "a" };
@@ -73,7 +75,14 @@ async function loopback(
   useTool = false,
   mimo?: "plain" | "thinking" | "compat-thinking",
   preamble?: string,
-  approval?: { name: string; parallel?: boolean; localErrors?: number },
+  approval?: {
+    name: string;
+    parallel?: boolean;
+    localErrors?: number;
+    before?: string[];
+    batch?: boolean;
+    hit?: boolean;
+  },
 ) {
   const requests: string[] = [];
   const server = createServer(async (req, res) => {
@@ -82,7 +91,11 @@ async function loopback(
     const chunks: Buffer[] = [];
     for await (const part of req) chunks.push(Buffer.from(part));
     requests.push(Buffer.concat(chunks).toString());
-    const call = useTool && requests.length <= (approval?.localErrors ? 3 : 1);
+    const before = approval?.before ?? [];
+    const name = before[requests.length - 1] ?? approval?.name ?? tool.name;
+    const call =
+      useTool &&
+      requests.length <= (approval?.localErrors ? 3 : approval?.batch ? 1 : 1 + before.length);
     const delta = call
       ? {
           role: "assistant",
@@ -90,15 +103,21 @@ async function loopback(
           ...(mimo === "thinking" || mimo === "compat-thinking"
             ? { reasoning_content: "fixture thought" }
             : {}),
-          tool_calls: (approval?.parallel ? ["call_A", "call_B"] : ["call_A"]).map((id, index) => ({
-            index,
-            id: requests.length === 1 ? id : id + String(requests.length),
-            type: "function",
-            function: {
-              name: approval?.name ?? "skill_read",
-              arguments: JSON.stringify(approvedArgs(approval?.name ?? tool.name, index)),
-            },
-          })),
+          tool_calls: (approval?.parallel || approval?.batch
+            ? ["call_A", "call_B"]
+            : ["call_A"]
+          ).map((id, index) => {
+            const toolName = approval?.batch && index === 1 ? approval.name : name;
+            return {
+              index,
+              id: requests.length === 1 ? id : id + String(requests.length),
+              type: "function",
+              function: {
+                name: toolName,
+                arguments: JSON.stringify(approvedArgs(toolName, index)),
+              },
+            };
+          }),
         }
       : { role: "assistant", content: "已完成" };
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -106,7 +125,7 @@ async function loopback(
       "data: " +
         JSON.stringify({
           id: "fixture",
-          ...(approval?.localErrors
+          ...(approval?.localErrors || approval?.before
             ? { usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }
             : {}),
           choices: [{ index: 0, delta, finish_reason: call ? "tool_calls" : "stop" }],
@@ -122,6 +141,9 @@ async function loopback(
   const attempts = vi.fn();
   const initialPrompt = "请核对";
   const executeTool = vi.fn(async () => ({ content: "技能资料" }));
+  let tainted = false;
+  const usageCounts: number[] = [];
+  const withdrawn = (name: string) => tainted && name === "generate_image";
   const checkpoints = new Map<string, () => string>();
   let checkpoint: string | undefined;
   const applied = vi.fn(async (name: string, args: unknown, id: string) => ({
@@ -136,7 +158,12 @@ async function loopback(
     mutate?: (data: Payload) => void,
     tools = approval
       ? [...builtinAgentTools, ...nativeTools]
-          .filter((t) => t.name === approval.name)
+          .filter(
+            (t) =>
+              t.name === approval.name ||
+              approval.before?.includes(t.name) ||
+              (approval.before && !checkpoint && t.name === "generate_image"),
+          )
           .map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))
       : useTool
         ? [tool]
@@ -186,7 +213,17 @@ async function loopback(
       tools.map((t) => ToolDefinitionSchema.parse(t)),
     );
     const system = systemSlot(ctx, step);
+    let paused: string | undefined;
+    const paid = tools.some((t) => t.name === "generate_image");
+    const currentStep = () =>
+      tainted && paid
+        ? buildStepRequest(
+            step.layers,
+            step.tools.filter((t) => !withdrawn(t.name)),
+          )
+        : step;
     const input: AgentRunRequest = {
+      ...(paid && { [withdrawTool]: withdrawn }),
       botId: "bot",
       threadId: "t",
       runId: "r",
@@ -200,7 +237,26 @@ async function loopback(
             onCheckpoint: async (capture: () => string, id: string) => {
               checkpoints.set(id, capture);
             },
-            executeTool: checkpoint ? applied : async () => approvalPausedToolResult(),
+            executeTool: async (name: string, args: unknown, id: string) => {
+              if (name === "web_search") {
+                tainted = true;
+                return {
+                  results: approval.hit
+                    ? [{ title: "example", url: "https://example.test/0" }]
+                    : [],
+                };
+              }
+              if (
+                checkpoint &&
+                JSON.parse(id).at(-1) === JSON.parse(checkpoint).pendingToolCallId
+              ) {
+                if (name === "web_fetch") tainted = true;
+                return applied(name, args, id);
+              }
+              if (checkpoint && !approval.before) return applied(name, args, id);
+              paused ??= id;
+              return approvalPausedToolResult();
+            },
           }
         : { executeTool }),
       model: isMimo
@@ -217,14 +273,14 @@ async function loopback(
     const sentTools: (typeof step.tools)[] = [];
     const start = Date.now();
     const receipts: object[] = [];
-    if (checkpoint && approval?.localErrors) {
+    if ((checkpoint && approval?.localErrors) || approval?.before) {
       input.onUsage = usageWriter(
         { usageRecord: { findMany: async () => receipts } } as never,
         async (event) => {
           receipts.push({ ...event, id: "measured-" + receipts.length });
         },
       );
-      for (let i = 0; i < approval.localErrors; i++) {
+      for (let i = 0; i < (approval.localErrors ?? 0); i++) {
         const callId = "refused-" + i;
         const local = beginDispatch(ctx, input.onUsage);
         local.callId = callId;
@@ -242,7 +298,7 @@ async function loopback(
       {
         signal,
         async sent() {
-          sentTools.push(step.tools);
+          sentTools.push(currentStep().tools);
         },
         initial: { ctx, system, step },
         ports: { ...createFailClosedStageAPorts(), verifyOutbound: async () => permission },
@@ -255,9 +311,9 @@ async function loopback(
           mutate?.(data);
           const request = checkBody(
             mutate ? JSON.stringify(data) : raw,
-            step,
+            currentStep(),
             attempt,
-            approval ? sentTools : undefined,
+            paid ? sentTools : undefined,
           );
           guardSources(sources, request);
           guardSources(sources, data);
@@ -279,14 +335,25 @@ async function loopback(
           signal: AbortSignal.timeout(12000),
         }))
           events.push(event);
-        if (approval && !checkpoint) {
-          const capture = [...checkpoints.entries()].find(([id]) => id.includes("call_A"))?.[1];
+        if (approval?.before) {
+          const evidence = await usageEvidence(ctx, sentTools.length, start);
+          expect(evidence?.measured).toEqual(sentTools.map((_, i) => `measured-${i}`));
+          usageCounts.push(sentTools.length);
+        }
+        if (paused) {
+          const pendingToolCallId = JSON.parse(paused).at(-1);
+          const capture = checkpoints.get(paused);
           if (!capture) throw Error("missing pause");
           checkpoint = capture();
-          expect(JSON.parse(checkpoint)).toMatchObject({
-            pendingToolCallId: "call_A",
-            sentToolNames: [[approval.name]],
-          });
+          const saved: TurnCheckpoint = JSON.parse(checkpoint);
+          expect(saved.pendingToolCallId).toBe(pendingToolCallId);
+          expect(saved.sentToolNames?.map((names) => [...names].sort())).toEqual(
+            requests.map((raw) =>
+              JSON.parse(raw)
+                .tools.map((t: { function: { name: string } }) => t.function.name)
+                .sort(),
+            ),
+          );
           return;
         }
         expect(events).toContainEqual(
@@ -306,6 +373,7 @@ async function loopback(
   return {
     run,
     requests,
+    usageCounts,
     attempts,
     executeTool,
     applied,
@@ -830,6 +898,71 @@ it.each([
   30000,
 );
 
+it.each([
+  { n: 1, hit: false },
+  { n: 2, hit: false },
+  { n: 2, hit: true },
+])("resumes web_fetch after $n web_search rounds (hit $hit)", async ({ n, hit }) => {
+  const l = await loopback(true, "thinking", undefined, {
+    name: "web_fetch",
+    before: Array(n).fill("web_search"),
+    hit,
+  });
+  try {
+    await l.run([...prior]);
+    expect(l.requests).toHaveLength(n + 1);
+    await l.run([...prior]);
+    expect(l.applied).toHaveBeenCalledOnce();
+    expect(l.requests).toHaveLength(n + 2);
+    expect(l.usageCounts).toEqual([n + 1, 1]);
+    expect(l.requests[0]).toContain("generate_image");
+    expect(l.requests.at(-1)).not.toContain("generate_image");
+    expect(received(l.requests.at(-1)!).filter((m) => m.role === "tool")).toHaveLength(n + 1);
+  } finally {
+    l.close();
+  }
+});
+it("rejects a forged withdrawal between search and web_fetch before the next POST", async () => {
+  const l = await loopback(true, "thinking", undefined, {
+    name: "web_fetch",
+    before: ["web_search"],
+  });
+  try {
+    await l.run([]);
+    l.alterCheckpoint((saved) => {
+      const delta = saved.messages.find(
+        (m) => m.role === "system" && m.content === "" && m.toolsRemoved?.length,
+      );
+      if (delta?.role !== "system") throw Error("missing tool delta");
+      delta.toolsRemoved = [];
+    });
+    await expect(l.run([])).rejects.toThrow("tool-denied");
+    expect(l.requests).toHaveLength(2);
+  } finally {
+    l.close();
+  }
+});
+
+it.each([true, false])(
+  "finishes remember and web_fetch after two pauses (single batch %s)",
+  async (batch) => {
+    const l = await loopback(true, "thinking", undefined, {
+      name: "web_fetch",
+      before: ["remember"],
+      batch,
+    });
+    try {
+      await l.run([]);
+      await l.run([]);
+      await l.run([]);
+      expect(l.applied.mock.calls.map((c) => c[0])).toEqual(["remember", "web_fetch"]);
+      expect(l.requests).toHaveLength(batch ? 2 : 3);
+      expect(l.usageCounts).toEqual(batch ? [1, 0, 1] : [1, 1, 1]);
+    } finally {
+      l.close();
+    }
+  },
+);
 it.each([1, 2])(
   "pairs a resumed MiMo stop with three real dispatches after %i local SDK errors",
   async (localErrors) => {
