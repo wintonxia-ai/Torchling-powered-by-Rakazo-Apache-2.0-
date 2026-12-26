@@ -543,7 +543,7 @@ export class MeetingControl {
         d.sfu.deleteRoom(room.roomName),
         d.bridge("close", { meetingId: id, roomSid: room.roomSid }),
       );
-    if (d.runtimeBridge)
+    if (d.runtimeBridge && room.meeting.startedAt !== null)
       cleanup.push(
         d.runtimeBridge.archive({
           sessionId: a.sessionId,

@@ -72,16 +72,22 @@ export function readLiveMeetingsEnabled(spaceId = ""): boolean {
   return false;
 }
 
-function meFlag(payload: unknown): boolean | null {
+function booleanFlag(value: unknown): boolean | null {
+  if (!value || typeof value !== "object") return null;
+  const flag = (value as { liveMeetingsEnabled?: unknown }).liveMeetingsEnabled;
+  return typeof flag === "boolean" ? flag : null;
+}
+
+export function meFlag(payload: unknown): boolean | null {
   if (!payload || typeof payload !== "object") return null;
   const root = payload as Record<string, unknown>;
-  const me =
-    (root.me as Record<string, unknown> | undefined) ??
-    (root.json as Record<string, unknown> | undefined)?.me ??
-    root;
-  if (!me || typeof me !== "object") return null;
-  const flag = (me as { liveMeetingsEnabled?: unknown }).liveMeetingsEnabled;
-  return typeof flag === "boolean" ? flag : null;
+  const json =
+    root.json && typeof root.json === "object" ? (root.json as Record<string, unknown>) : undefined;
+  for (const candidate of [root.me, json?.me, json, root]) {
+    const flag = booleanFlag(candidate);
+    if (flag !== null) return flag;
+  }
+  return null;
 }
 
 export async function probeLiveMeetingsEnabled(spaceId: string): Promise<boolean> {

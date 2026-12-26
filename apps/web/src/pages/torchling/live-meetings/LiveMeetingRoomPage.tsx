@@ -98,7 +98,6 @@ export function LiveMeetingRoomPage({
   );
   const [loadError, setLoadError] = useState<string | null>(null);
   const [consoleOpen, setConsoleOpen] = useState(false);
-  const [mobileTab, setMobileTab] = useState<"transcript" | "cards">("transcript");
   const [turnMap, setTurnMap] = useState<Record<string, string>>({});
   const [stopError, setStopError] = useState<string | null>(null);
   const mobile = useNarrowLayout(compact);
@@ -227,27 +226,7 @@ export function LiveMeetingRoomPage({
         />
         {mobile ? (
           <div className="min-w-0 border-t">
-            <div className="flex flex-wrap gap-2 p-2">
-              <Button
-                size="sm"
-                variant={mobileTab === "transcript" ? "secondary" : "ghost"}
-                onClick={() => setMobileTab("transcript")}
-              >
-                字幕
-              </Button>
-              <Button
-                size="sm"
-                variant={mobileTab === "cards" ? "secondary" : "ghost"}
-                onClick={() => setMobileTab("cards")}
-              >
-                Bot 卡片
-              </Button>
-            </div>
-            <MeetingSidePanel
-              transcripts={mobileTab === "transcript" ? transcripts : []}
-              cards={mobileTab === "cards" ? cards : []}
-              compact
-            />
+            <MeetingSidePanel transcripts={transcripts} cards={cards} compact />
           </div>
         ) : (
           <MeetingSidePanel transcripts={transcripts} cards={cards} />

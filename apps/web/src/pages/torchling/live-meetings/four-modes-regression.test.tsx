@@ -25,6 +25,15 @@ vi.mock("../../../components/IconTooltip", () => ({
   IconTooltip: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock("../../../stage-a/live/transport", () => ({ useLiveRefresh: () => undefined }));
+vi.mock("../../../shell-v3/KeepAliveHost", () => ({
+  useKeepAliveActive: () => true,
+  useKeepAliveRouteSnapshot: () => ({
+    params: new URLSearchParams(),
+    pathParams: {},
+    route: "workbench",
+    activeSpaceId: "space",
+  }),
+}));
 
 const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
 

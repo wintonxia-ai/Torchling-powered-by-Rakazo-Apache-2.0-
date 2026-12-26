@@ -187,8 +187,42 @@ it("renders desktop 1280 and mobile 390 control labels without clipping", async 
     "让我的 Bot 发言",
   );
   expect(host.querySelector('[data-testid="meeting-controls"]')?.textContent).toContain("离开");
-  expect(host.textContent).toContain("字幕");
+  expect(host.textContent).toContain("实时听记");
   expect(host.textContent).toContain("Bot 卡片");
+  expect(
+    [...host.querySelectorAll("button")].filter((button) => button.textContent === "字幕"),
+  ).toHaveLength(0);
+});
+
+it("keeps a single Bot 卡片 and 实时听记 tab group on compact and 390px phone layouts", async () => {
+  const countTabs = () => {
+    const buttons = [...host.querySelectorAll("button")];
+    return {
+      cards: buttons.filter((button) => button.textContent === "Bot 卡片").length,
+      transcripts: buttons.filter((button) => button.textContent === "实时听记").length,
+      captions: buttons.filter((button) => button.textContent === "字幕").length,
+    };
+  };
+  await render(<LiveMeetingRoomPage compact fixture={fixture("owner")} />);
+  expect(host.querySelector('[data-layout="mobile"]')).not.toBeNull();
+  expect(countTabs()).toEqual({ cards: 1, transcripts: 1, captions: 0 });
+
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("max-width: 844px"),
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    dispatchEvent() {
+      return false;
+    },
+    onchange: null,
+  }));
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+  await render(<LiveMeetingRoomPage fixture={fixture("owner")} />);
+  expect(host.querySelector('[data-layout="mobile"]')).not.toBeNull();
+  expect(countTabs()).toEqual({ cards: 1, transcripts: 1, captions: 0 });
 });
 
 it("isolates owner, guest and host bot actions", async () => {
