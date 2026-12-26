@@ -19,6 +19,7 @@ import { governs, resources, visible } from "@rakazo/db";
 import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
 import { evaluatePolicy } from "../composition/effective-policy.js";
 import { MANAGED_DESKTOP_ACTION_TOOLS } from "../composition/paid-tools.js";
+import { isStageRead } from "../composition/personal-tools.js";
 
 type PolicyFacts = AccessFacts & {
   policyLayers?: PolicyLayers;
@@ -131,20 +132,8 @@ function confirm(c: AccessSubject, f: PolicyFacts, e: Effect, now: number): Gate
     layers: f.policyLayers,
     count: e.count,
     bytes: e.bytes,
-    write:
-      !readOnlyStorageNames.has(e.action) &&
-      ![
-        "read",
-        "send",
-        "policy_read",
-        "skill_read",
-        "computer_observe",
-        "browser_snapshot",
-        "list_files",
-        "read_file",
-        "list_secrets",
-        "request_takeover",
-      ].includes(e.action),
+    write: e.action !== "send" && !isStageRead(e.action),
+    personal: c.scope.channel === "native" && f.space === "private" && f.owner === c.scope.userId,
     actorId: c.scope.userId,
     group: meeting || c.scope.channel === "group",
     tainted: meeting || f.tainted,

@@ -16,7 +16,7 @@ import {
   stageHarnessLayers,
   ToolDefinitionSchema,
 } from "@rakazo/contracts/stage-a";
-import { skillReferenceNames } from "@rakazo/core";
+import { BACKGROUND_HELPER_TRIGGER, skillReferenceNames } from "@rakazo/core";
 import type { BoundTorchSkill } from "@rakazo/db";
 import { createPool, torchRoleSkillIssue } from "@rakazo/db";
 import {
@@ -57,7 +57,7 @@ import { nativeApprovalId } from "../access/check-action.js";
 import { platformFloor, renderPosition, systemSlot } from "../access/position.prompt.js";
 import { evolutionGate } from "../evolution/evolution-tools.js";
 import { digest, reference } from "../intent/digest.js";
-import { fundedTool } from "../intent/effects.js";
+import { fundedTool, personalTool } from "../intent/effects.js";
 import { windowParts, windowPort } from "../intent/window.js";
 import { buildStepRequest } from "../schedule/step-request.js";
 import type { State } from "./billing.js";
@@ -67,6 +67,15 @@ import type { PhaseOneServices } from "./mount.js";
 import { withStageAServices } from "./mount.js";
 import type { PaidTools } from "./paid-tools.js";
 import { defaultExpression, injectedPersona } from "./persona-prompt.js";
+import type { PersonalTools } from "./personal-tools.js";
+import {
+  isPersonalTool,
+  mountedPersonalTool,
+  needsTaintConfirmation,
+  personalReads,
+  personalScope,
+} from "./personal-tools.js";
+import { personalToolInstruction } from "./personal-tools.prompt.js";
 import { policyRead, policyReadTool, registerPolicyRead } from "./policy-read.js";
 import { regression } from "./regression.js";
 import { replyHistory } from "./reply-marker.js";
@@ -104,6 +113,8 @@ const AI_ORG_COLLAB_TOOL_SCHEMAS = new Map<string, Record<string, unknown>>(
 );
 
 type RecordState = {
+  runtime: Runtime;
+  personal?: PersonalTools;
   paid?: PaidTools;
   isAiOrg?: boolean;
   replyMarker?: string;
@@ -278,8 +289,14 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
     }
     const budget = account(r, payer);
     const authorize = async (ctx: ExecutionContext) =>
-      (await verify(r, ctx, operation(ctx.trace, ctx.identity, "read", ctx.scope), get(ctx).model))
-        .allowed;
+      (
+        await verify(
+          get(ctx).runtime,
+          ctx,
+          operation(ctx.trace, ctx.identity, "read", ctx.scope),
+          get(ctx).model,
+        )
+      ).allowed;
     async function currentSources(ctx: ExecutionContext) {
       const sources = await transaction(r.pool, ctx.scope, (db) => activeSources(db, ctx.scope));
       if (
@@ -298,7 +315,12 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
     }
     const verifyOutbound: A1Ports["verifyOutbound"] = async (ctx, step, signal) => {
       signal.throwIfAborted();
-      return verify(r, ctx, operation(ctx.trace, ctx.identity, "send", step), get(ctx).model);
+      return verify(
+        get(ctx).runtime,
+        ctx,
+        operation(ctx.trace, ctx.identity, "send", step),
+        get(ctx).model,
+      );
     };
     const ports: A1Ports = {
       verifyOutbound,
@@ -316,7 +338,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
       },
       async checkAction(ctx, e, _tx, signal) {
         signal.throwIfAborted();
-        return verify(r, ctx, e, get(ctx).model);
+        return verify(get(ctx).runtime, ctx, e, get(ctx).model);
       },
       async renderPosition(pin, signal) {
         signal.throwIfAborted();
@@ -374,6 +396,14 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                   ? "consult"
                   : "native",
         });
+        const helper = scope.trigger === BACKGROUND_HELPER_TRIGGER;
+        const candidate = personalScope(scope, s)
+          ? scope.personalTurn?.(s, runId, scope.trigger)
+          : undefined;
+        if (helper && !candidate?.helperThread) throw Error("后台助手缺少授权");
+        const runtime = candidate?.helperThread
+          ? { ...r, helperThread: candidate.helperThread }
+          : r;
         const model = request.model;
         const greeting = scope.trigger === "created";
         const {
@@ -383,7 +413,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
           skills,
           zone,
         } = await context(
-          r,
+          runtime,
           s,
           runId,
           scope.messageRef,
@@ -453,7 +483,9 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 mode ? reference(s.botId, mode.revision, mode) : reference(s.botId, "0", null),
               )
           : undefined;
+        const personal = await candidate?.bind(choice.personalMain && !choice.isAiOrg);
         const paid =
+          !helper &&
           !order &&
           !scope.skillCase &&
           !greeting &&
@@ -462,6 +494,8 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             ? await scope.paidTurn?.(s, r.pool)
             : undefined;
         active.set(ctx.trace.inferenceId, {
+          runtime,
+          personal,
           paid,
           isAiOrg: choice.isAiOrg === true,
           model,
@@ -651,6 +685,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             // before fitting, validating and encoding the complete step.
             const decisionName = WORK_REQUEST_DECISION_TOOL.name;
             const canRequest =
+              !helper &&
               s.channel === "native" &&
               !scope.skillCase &&
               scope.trigger !== "created" &&
@@ -671,19 +706,21 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               step.tools = [...step.tools, WORK_REQUEST_DECISION_TOOL];
             for (const def of greeting ? [] : step.tools)
               if (
-                paid?.accepts(def) ||
-                isAllowedReadOnlyStorage(def) ||
-                isAiOrgCollabTool(def) ||
-                (isComfySkillTool(def) && (await isAuthorizedComfyTool(def.name))) ||
-                (def.name === "work_request_decision" && canRequest) ||
-                (def.name === "skill_read" && ctx.skills.length) ||
-                isServicePostTool(def.name) ||
-                (await evolution.fresh(def)) ||
-                (def.name === "delegate_member" &&
-                  order?.delegation?.delegateTool &&
-                  ctx.ancestors.length === 1 &&
-                  ctx.ancestors[0] === s.botId &&
-                  ctx.trace.dispatchId === runId)
+                personal?.accepts(def) ||
+                (!helper &&
+                  (paid?.accepts(def) ||
+                    isAllowedReadOnlyStorage(def) ||
+                    isAiOrgCollabTool(def) ||
+                    (isComfySkillTool(def) && (await isAuthorizedComfyTool(def.name))) ||
+                    (def.name === "work_request_decision" && canRequest) ||
+                    (def.name === "skill_read" && ctx.skills.length) ||
+                    isServicePostTool(def.name) ||
+                    (await evolution.fresh(def)) ||
+                    (def.name === "delegate_member" &&
+                      order?.delegation?.delegateTool &&
+                      ctx.ancestors.length === 1 &&
+                      ctx.ancestors[0] === s.botId &&
+                      ctx.trace.dispatchId === runId)))
               )
                 tools.set(
                   def.name,
@@ -694,6 +731,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                   }),
                 );
             if (
+              !helper &&
               choice.canReadPolicy &&
               s.channel === "native" &&
               !greeting &&
@@ -724,6 +762,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                   goal: order ? "执行已确认工作单" : "答复当前问题",
                   procedure: [
                     choice.workflow,
+                    personalToolInstruction(tools),
                     choice.isAiOrg && !choice.workflow && tools.has("message_bot")
                       ? "需要同组织其他席位协同处理时，请调用 message_bot 传入目标席位 bot_id 发起协作，严禁在正文中伪造转交结果。"
                       : "",
@@ -735,12 +774,13 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                     tools.has("work_request_decision") ? STRUCTURED_DECISION_DISCIPLINE : "",
                     !greeting && s.channel !== "live_meeting"
                       ? (specialistDraftHandoffInstruction(
-                          isPersonalMainAssistant({
-                            positionSix: ctx.position?.six ?? null,
-                            skillIds: ctx.skills.map((skill) => skill.id),
-                            skillIndex: choice.skillIndex,
-                            personaIdentity: choice.personaIdentity,
-                          }),
+                          choice.personalMain ||
+                            isPersonalMainAssistant({
+                              positionSix: ctx.position?.six ?? null,
+                              skillIds: ctx.skills.map((skill) => skill.id),
+                              skillIndex: choice.skillIndex,
+                              personaIdentity: choice.personaIdentity,
+                            }),
                         ) ?? "")
                       : "",
                     !greeting && s.channel === "native" && mounted.length > 0
@@ -820,7 +860,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               if (step.tools.length) throw Error("开场白禁止工具");
               greetingAuthorization.set(request, async () => {
                 const action = operation(ctx.trace, ctx.identity, "send", step);
-                const decision = await verify(r, ctx, action, model);
+                const decision = await verify(get(ctx).runtime, ctx, action, model);
                 return decision.allowed && Date.parse(decision.validUntil) > Date.now();
               });
               return {
@@ -863,7 +903,8 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               tools: raw.tools.filter(
                 (t) =>
                   tools.has(t.name) &&
-                  (paid?.accepts(t) ||
+                  (personal?.accepts(t) ||
+                    paid?.accepts(t) ||
                     isAllowedReadOnlyStorage(t) ||
                     isAiOrgCollabTool(t) ||
                     t === policyReadTool ||
@@ -926,7 +967,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
           if (!(await authorize(ctx))) return;
           if (!ctx.skills.some((skill) => sameRef(skill, ref))) return;
           const fresh = await transaction(r.pool, ctx.scope, (db) =>
-            authority(r, db, ctx.scope, ctx.trace, ctx.skills),
+            authority(get(ctx).runtime, db, ctx.scope, ctx.trace, ctx.skills),
           );
           const found = fresh.projected.find(
             (x) => x.skill === ref.id && x.revision === ref.rev && x.version === ref.digest,
@@ -1057,13 +1098,19 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             await guard(ctx, projected, body);
             return { ctx, step: projected, system: systemSlot(ctx, projected) };
           },
-          async resolve(_client, input, abort) {
+          async resolve(client, input, abort) {
             abort.throwIfAborted();
             const args = input.args ?? {};
             checkModelData(args, null);
             const sources = await currentSources(ctx);
             guardSources(sources, args);
             const rules = currentPolicy(sources);
+            const personal = mountedPersonalTool(ctx, currentStep(), input.name);
+            if (
+              isPersonalTool(input.name) &&
+              (!personal || !(await item.personal?.current(input.name, args, client)))
+            )
+              throw Error("个人工具授权已失效");
             const bounded = paid?.permits(input.name) && (await paid.current(input.name));
             const storageRead =
               (ctx.scope.channel === "native" || ctx.scope.channel === "supervision") &&
@@ -1114,6 +1161,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 batch: rules?.batch ?? 5,
                 largeBytes: Math.min(65536, rules?.largeBytes ?? Infinity),
                 mandatory: ["tool", "commit"],
+                ...(personal ? { [personalTool]: input.name } : {}),
                 ...(bounded || storageRead || comfySkill || aiOrgCollab
                   ? { [fundedTool]: input.name }
                   : {}),
@@ -1129,13 +1177,15 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 bytes: Buffer.byteLength(JSON.stringify(args)),
                 contentDigest: digest(args),
                 impact: input.phase,
-                reversible: storageRead,
+                reversible: storageRead || (personal && personalReads.has(input.name)),
                 expiresAt: ctx.permission.validUntil,
                 decider: ctx.scope.userId,
               },
             };
           },
           async facts(_ctx, effect) {
+            const personal =
+              item.personal && mountedPersonalTool(ctx, currentStep(), effect.action);
             const funded =
               paid?.permits(effect.action) &&
               currentStep().tools.some((t) => t.name === effect.action) &&
@@ -1183,17 +1233,23 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                   );
                 }
               }
-              return checkedFacts(
+              const fresh = await authority(item.runtime, db, ctx.scope, ctx.trace, ctx.skills);
+              const checked = await checkedFacts(
                 db,
                 ctx,
-                await authority(r, db, ctx.scope, ctx.trace, ctx.skills),
+                fresh,
                 effect,
                 ctx.selectedModel!,
-                funded,
+                funded || (personal && "personalMain" in fresh && fresh.personalMain === true),
                 storageRead,
                 comfySkill,
                 aiOrgCollab,
               );
+              const tainted =
+                (personal || checked.managedDesktop) && needsTaintConfirmation(effect.action)
+                  ? await item.personal?.tainted()
+                  : undefined;
+              return { ...checked, tainted };
             });
           },
           async finish(ref) {

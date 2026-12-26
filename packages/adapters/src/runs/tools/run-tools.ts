@@ -17,6 +17,7 @@ import {
   toolRequiresExplicitApproval,
   toolResultTaintsRun,
 } from "@rakazo/core";
+import { normalizedHttpUrl } from "@rakazo/core/egress";
 import { toolEffectIdempotencyKey } from "@rakazo/core/node/approval-effect-key";
 import { companyWorkspaceOrg, isTrainingTool, managedDesktop } from "@rakazo/db";
 import { approvalActionName, buildApprovalAskBlock } from "../../approvals/approval-ask.js";
@@ -50,6 +51,12 @@ import { withApprovedTool, withCalendarTarget } from "../../stage-a/access/check
 import { currentAccess, toolDecision } from "../../stage-a/access/dispatch-guard.js";
 import { evaluatePolicy } from "../../stage-a/composition/effective-policy.js";
 import { MANAGED_DESKTOP_ACTION_TOOLS } from "../../stage-a/composition/paid-tools.js";
+import {
+  isHelperRead,
+  isOutsideRead,
+  mountedPersonalTool,
+  personalReads,
+} from "../../stage-a/composition/personal-tools.js";
 import { readToolRules } from "../../stage-a/composition/policy-read.js";
 import { digest } from "../../stage-a/intent/digest.js";
 import { executeStorageTool } from "../../storage/run-storage.js";
@@ -64,7 +71,7 @@ import {
   pauseForApproval,
   persistTurnCheckpoint,
 } from "../assembly/run-context.js";
-import { recordEffect } from "../lifecycle/run-effects.js";
+import { isSubagentToolExecution, recordEffect } from "../lifecycle/run-effects.js";
 import { enqueueSteeringContinuation, renewRunLease } from "../lifecycle/run-lifecycle.js";
 import { notifyRun } from "../lifecycle/run-notifications.js";
 import { noteComputerTaskStep, publishNarrationBeforeAsk } from "../lifecycle/run-progress.js";
@@ -171,6 +178,18 @@ export async function applyTool(
   observer?: AgentToolExecutionObserver,
 ) {
   ctx.state.toolStarted = true;
+  const access = currentAccess(ctx.runId);
+  if (
+    access &&
+    (ctx.run.trigger === BACKGROUND_HELPER_TRIGGER || isSubagentToolExecution(executionId)) &&
+    (!isHelperRead(name) || !mountedPersonalTool(access.initial.ctx, access.initial.step, name))
+  )
+    return refusal("helper_tool_unavailable", "后台助手仅可调用本轮授权的只读工具");
+  if (access && isOutsideRead(name)) {
+    // Set the flag before the first await. A parallel write must not race the read's result.
+    ctx.state.tainted = true;
+    ctx.state.taintedBeyondOwnComputer = true;
+  }
   // Refused there: a routine with its owner's computer is never offered update_bot.
   if (ctx.source.ownerComputerRoutine) return dispatchTool(ctx, name, args, executionId, observer);
   // A bot naming itself in bot_id means its own settings. Dropping it here sends the call down
@@ -653,6 +672,11 @@ async function dispatchTool(
   if (IMAGE_RETURNING_COMPUTER_TOOLS.has(name) && !ctx.computer.acceptsImages) {
     return refuse(refusal("model_cannot_see_images", MODEL_CANNOT_SEE_MESSAGE));
   }
+  // The site gate normalizes the URL. Bind the same value before replay lookup and Stage-A review.
+  if (name === "web_fetch" && currentAccess(ctx.runId)) {
+    const url = normalizedHttpUrl(String(args.url ?? ""));
+    if (url) args = { ...args, url };
+  }
   const scheduledApproval = ctx.tools.approvedReplays.nextRequest();
   // resolveToolRequest consumes the queue, so retain the approved request for the row comparison.
   const request = await resolveToolRequest(ctx, name, args, executionId);
@@ -686,7 +710,9 @@ async function dispatchTool(
     auto = false;
   if (orgId) {
     const { spaceId, userId, threadId, botId } = ctx.run;
-    const scope = currentAccess(ctx.runId)?.initial.ctx.scope;
+    const initial = currentAccess(ctx.runId)?.initial;
+    const scope = initial?.ctx.scope;
+    const personal = !!initial && mountedPersonalTool(initial.ctx, initial.step, request.name);
     if (
       scope &&
       (scope.orgId !== orgId ||
@@ -707,7 +733,7 @@ async function dispatchTool(
       : (request.resolvedTool ?? ctx.tools.connector.get(request.name));
     batch = connector?.batch ? batchActions(connector.batch, request.args) : undefined;
     const write = builtin
-      ? !READ_ONLY_AGENT_TOOLS.has(request.name)
+      ? !READ_ONLY_AGENT_TOOLS.has(request.name) && !(personal && personalReads.has(request.name))
       : connector?.readOnly !== true || !!batch;
     // A clean saved turn and the approved FIFO key identify a single resumed
     // call. A second attempt alone is a conservative review hint, not external
@@ -724,7 +750,7 @@ async function dispatchTool(
       ctx.state.effects.restoredPending.fingerprint ===
         toolEffectIdempotencyKey(ctx.runId, request.replayEffectToolName, request.args) &&
       !(await ctx.trust.receivedOutsideMessage());
-    manual = replay;
+    manual = replay || (personal && request.name === "schedule_create" && !!request.args.watch);
     const managedDesktopAction =
       builtin &&
       MANAGED_DESKTOP_ACTION_TOOLS.has(request.name) &&
@@ -732,7 +758,9 @@ async function dispatchTool(
       ctx.run.trigger === "user" &&
       ctx.source.ownerStartedRun &&
       (await managedDesktop(ctx.deps.prisma, { userId, spaceId }, botId))?.enabled === true;
-    const tainted = write && !replay && !managedDesktopAction && (await isRunTainted(ctx));
+    const managedNative = managedDesktopAction && scope?.channel === "native";
+    const tainted =
+      write && !replay && (!managedDesktopAction || managedNative) && (await isRunTainted(ctx));
     calendar =
       builtin &&
       isPersonalCalendarWrite(request.name) &&
@@ -746,6 +774,7 @@ async function dispatchTool(
         action,
         layers: enterprise ? { enterprise } : {},
         actorId: userId,
+        personal: personal || managedNative,
         calendar: calendar?.proof,
         group: !!ctx.thread.groupId,
         tainted,

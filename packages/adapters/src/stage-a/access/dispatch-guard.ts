@@ -211,6 +211,9 @@ export function meetingReadArgs(name: string, args: unknown, diskId: string | un
   if (!result.success) throw Error("在线会议读取范围无效");
   return { name, args: { ...result.data, space: diskId } };
 }
+
+import { isPersonalTool, mountedPersonalTool } from "../composition/personal-tools.js";
+
 export async function toolDecision(
   a: AuthorizedTurn,
   name: string,
@@ -222,6 +225,8 @@ export async function toolDecision(
   if (a.initial.ctx.scope.channel === "group") throw Error("群讨论禁用工具");
   if (a.initial.ctx.scope.channel === "supervision" && !readOnlyStorageNames.has(name))
     throw Error("督导通道禁用工具");
+  if (isPersonalTool(name) && !mountedPersonalTool(a.initial.ctx, a.initial.step, name))
+    throw Error("个人工具未绑定");
   const meeting = a.initial.ctx.scope.channel === "live_meeting";
   if (meeting) {
     const bounded = meetingReadArgs(name, args, a.meetingDiskId);
@@ -236,7 +241,8 @@ export async function toolDecision(
   if (
     !isDeepStrictEqual(ctx.scope, a.initial.ctx.scope) ||
     ctx.trace.runId !== a.initial.ctx.trace.runId ||
-    (meeting && effect.action !== name) ||
+    ((meeting || isPersonalTool(name) || isPersonalTool(effect.action)) &&
+      effect.action !== name) ||
     effect.operationId !== id
   )
     throw Error("工具执行范围不匹配");

@@ -69,6 +69,7 @@ export type Runtime = {
   org: string;
   key: string;
   caller?: Caller;
+  helperThread?: (scope: Scope, runId: string) => Promise<boolean>;
   signal: AbortSignal;
   policies?: unknown;
   reviewPolicies?: unknown;
@@ -487,7 +488,8 @@ export async function authority(
       'select 1 from public.threads where id=$1 and "botId"=$2 and "userId"=$3 and "spaceId"=$4 and "groupId" is null and "externalConversationId" is null',
       [s.threadId, s.botId, s.userId, s.spaceId],
     );
-    if (thread.rowCount !== 1) throw Error("会话归属无效");
+    if (r.helperThread ? !(await r.helperThread(s, t.runId)) : thread.rowCount !== 1)
+      throw Error("会话归属无效");
   }
   const identity = reference(s.userId, row.epoch, [
     member,
@@ -585,6 +587,8 @@ export async function authority(
     identity,
     mode,
     skills,
+    personalMain:
+      effective.main === true && !effective.post && !row.owner_id && row.owner === s.userId,
     instructions: effective.instructions,
     projected,
   };
@@ -819,6 +823,7 @@ export async function context(
         personaIdentity: projection.d3,
         persona: identity.snapshot,
         workflow,
+        personalMain: "personalMain" in b && b.personalMain === true,
         isAiOrg: Boolean(b.row.owner_id && b.row.owner_id === s.userId),
       },
       skills: b.skills,

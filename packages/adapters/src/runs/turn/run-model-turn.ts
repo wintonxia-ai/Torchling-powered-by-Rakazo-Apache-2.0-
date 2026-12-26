@@ -16,6 +16,7 @@ import { currentAccess } from "../../stage-a/access/dispatch-guard.js";
 import { platformFloor } from "../../stage-a/access/position.prompt.js";
 import { paidTurn } from "../../stage-a/composition/paid-tools.js";
 import { renderPersonaIdentity } from "../../stage-a/composition/persona-prompt.js";
+import { personalTurn } from "../../stage-a/composition/personal-tools.js";
 import {
   compileRuntimeHarness,
   resolveRuntimeDefaults,
@@ -256,6 +257,15 @@ export async function runModelTurn(
             {
               ...run,
               paidTurn: paidTurn(ctx, input),
+              personalTurn: turn.tools.workOrderBound
+                ? undefined
+                : personalTurn(
+                    ctx,
+                    turn.capabilities.userComputer === "paired",
+                    !!turn.computer.currentTurnFiles?.length ||
+                      !!turn.turnContext.currentTurnImages?.length ||
+                      !!turn.turnContext.turnBlocks?.some((b) => b.kind === "file"),
+                  ),
               cleanOwnerTurn: async () =>
                 ctx.source.ownerStartedRun &&
                 !run.delegatedFromRunId &&

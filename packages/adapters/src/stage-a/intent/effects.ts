@@ -11,6 +11,7 @@ import {
   UtcSchema,
 } from "@rakazo/contracts/stage-a";
 import { isMeetingRead } from "../composition/effective-policy.js";
+import { isPersonalTool } from "../composition/personal-tools.js";
 import { digest, reference } from "./digest.js";
 
 type Source = "file" | "parsedFile" | "mail" | "web" | "tool";
@@ -40,12 +41,14 @@ export type Arguments = {
   expiresAt: string;
   decider: string;
 };
+export const personalTool = Symbol("verified personal main assistant tool");
 export const fundedTool = Symbol("server-authorized tool");
 export type Policy = {
   ref: Ref;
   batch: number;
   largeBytes: number;
   [fundedTool]?: string;
+  [personalTool]?: string;
   mandatory: readonly string[];
 };
 export function classifyEffect(args: Arguments, policy: Policy) {
@@ -92,6 +95,8 @@ export function classifyEffect(args: Arguments, policy: Policy) {
   if (action === "export" && bytes >= policy.largeBytes) risks.push("大文件导出");
   // A live, tenant-scoped capability only admits the registered operation to
   // the native approval gate. Explicit enterprise asks still take precedence.
+  const personal =
+    args.scope.channel === "native" && policy[personalTool] === action && isPersonalTool(action);
   const funded =
     policy[fundedTool] === action &&
     ((args.scope.channel === "native" &&
@@ -114,10 +119,11 @@ export function classifyEffect(args: Arguments, policy: Policy) {
       (args.scope.channel === "live_meeting" && isMeetingRead(action)) ||
       (args.scope.channel === "supervision" && ["space_list", "space_read"].includes(action)));
   if (
-    (!funded && !reversible) ||
+    (!personal && !funded && !reversible) ||
     ["B11", "A03-8", "transferOwner", "changeCharter", "changeMembers"].includes(action) ||
     policy.mandatory.includes(action) ||
-    (!funded &&
+    (!personal &&
+      !funded &&
       !["read", "delete", "update", "move", "overwrite", "export"].includes(action) &&
       !risks.length)
   )

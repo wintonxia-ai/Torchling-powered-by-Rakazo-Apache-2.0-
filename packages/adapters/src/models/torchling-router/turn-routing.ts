@@ -15,6 +15,7 @@ import {
   torchRoleSkillIssue,
 } from "@rakazo/db";
 import type { leaderLetter } from "../../messaging/owner-leader-letter.js";
+import type { PersonalTurn } from "../../stage-a/composition/personal-tools.js";
 import { modelAiRecipient } from "../model-ai-recipient.js";
 import { delegateEngineering, openHandsRequest } from "./delegation.js";
 import type { Plan, RouterContext } from "./plan.js";
@@ -24,6 +25,7 @@ import { delegationGuidance } from "./routing-guide.js";
 import { designWorkflow, workflowRunEntry } from "./workflow-designer.js";
 
 export type Scope = {
+  personalTurn?: PersonalTurn;
   paidTurn?: import("../../stage-a/composition/paid-tools.js").PaidTurn;
   order?: {
     delegation?: Readonly<{

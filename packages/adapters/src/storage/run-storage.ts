@@ -104,6 +104,31 @@ const catalog = z.object({
   ),
 });
 
+// A file-space UUID is different from its native workspace id. Only the
+// authenticated run's live catalog knows both the mapping and the Bot grant.
+export async function privateWriteDisk(
+  db: Pick<PrismaClient, "$queryRaw">,
+  org: string,
+  run: Caller,
+) {
+  if (run.trigger !== "user") return;
+  const result = catalog
+    .extend({
+      org: z.literal(org),
+      uid: z.literal(run.userId),
+      spaces: z.array(catalog.shape.spaces.element.extend({ native: z.string().nullish() })),
+    })
+    .safeParse(await shared(db, org, run, "catalog", {}));
+  const disks = result.data?.spaces.filter(
+    (s) =>
+      s.kind === "private" &&
+      s.native === run.spaceId &&
+      s.permission === "manage" &&
+      UUID_RE.test(s.id),
+  );
+  return disks?.length === 1 ? disks[0]?.id : undefined;
+}
+
 async function threadHasAttachments(db: PrismaClient, run: Caller): Promise<boolean> {
   if (typeof db.artifact?.findFirst !== "function") return false;
   try {

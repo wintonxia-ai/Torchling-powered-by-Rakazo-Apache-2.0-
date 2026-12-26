@@ -61,6 +61,7 @@ import { resolveCompletedSecretLeftover } from "../../secrets/run-secret.js";
 import { scheduleRunSecretsExpiry } from "../../secrets/run-secrets-expiry.js";
 import { currentAccess, toolDecision } from "../../stage-a/access/dispatch-guard.js";
 import { toolCommitGuard } from "../../stage-a/access/tool-claim.js";
+import { mountedPersonalTool } from "../../stage-a/composition/personal-tools.js";
 import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
 import { RAKAZO_DOCS_URLS } from "../../tools/builtin-skills.prompt.js";
 import { CATALOG_LOAD, CATALOG_SEARCH } from "../../tools/lazy-tool-catalog.js";
@@ -488,11 +489,18 @@ export async function gateToolCall(
     (unidentifiedAction || (mandatoryInAnyRun && !authorization.action.approvalId))
   )
     return { result: refusal("approval_denied", "需要独立确认") };
+  // A personal read grant does not authorize an unknown HTTP destination or waive a user's ask rule.
+  const personalAsk =
+    access &&
+    mountedPersonalTool(access.initial.ctx, access.initial.step, name) &&
+    (approvalResolved.decision === "ask" || siteGate === "new");
   const plan =
     authorization || decisionRequest
       ? approvalResolved.decision === "deny"
         ? "deny"
-        : "allow"
+        : personalAsk
+          ? "ask"
+          : "allow"
       : (workspaceRule === "ask" ||
             unverifiedCalendar ||
             (calendar && approvalResolved.decision === "ask")) &&

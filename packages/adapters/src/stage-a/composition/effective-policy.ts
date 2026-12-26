@@ -10,6 +10,12 @@ import type { CalendarPrivacy } from "@rakazo/core";
 import { isPersonalCalendarWrite, privateCalendarWrite, toolRequiresApproval } from "@rakazo/core";
 import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
 import { digest } from "../intent/digest.js";
+import {
+  isStageRead,
+  localComputerTools,
+  needsTaintConfirmation,
+  personalWrites,
+} from "./personal-tools.js";
 
 export { type EffectivePolicy, effectivePolicy } from "@rakazo/contracts/stage-a";
 // The shared storage registry also contains attachment_read. Meetings never inherit
@@ -37,6 +43,7 @@ export type PolicyEvaluation = {
     expiresAt?: string;
   }[];
   tainted?: boolean;
+  personal?: boolean;
   group?: boolean;
 };
 // Inputs come from the resolved action and trusted run context. In particular,
@@ -60,19 +67,15 @@ export function evaluatePolicy(input: PolicyEvaluation) {
     mandatoryPolicyTools.some((x) => x === action) ||
     mandatoryPolicyActions.some((a) => a === category) ||
     action === "meta_create" ||
-    (input.write ??
-      (!readOnlyStorageNames.has(action) &&
-        ![
-          "read",
-          "policy_read",
-          "skill_read",
-          "computer_observe",
-          "browser_snapshot",
-          "list_files",
-          "read_file",
-          "list_secrets",
-          "request_takeover",
-        ].includes(action)));
+    personalWrites.has(action) ||
+    localComputerTools.has(action) ||
+    (input.write ?? !isStageRead(action));
+  const confirmTainted =
+    tainted &&
+    input.personal === true &&
+    !input.connector &&
+    !input.group &&
+    needsTaintConfirmation(action);
   const expired =
     !!policy.validUntil && (!Number.isFinite(now) || Date.parse(policy.validUntil) <= now!);
   let decision = policy.decision;
@@ -98,7 +101,7 @@ export function evaluatePolicy(input: PolicyEvaluation) {
     ![count, bytes].every((n) => Number.isSafeInteger(n) && n >= 0) ||
     matches(policy.deny) ||
     (policy.allow !== null && !matches(policy.allow)) ||
-    (writes && (policy.readOnly || tainted)) ||
+    (writes && (policy.readOnly || (tainted && !confirmTainted))) ||
     (tainted && (action === "personal_memory" || (input.group && action === "list_secrets"))) ||
     (meeting &&
       (input.connector || (!isMeetingRead(action) && action !== "read" && action !== "send"))) ||
@@ -106,6 +109,8 @@ export function evaluatePolicy(input: PolicyEvaluation) {
   )
     decision = "deny";
   else if (
+    confirmTainted ||
+    (input.personal && localComputerTools.has(action) && action !== "user_computer_list") ||
     matches(policy.manual) ||
     (writes && (count >= policy.batch || bytes >= policy.largeBytes)) ||
     (calendarWrite && !privateCalendar)

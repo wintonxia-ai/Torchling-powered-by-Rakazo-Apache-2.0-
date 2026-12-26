@@ -99,7 +99,10 @@ export function cleanModelText(value: string) {
 }
 function truncateText(s: string, n: number) {
   const chars = Array.from(s);
-  return chars.length <= n ? s : chars.slice(0, n - 1).join("") + "…";
+  if (chars.length <= n) return s;
+  const head = chars.slice(0, n - 1).join("");
+  // Do not turn a partial ASCII identifier into a standalone word at the cut.
+  return (/\w/.test(chars[n - 1] ?? "") ? head.replace(/\w+$/, "") : head) + "…";
 }
 export function clipField(value: string, limit: number) {
   const text = truncateText(value, limit);
