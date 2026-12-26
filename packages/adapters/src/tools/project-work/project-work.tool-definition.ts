@@ -59,9 +59,39 @@ const created = z.object({
   status: z.never().optional(),
 });
 
+// Match direct assertions and labelled receipts within a single clause.
+function claimsTask(text: string, attempted: boolean) {
+  const reply = text
+    .normalize("NFKC")
+    .replace(/[\p{Cf}\t *_~`]/gu, "")
+    .trim();
+  // A bare acknowledgement only refers to a write if one was actually attempted.
+  if (attempted && /^(?:已(?:经|成功)?(?:创建|新建|建单)|已?(?:完成|办妥))[。.!]?$/u.test(reply))
+    return true;
+  return reply.split(/[\r\n。!,;]+/u).some((part) => {
+    if (!part || part.includes("?")) return false;
+    const claim = part.replace(/^(?:[-•✅]|#{1,6})?(?:本轮)?(?:我们?|系统)?/u, "");
+    return (
+      /^已(?:经|成功|[为帮][你您]|按要求){0,3}(?:创建|新建|生成|落库|添加|建立|录入)了?(?:一[条个项张])?(?:新的?)?(?:项目)?(?:任务|工单|待办)(?=$|[:#「“《【(\d]|成功)/u.test(
+        claim,
+      ) ||
+      /^(?:该|新)?(?:项目)?(?:任务|工单|待办)(?:已(?:经|成功){0,2}(?:创建|新建|生成|落库|建立|录入)|(?:创建|新建|生成|落库)成功)(?=$|[:#(]|完成|成功)/u.test(
+        claim,
+      ) ||
+      /^(?:已生成|已分配)?(?:(?:项目)?任务(?:[编单]?号|ID|#)|工单号|待办号|单号|workId|task(?:no|id|#))[:为=]?#?(?:[a-z]+-?)?\d[\da-z-]*\.?$/i.test(
+        claim,
+      ) ||
+      /^(?:task(?:hasbeen)?created|(?:i(?:have)?)?created(?:a)?(?:project)?task)(?:$|[:#])/i.test(
+        claim,
+      )
+    );
+  });
+}
+
 // Only the trusted create executor can supply evidence. Neither a model tool
 // event nor text from the history, task list or an untrusted file is evidence.
 export function projectTaskReply(spaceId: string) {
+  const documentLines = new Set<string>();
   let attempted = false;
   let workId: string | undefined;
   let refusal: string | undefined;
@@ -75,37 +105,31 @@ export function projectTaskReply(spaceId: string) {
     record(result: unknown) {
       workId = created.safeParse(result).data?.workId;
     },
-    finish(prompt: string, text: string) {
+    read(result: unknown) {
+      if (
+        result &&
+        typeof result === "object" &&
+        "excerpt" in result &&
+        typeof result.excerpt === "string"
+      )
+        for (const line of result.excerpt.split(/\r?\n/)) documentLines.add(line.trim());
+    },
+    finish(_prompt: string, text: string) {
       if (workId) {
         const query = new URLSearchParams({ spaceId, quick: workId });
         return `项目任务已创建。[查看任务](/w/tasks?${query})`;
       }
+      // Exclude verbatim file lines from detection only. A separate claim in
+      // the same answer must still be checked after a read.
+      const authored = documentLines.size
+        ? text
+            .split(/\r?\n/)
+            .filter((line) => !documentLines.has(line.trim()))
+            .join("\n")
+        : text;
+      if (!claimsTask(authored, attempted)) return text;
       if (attempted) return refusal ?? "未收到有效的项目任务创建回执，请先在任务中心核对。";
-      const compact = (s: string) => s.normalize("NFKC").replace(/[\p{Cf}\s*_~`]/gu, "");
-      const reply = compact(text);
-      const task = /任务|工单|待办|task/i;
-      const creation = /创建|新建|建单|建任务|添加|新增|下发|派发|建立|录入|安排|create|added/i;
-      const receipt = /任务(?:编?号|ID)|工单号|待办号|workId|task(?:no|id|#)|quick=|T-\d{3,}/i;
-      const request = compact(prompt);
-      const lookup = /列出|查询|查看|搜索|哪些|如何|怎么|list|show|find|how/i.test(request);
-      const requested = !lookup && task.test(request) && creation.test(request);
-      const confirmed = /^(确认|确定|好的?|同意|执行|继续|可以|yes|confirm|ok)[。.!！]?$/i.test(
-        request,
-      );
-      const claimed =
-        /已(?:经|成功|为你|帮你|为您|帮您|按要求){0,3}(?:创建|新建|建单|建立|添加|录入)|创建成功|建单成功|taskcreated/i.test(
-          reply,
-        );
-      const numbered = /\d{6,}|#\d+|编号|序号/.test(reply);
-      if (
-        requested ||
-        (claimed && (confirmed || task.test(request + reply) || numbered)) ||
-        (task.test(reply) && creation.test(reply) && /成功|完成|created|added/i.test(reply)) ||
-        (receipt.test(reply) && /\d/.test(reply)) ||
-        (numbered && (confirmed || task.test(request + reply) || creation.test(reply)))
-      )
-        return "本轮未创建项目任务。请确认任务标题、负责人和截止时间。";
-      return text;
+      return "本轮未创建项目任务。请确认任务标题、负责人和截止时间。";
     },
   };
 }
@@ -143,6 +167,7 @@ export function projectTurn(
     if (refused) return refused;
     if (!isProjectTool(name) || rest[2]) return { error: "此项目未授权外部工具。", status: 403 };
     const result = await execute(name, rest[0], rest[1]);
+    if (name === "space_read") receipt?.read(result);
     if (name === "torchling_project_task_create") receipt?.record(result);
     return result;
   };

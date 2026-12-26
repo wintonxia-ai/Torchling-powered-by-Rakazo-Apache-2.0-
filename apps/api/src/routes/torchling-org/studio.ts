@@ -94,6 +94,16 @@ const legacyCommand = z.discriminatedUnion("action", [
 export const command = z.union([legacyCommand, v2]);
 type Tx = Prisma.TransactionClient;
 type Row = { value: unknown };
+export function unarchivedPrivateTeams(
+  tx: Tx,
+  org: string,
+  session: { actor: { userId: string } },
+) {
+  return tx.$queryRaw<
+    (AiTeamLifecycle & { id: string; is_default: boolean })[]
+  >`SELECT id,is_default,paused_at AS "pausedAt" FROM torchling_governance.ai_organizations WHERE org=${org} AND owner_id=${session.actor.userId} AND archived_at IS NULL AND service_scope = 'internal'`;
+}
+
 export async function studio(tx: Tx, org: string, session: Session, op: z.infer<typeof command>) {
   async function invoke(input: object) {
     const [row] = await tx.$queryRaw<
@@ -168,9 +178,7 @@ export async function studio(tx: Tx, org: string, session: Session, op: z.infer<
           })
           .safeParse(listing);
         if (!data.success) reject("CLOSED");
-        const teams = await tx.$queryRaw<
-          (AiTeamLifecycle & { id: string; is_default: boolean })[]
-        >`SELECT id,is_default,paused_at AS "pausedAt" FROM torchling_governance.ai_organizations WHERE org=${org} AND owner_id=${session.actor.userId} AND archived_at IS NULL AND service_scope = 'internal'`;
+        const teams = await unarchivedPrivateTeams(tx, org, session);
         const byId = new Map(teams.map((t) => [t.id, t]));
         const ids = data.data.bots
           .filter(

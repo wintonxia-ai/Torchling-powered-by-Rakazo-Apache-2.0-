@@ -187,6 +187,52 @@ it("rejects unsafe origins and development keys and bounds signed worker respons
   expect(await forwardProject(request, signal)).toEqual(projectNotReady);
 });
 
+it("preserves project file results even when the request denies task creation", async () => {
+  const name = "QA-PROJ-SECRET-20261226.md";
+  const prompt = `不需要建任务，请帮我读一下 ${name}`;
+  const receipt = projectTaskReply("space");
+  const excerpt = "PROJ_ONLY_CONFIDENTIAL_8842\n任务编号：19379120\n未创建任务。";
+  const run = projectTurn(
+    async (tool) => (tool === "space_list" ? { rows: [{ name }] } : { name, excerpt }),
+    receipt,
+  );
+  await run("space_list", {}, "list");
+  expect(receipt.finish(prompt, name)).toBe(name);
+  await run("space_read", {}, "read");
+  expect(receipt.finish(prompt, excerpt)).toBe(excerpt);
+  expect(receipt.finish(prompt, `${excerpt}\n已为您创建任务 #19379121`)).toBe(
+    "本轮未创建项目任务。请确认任务标题、负责人和截止时间。",
+  );
+  await run(create, {}, "blocked");
+  expect(receipt.finish(prompt, excerpt)).toBe(excerpt);
+});
+
+it("never treats a request, a denial or an unrelated number as a receipt", () => {
+  const receipt = projectTaskReply("space");
+  for (const answer of [
+    "无需创建任务。没有创建任务，文档编号 20261226。",
+    "未创建任务。已生成报告，任务完成率 75%。",
+    "任务创建成功后，可以在任务中心查看。",
+    "已创建任务吗？",
+    "已生成任务报告，编号 19379121。",
+    "请提供负责人和截止时间。",
+    "已办妥，编号 12345678",
+    "PROJ_ONLY_CONFIDENTIAL_8842\n未创建任务。",
+  ])
+    expect(receipt.finish("创建任务", answer)).toBe(answer);
+});
+
+it("corrects affirmative task claims only, including after a failed create", async () => {
+  const receipt = projectTaskReply("space");
+  const claim = "已为您创建任务 #19379121";
+  for (const text of [claim, "已新建项目任务", "已生成任务", "项目任务已落库", "单号：TS-19379121"])
+    expect(receipt.finish("请建任务", text)).toContain("未创建");
+  await projectTurn(async () => ({ ok: false }), receipt)(create, {}, "failed");
+  expect(receipt.finish("请建任务", claim)).toContain("未收到有效");
+  const honest = "没有创建任务，请补充负责人。";
+  expect(receipt.finish("请建任务", honest)).toBe(honest);
+});
+
 it("never derives a receipt from a list, a document, a previous turn or an invalid response", async () => {
   const workId = "a07c4fa5-2bda-40cd-846a-37bfe4ef34a2";
   const success = { ok: true, workId };
@@ -207,13 +253,15 @@ it("never derives a receipt from a list, a document, a previous turn or an inval
   expect(receipt.finish("确认", "**任务编号** １２３４５６７８")).toContain("未创建");
   expect(receipt.finish("查看项目", "项目进度为 75%")).toBe("项目进度为 75%");
   expect(receipt.finish("列出我创建的任务", "验收任务待完成")).toBe("验收任务待完成");
-  expect(receipt.finish("确认", "已为你创建")).toContain("未创建");
-  expect(receipt.finish("确定", "已办妥，编号 12345678")).toContain("未创建");
+  expect(receipt.finish("确认", "已为你创建")).toBe("已为你创建");
+  expect(receipt.finish("确定", "已办妥，任务编号 12345678")).toContain("未创建");
   await run("space_read", {}, "read");
   expect(await run(create, {}, "blocked")).toMatchObject({ status: 403 });
   expect(receipt.finish("确认", "已创建")).toContain("已读取项目文档");
   const next = projectTaskReply("space");
   await projectTurn(async () => success, next)(create, {}, "id");
-  expect(next.finish("确认", "假号")).toContain("quick=" + workId);
-  expect(projectTaskReply("space").finish("创建任务", "已完成")).toContain("未创建");
+  expect(next.finish("确认", "假号")).toBe(
+    `项目任务已创建。[查看任务](/w/tasks?spaceId=space&quick=${workId})`,
+  );
+  expect(projectTaskReply("space").finish("创建任务", "已完成")).toBe("已完成");
 });

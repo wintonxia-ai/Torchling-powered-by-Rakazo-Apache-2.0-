@@ -31,6 +31,7 @@ import {
 } from "../../bots/workbench-profile.js";
 import { workTransaction } from "../../torchling/wave5/pool-role.js";
 import { activeAfter } from "../governance/composer-context.js";
+import { unarchivedPrivateTeams } from "../torchling-org/studio.js";
 import { bindSpace } from "../torchling-work/access.js";
 import { supervisionProject } from "../torchling-work/project-tools.js";
 import { content } from "../torchling-work/storage.js";
@@ -396,6 +397,7 @@ export function mountWorkbench(
         runAsTenant({ userId: uid, spaceId: row.space }, fn);
       const aid = assignment;
       if (!aid) {
+        c.header("Cache-Control", "private, no-store");
         const summaries = new Map<string, string>();
         const groups = new Map<string, Target[]>();
         for (const row of rows) {
@@ -439,7 +441,14 @@ export function mountWorkbench(
         const personal: ReturnType<typeof card>[] = [];
         const supervision: ReturnType<typeof card>[] = [];
         const fresh = await targets(true);
+        // A participant's mandate is checked by workbench_targets. Only owned
+        // teams belong to the caller's private directory.
+        const owned = fresh.some((r) => r.team && !r.assignment)
+          ? await runAsTenant(session.actor, () => unarchivedPrivateTeams(prisma, org, session))
+          : [];
+        const visible = new Set(owned.map((team) => team.id));
         for (const verified of fresh) {
+          if (verified.team && !verified.assignment && !visible.has(verified.team)) continue;
           // Keep time, preview and unread count from one message snapshot.
           // A concurrent new turn is picked up together on the next poll.
           const r = rows.find(
@@ -449,10 +458,9 @@ export function mountWorkbench(
               original.space === verified.space &&
               original.team === verified.team,
           );
-          if (!r) continue;
+          if (!r?.bot) continue;
           if (r.team && !teams.has(r.team))
             teams.set(r.team, { teamId: r.team, name: r.team_name, spaceId: r.space, bots: [] });
-          if (!r.bot) continue;
           const item = card(
             {
               ...r,

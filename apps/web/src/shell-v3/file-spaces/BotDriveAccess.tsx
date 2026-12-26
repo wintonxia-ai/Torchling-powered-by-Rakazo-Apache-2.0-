@@ -192,7 +192,7 @@ export function BotDriveAccess({
     >
       <SectionHeading variant="label">空间微盘访问权限</SectionHeading>
       <p className="text-caption text-muted-foreground">
-        勾选「管理文件」后，该助手可在新对话回合写入本人私人微盘。撤销后立即停止访问。
+        选择「管理文件」后，该助手可在新对话回合写入本人私人微盘。撤销后立即停止访问。
       </p>
       {error && <p role="alert">{error}</p>}
       {!ready && !error ? <p role="status">正在读取空间微盘权限…</p> : null}

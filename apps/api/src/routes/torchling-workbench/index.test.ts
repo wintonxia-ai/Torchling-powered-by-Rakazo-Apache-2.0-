@@ -181,6 +181,47 @@ it("preserves fenced code blocks containing <tool_call> examples in supervision 
   expect(result).toBe(code);
 });
 
+it("drops dissolved private teams on a fresh directory read even with stale workbench targets", async () => {
+  const app = new Hono();
+  const delegated = {
+    ...member,
+    bot: "peer",
+    team: "other",
+    team_name: "乙",
+    space: "beta",
+    assignment: "mandate",
+  };
+  const query = async (sql: string) => ({
+    rows: sql.includes("workbench_targets") ? [member, delegated] : [],
+  });
+  const teams = vi
+    .fn()
+    .mockResolvedValueOnce([{ id: member.team }])
+    .mockResolvedValue([]);
+  mountWorkbench(
+    app,
+    { query } as unknown as Pool,
+    "org",
+    { $queryRaw: teams } as unknown as PrismaClient,
+    async () => ({ actor: { userId: "me", spaceId: "home" }, sessionId: "sid" }),
+    {} as WorkbenchRuntime,
+  );
+  const read = async () => {
+    const res = await app.request("/api/v1/torchling/workbench");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toContain("no-store");
+    return res.json();
+  };
+  expect(await read()).toMatchObject({
+    organizations: [{ teamId: "org", bots: [{ botId: "b" }] }, { teamId: "other" }],
+  });
+  expect(await read()).toMatchObject({
+    organizations: [{ teamId: "other", bots: [{ botId: "peer" }] }],
+  });
+  expect(teams.mock.calls[1]?.[0].join("?")).toContain("archived_at IS NULL");
+  expect(teams.mock.calls[1]?.slice(1)).toEqual(["org", "me"]);
+});
+
 it("projects only the caller's visible service conversation and never repeats a supervised assistant", async () => {
   const app = new Hono();
   const owner = {

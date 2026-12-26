@@ -216,7 +216,7 @@ it("lets the personal main assistant grant manage-file access from the skills ta
   await vi.waitFor(() => {
     expect(dialog.querySelector('[data-testid="bot-drive-access"]')).toBeTruthy();
     expect(dialog.textContent).toContain("空间微盘访问权限");
-    expect(dialog.textContent).toContain("管理文件");
+    expect(dialog.textContent).toContain("选择「管理文件」");
   });
   const trigger = await vi.waitFor(() => {
     const node = dialog.querySelector<HTMLElement>('[role="combobox"][aria-label$="权限"]');
