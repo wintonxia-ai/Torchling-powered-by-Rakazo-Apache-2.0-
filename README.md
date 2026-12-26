@@ -158,9 +158,9 @@ For full single-host private deployment, row-level security isolation, local emb
 | Open-Source License, Attribution & Privacy | [docs/public/attribution-and-privacy.md](./docs/public/attribution-and-privacy.md) |
 | TorchLink Bot Identity & Mail Platform | [docs/public/torchlink.md](./docs/public/torchlink.md) |
 | Governance & Four-Tier Skill Mounting Rules | [docs/public/capabilities-overview.md](./docs/public/capabilities-overview.md) |
-| Skills Directory (Four Lanes × Four Mounting Tiers & 9 Org Skills) | [docs/public/skills-library.md](./docs/public/skills-library.md) |
+| Skills Directory (Four Lanes × Four Tiers: 5 Org Skills + 22 Free-Select) | [docs/public/skills-library.md](./docs/public/skills-library.md) |
 | Standard Position Templates | [docs/public/position-templates.md](./docs/public/position-templates.md) |
-| AI Organization Templates & 9 Multi-Bot Org Skills | [docs/public/org-templates.md](./docs/public/org-templates.md) |
+| AI Organization Templates & 5 Core Multi-Bot Org Skills | [docs/public/org-templates.md](./docs/public/org-templates.md) |
 | Unified Product Documentation (Torchling + TorchLink) | [www.torchling.com/docs/](https://www.torchling.com/docs/) |
 | 14-Chapter Interactive User Manual | [www.torchling.com/docs/manual.html](https://www.torchling.com/docs/manual.html) |
 
