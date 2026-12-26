@@ -3,6 +3,7 @@ import type { SpeakCommand, TranscriptChunkPayload } from "@rakazo/contracts/liv
 import {
   AttachRoomCommandSchema,
   BridgeCommandResultSchema,
+  BridgeMetricsSchema,
   BridgeSignatureHeadersSchema,
   CloseRoomCommandSchema,
   EvictBotCommandSchema,
@@ -17,7 +18,7 @@ import { ClientError, deadlineSignal } from "@rakazo/core";
 import type { AsrGlossaryEntry } from "@rakazo/db";
 import { applyAsrGlossary, runAsTenant } from "@rakazo/db";
 import type { Hono } from "hono";
-import type { z } from "zod";
+import { z } from "zod";
 import {
   enterpriseVoice,
   localVocabulary,
@@ -60,10 +61,11 @@ export function bridgeHeaders(
   ts = String(Math.floor(Date.now() / 1000)),
   nonce: string = randomUUID(),
 ) {
+  const method = path === paths.metrics ? "GET" : "POST";
   return {
     [headers.timestamp]: ts,
     [headers.nonce]: nonce,
-    [headers.signature]: signature(secret, "POST", path, ts, nonce, raw),
+    [headers.signature]: signature(secret, method, path, ts, nonce, raw),
   };
 }
 export async function boundedBody(req: Request, max: number) {
@@ -134,11 +136,78 @@ export type MediaBridge = <K extends Command>(
   body: z.infer<(typeof commands)[K]>,
   signal?: AbortSignal,
 ) => Promise<z.infer<typeof BridgeCommandResultSchema>>;
+export class BridgeCommandError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super("Media bridge rejected command");
+  }
+  get roomGone() {
+    return (
+      (this.status === 409 || this.status === 404) &&
+      ["ROOM_NOT_FOUND", "ROOM_ALREADY_CLOSED", "ROOM_CLOSED"].includes(this.code)
+    );
+  }
+}
+
+const rejection = z.object({
+  ok: z.literal(false).optional(),
+  code: z.string().min(1).max(64),
+  meetingId: z.string().optional(),
+  roomSid: z.string().optional(),
+});
+
+async function rejectionCode(response: Response, target: z.infer<typeof CloseRoomCommandSchema>) {
+  const text = await response.text();
+  if (!text) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) return "INVALID_RESPONSE";
+    throw error;
+  }
+  const result = rejection.safeParse(parsed);
+  if (!result.success) return "INVALID_RESPONSE";
+  const { code, meetingId, roomSid } = result.data;
+  if (
+    (meetingId !== undefined && meetingId !== target.meetingId) ||
+    (roomSid !== undefined && roomSid !== target.roomSid)
+  )
+    return "ROOM_SID_MISMATCH";
+  return code;
+}
+
 export function createMediaBridge(url: string, secret: string, request = fetch): MediaBridge {
   const base = secureEndpoint(url);
+  // The deployed bridge sends an empty 409 both for a missing room and for a
+  // different SID. Only its authenticated ready-room list can disambiguate.
+  async function closeConflict(
+    target: z.infer<typeof CloseRoomCommandSchema>,
+    signal?: AbortSignal,
+  ) {
+    const response = await request(new URL(paths.metrics, base), {
+      method: "GET",
+      redirect: "error",
+      cache: "no-store",
+      headers: bridgeHeaders(secret, paths.metrics, Buffer.alloc(0)),
+      signal: deadlineSignal(1500, signal),
+    });
+    if (!response.ok) throw new BridgeCommandError(response.status, "METRICS_UNAVAILABLE");
+    const { rooms } = BridgeMetricsSchema.parse(await response.json());
+    for (const room of rooms) {
+      if (room.meetingId === target.meetingId && room.roomSid === target.roomSid)
+        return "ROOM_BUSY";
+      if (room.meetingId === target.meetingId || room.roomSid === target.roomSid)
+        return "ROOM_SID_MISMATCH";
+    }
+    return "ROOM_NOT_FOUND";
+  }
   return async (key, input, signal) => {
     const path = paths[key],
-      body = JSON.stringify(commands[key].parse(input));
+      command = commands[key].parse(input),
+      body = JSON.stringify(command);
     const response = await request(new URL(path, base), {
       method: "POST",
       redirect: "error",
@@ -149,11 +218,15 @@ export function createMediaBridge(url: string, secret: string, request = fetch):
       },
       signal: deadlineSignal(key === "speak" ? 60000 : key === "attach" ? 8000 : 1500, signal),
     });
-    if (!response.ok && !(key === "speak" && response.status === 503))
-      throw new Error("Media bridge unavailable");
+    if (!response.ok && !(key === "speak" && response.status === 503)) {
+      let code = await rejectionCode(response, command);
+      if (key === "close" && response.status === 409 && code === null)
+        code = await closeConflict(command, signal);
+      throw new BridgeCommandError(response.status, code ?? "BRIDGE_UNAVAILABLE");
+    }
     const result = BridgeCommandResultSchema.parse(await response.json());
     if ((!result.ok && key !== "speak") || (!response.ok && result.ok))
-      throw new Error("Media bridge rejected command");
+      throw new BridgeCommandError(response.status, result.ok ? "INVALID_RESPONSE" : result.code);
     return result;
   };
 }

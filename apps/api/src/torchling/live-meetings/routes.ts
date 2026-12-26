@@ -21,11 +21,11 @@ import {
   SpokenSummarySchema,
 } from "@rakazo/contracts/live-meetings";
 import { ClientError, deadlineSignal } from "@rakazo/core";
-import { bestEffort } from "@rakazo/logging";
+import { bestEffort, getLogger } from "@rakazo/logging";
 import type { Hono } from "hono";
 import { z } from "zod";
 import type { ConsumeNonce, MediaBridge, MeetingVoice } from "./bridge-auth.js";
-import { boundedBody, mountBridge, nonceWindow } from "./bridge-auth.js";
+import { BridgeCommandError, boundedBody, mountBridge, nonceWindow } from "./bridge-auth.js";
 import { OwnerPresence } from "./owner-presence.js";
 import type { LiveKitCredentials } from "./sfu/livekit-jwt.js";
 import { issueParticipantToken, verifyParticipantToken, verifyWebhook } from "./sfu/livekit-jwt.js";
@@ -187,8 +187,27 @@ const webhook = z.object({
     .optional(),
 });
 
+const endFailures = {
+  MEETING_END_RETRY: "无法确认会议是否已结束，请重试。",
+  MEETING_CLEANUP_RETRY: "会议已结束。媒体房间清理未完成，请重试。",
+  MEETING_ARCHIVE_RETRY: "会议已结束。纪要归档未完成，请重试。",
+};
+async function endStep<T>(code: keyof typeof endFailures, run: () => Promise<T>) {
+  try {
+    return await run();
+  } catch (cause) {
+    if (cause instanceof ClientError) throw cause;
+    getLogger().warn("live_meeting.end_failed", {
+      code,
+      bridgeStatus: cause instanceof BridgeCommandError ? cause.status : undefined,
+    });
+    throw new ClientError("SERVICE_UNAVAILABLE", endFailures[code], code, { cause });
+  }
+}
+
 export class MeetingControl {
   private rooms = new Map<string, ActiveRoom>();
+  private ending = new Map<string, Promise<void>>();
   private jobs = new Map<string, { id: string; seatId: string; controller: AbortController }>();
   readonly presence: OwnerPresence;
   readonly nonce: ConsumeNonce;
@@ -524,9 +543,60 @@ export class MeetingControl {
     await this.presence.leave(id, a.userId);
   }
   async end(a: LiveActor, id: string) {
-    const d = this.deps;
-    const room = await d.store.end(a, id);
+    // Every caller goes through the store's host and tenant checks, including replays.
+    const room = await endStep("MEETING_END_RETRY", () => this.deps.store.end(a, id));
+    const { meeting, roomSid, roomName } = room;
+    allow(
+      meeting.meetingId === id &&
+        meeting.spaceId === a.spaceId &&
+        meeting.hostUserId === a.userId &&
+        meeting.state === "ended",
+    );
     const r = this.rooms.get(id);
+    if (r && (r.sid !== roomSid || r.name !== roomName))
+      throw new ClientError("CONFLICT", "会议房间标识不匹配。", "ROOM_SID_MISMATCH");
+    const key = JSON.stringify([
+      a.orgId,
+      a.spaceId,
+      id,
+      roomSid,
+      roomName,
+      a.userId,
+      hash(a.sessionId),
+    ]);
+    const pending = this.ending.get(key);
+    if (pending) return pending;
+    const work = this.finishEnd(a, id, room, r);
+    this.ending.set(key, work);
+    try {
+      await work;
+    } finally {
+      this.ending.delete(key);
+    }
+  }
+
+  private async closeMedia(meetingId: string, roomSid: string, roomName: string) {
+    try {
+      await this.deps.bridge("close", { meetingId, roomSid });
+    } catch (error) {
+      if (!(error instanceof BridgeCommandError)) throw error;
+      if (error.code === "ROOM_SID_MISMATCH")
+        throw new ClientError("CONFLICT", "会议房间标识不匹配。", "ROOM_SID_MISMATCH");
+      if (!error.roomGone) {
+        if (error.status === 409)
+          throw new ClientError(
+            "CONFLICT",
+            "会议已结束。媒体桥房间状态冲突，请核实后重试。",
+            "MEETING_BRIDGE_CONFLICT",
+          );
+        throw error;
+      }
+    }
+    await this.deps.sfu.deleteRoom(roomName);
+  }
+
+  private async finishEnd(a: LiveActor, id: string, room: Room, r?: ActiveRoom) {
+    const { runtimeBridge } = this.deps;
     const targets = r ? this.online(id, r) : [];
     this.rooms.delete(id);
     for (const job of this.jobs.values()) if (job.id === id) job.controller.abort();
@@ -537,15 +607,15 @@ export class MeetingControl {
         { type: "meeting.ended", meetingId: id, seq: ++r.seq, endedAt: room.meeting.endedAt },
         targets,
       );
-    const cleanup: Promise<unknown>[] = [];
-    if (room.roomSid)
-      cleanup.push(
-        d.sfu.deleteRoom(room.roomName),
-        d.bridge("close", { meetingId: id, roomSid: room.roomSid }),
-      );
-    if (d.runtimeBridge && room.meeting.startedAt !== null)
-      cleanup.push(
-        d.runtimeBridge.archive({
+    if (room.meeting.minutesFileId) return;
+    // The archive receipt is the durable completion marker. A failed cleanup
+    // must remain retryable even after this API process has restarted.
+    const { roomSid, roomName } = room;
+    if (roomSid)
+      await endStep("MEETING_CLEANUP_RETRY", () => this.closeMedia(id, roomSid, roomName));
+    if (runtimeBridge && room.meeting.startedAt !== null)
+      await endStep("MEETING_ARCHIVE_RETRY", () =>
+        runtimeBridge.archive({
           sessionId: a.sessionId,
           orgId: a.orgId,
           spaceId: a.spaceId,
@@ -553,7 +623,6 @@ export class MeetingControl {
           hostUserId: a.userId,
         }),
       );
-    await Promise.all(cleanup);
   }
   *revocationTargets() {
     for (const [meetingId, r] of this.rooms)

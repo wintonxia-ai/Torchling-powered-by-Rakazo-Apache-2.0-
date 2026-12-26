@@ -79,13 +79,13 @@ async function upload(tx: Tx, s: Scope, minutes: Minutes) {
   const { rows } = await tx.query(
     `SELECT entry->>'id' AS id FROM jsonb_array_elements(
     torchling_governance.files($1,$2,'catalog_existing','{}'::jsonb)->'spaces') entry
-   WHERE entry->>'native'=$3 AND entry->>'kind' IN ('project','ai-org')
+   WHERE entry->>'native'=$3 AND entry->>'kind' IN ('project','ai-org','private')
    AND entry->>'permission'='manage'
    AND current_setting('app.org_id',true)=$1 AND current_setting('app.space_id',true)=$3
    AND current_setting('app.user_id',true)=$4 AND current_setting('app.rls_bypass',true)='off'`,
     [s.orgId, s.sessionId, s.spaceId, s.userId],
   );
-  if (!rows.length)
+  if (rows.length !== 1)
     throw new ClientError(
       "FORBIDDEN",
       "会议已结束。主持人缺少当前空间的微盘管理权限，请联系空间管理员授权后重试归档。",
