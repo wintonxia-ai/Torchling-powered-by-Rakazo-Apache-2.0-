@@ -57,6 +57,14 @@ import {
 import { hasExternalMail, resolveExternalMail } from "./run-trust.js";
 import { loadSharedSpaceNote } from "./shared-space-note.js";
 
+export function initialTaint(initiallyTainted: boolean, externalMail: boolean) {
+  return {
+    taintSource: externalMail ? ("external_mail" as const) : undefined,
+    tainted: initiallyTainted || externalMail,
+    taintedBeyondOwnComputer: initiallyTainted || externalMail,
+  };
+}
+
 export async function createRunContext(
   services: RunExecutorServices,
   hold: RunHold,
@@ -149,12 +157,13 @@ export async function createRunContext(
   const reply = await createReplyState(deps, run, runSecrets);
   const script = scripted ? inferScript(task.prompt, takeoverResume?.checkpoint) : undefined;
   // Follow-ups can quote a previous mail-derived summary or a saved attachment.
-  const externalMail =
-    trustLoaders.externalMail ||
+  const mailReference =
+    trustLoaders.mailReference ||
     parts.turnContext.historyMessages.some((m) =>
       m.blocks.some((b) => b.kind === "text" && hasExternalMail(b.text)),
     ) ||
     hasExternalMail(parts.computer.attachedFilesPrompt ?? "");
+  const externalMail = trustLoaders.externalMail || mailReference;
   const state: RunState = {
     lease,
     computerUse,
@@ -176,8 +185,7 @@ export async function createRunContext(
     toolCallStreak: { key: undefined, count: 0 },
     overLimitActionCalls: 0,
     toolResults: new Map(),
-    tainted: initiallyTainted || externalMail,
-    taintedBeyondOwnComputer: initiallyTainted || externalMail,
+    ...initialTaint(initiallyTainted, externalMail),
     outsideText: initialOutsideText,
     // A resumed turn replaces this with the baseline its saved prompt was built from.
     ownInstructionsBaseline: bot.instructions ?? "",
@@ -259,7 +267,7 @@ export async function createRunContext(
       approvedReplays: approvedEffectReplays,
     },
     verifyCalendarTarget: (operation) => verifyCalendarTarget(ctx, operation),
-    trust: { ...trustLoaders, externalMail, searchResultUrls },
+    trust: { ...trustLoaders, externalMail, mailReference, searchResultUrls },
     memory: {
       semantic: semanticMemory,
       scope: memoryScope,

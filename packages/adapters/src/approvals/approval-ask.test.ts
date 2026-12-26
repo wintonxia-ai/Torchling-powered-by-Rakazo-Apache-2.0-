@@ -133,7 +133,7 @@ describe("buildApprovalAskBlock", () => {
 
     expect(block).toMatchObject({
       kind: "ask",
-      text: "Allow Schedule create?",
+      text: "允许创建定时提醒「Check」吗？",
       actions: [
         { id: "allow", label: "Allow once" },
         { id: "deny", label: "Deny" },
@@ -615,4 +615,41 @@ describe("approval card arguments", () => {
       "Web fetch",
     );
   });
+});
+
+it.each([
+  ["remember", { text: "private" }, "允许记住这条信息吗？"],
+  ["torchling_task_create", { title: "核对清单" }, "允许创建任务「核对清单」吗？"],
+  ["torchling_schedule_create", { title: "周会" }, "允许创建日程「周会」吗？"],
+  [
+    "torchling_mail_draft",
+    { to: "x@example.test", subject: "回复", body: "private" },
+    "允许保存邮件草稿「回复」吗？",
+  ],
+  [
+    "web_fetch",
+    { url: "https://news.example.test/item?q=private" },
+    "允许访问网页「example.test」吗？",
+  ],
+  ["space_write", { action: "edit", name: "预算表" }, "允许写入微盘文件「预算表」吗？"],
+  ["space_write", { action: "trash", name: "旧表" }, "允许将微盘文件移至回收站「旧表」吗？"],
+] as const)("asks about %s in Chinese without changing the effect", (tool, args, text) => {
+  const block = buildApprovalAskBlock("original", tool, args, [], { onceOnly: true });
+  expect(block).toMatchObject({
+    text,
+    approvalEffectId: "original",
+    actions: [{ id: "allow" }, { id: "deny" }],
+  });
+});
+it("redacts a secret before truncating a localized title", () => {
+  const block = buildApprovalAskBlock(
+    "original",
+    "torchling_task_create",
+    { title: "secret-name" + "长".repeat(600) },
+    ["secret-name"],
+  );
+  if (block.kind !== "ask") throw Error();
+  expect(block.text).not.toContain("secret-name");
+  expect(block.text).toHaveLength(501);
+  expect(block.text.endsWith("…")).toBe(true);
 });

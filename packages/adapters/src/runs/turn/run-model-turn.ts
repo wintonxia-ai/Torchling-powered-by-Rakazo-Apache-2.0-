@@ -22,6 +22,7 @@ import {
   resolveRuntimeDefaults,
   virtualMode,
 } from "../../stage-a/composition/runtime-defaults.js";
+import { usageWriter } from "../../stage-a/composition/usage-evidence.js";
 import { backgroundHelpersAllowed } from "../../tasks/background-helpers.js";
 import { builtinAgentTools } from "../../tools/builtin.tool-definition.js";
 import { usesTorchlingSkillCatalog } from "../../tools/builtin-skills.prompt.js";
@@ -488,7 +489,7 @@ function modelTurnRequest(
     routineId: run.routineId,
     // Runtimes replay the original request because the new prompt only announces the connection.
     sourceMessageId: isAppConnectionFollowUp(run) ? null : run.sourceMessageId,
-    onUsage: async (event) => {
+    onUsage: usageWriter(deps.prisma, async (event) => {
       if (event.accounted) return;
       await recordUsage(
         deps.prisma,
@@ -502,7 +503,7 @@ function modelTurnRequest(
           operationId: runId,
         },
       );
-    },
+    }),
     prompt: turnData ? `${prompt}\n\n${turnData}` : prompt,
     ...(speakers &&
     (run.trigger === "user" || (run.trigger === "follow_up" && sourceMessage?.role === "user"))

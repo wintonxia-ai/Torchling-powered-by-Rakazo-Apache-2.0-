@@ -1,10 +1,11 @@
 import type { ExecutionContext, Ref } from "@rakazo/contracts/stage-a";
 import type { Pool } from "@rakazo/db";
 import { startPrivateWorkflow } from "@rakazo/db";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { reference } from "../intent/digest.js";
 import type { State } from "./billing.js";
 import { account, combineUsage } from "./billing.js";
+import { beginDispatch, usageWriter } from "./usage-evidence.js";
 
 const bounds = {
   tokens: 2000000,
@@ -52,9 +53,10 @@ function fixture(records: unknown[], holds: unknown[] = []) {
     ({
       connect: async () => ({
         release() {},
-        query: async (text: string) => {
+        query: async (text: string, args?: unknown[]) => {
           if (text.includes("current_user")) return { rows: [{ role, zone: "UTC" }] };
-          if (text.includes("from public.usage_records")) return { rows: records };
+          if (text.includes("from public.usage_records"))
+            return { rows: typeof args?.[7] === "number" ? records.slice(0, args[7]) : records };
           if (text.includes("from torchling_governance.a_cost_hold")) return { rows: holds };
           if (
             !/^(begin|commit|rollback|SELECT set_config|SELECT pg_advisory|SELECT .*a_cost_hold|INSERT INTO torchling_governance.a_cost_hold)/.test(
@@ -177,4 +179,105 @@ it("keeps missing, fractional or invalid native currency prices pending", () => 
   for (const cny of [undefined, 0, -1, 0.0000001, NaN, Infinity]) {
     expect(combineUsage([first, { ...second, cny }], 2, [1, undefined])).toBeNull();
   }
+});
+
+const hold: Ref = { id: "hold", rev: "1", digest: "a".repeat(64) };
+function resumedMimo(localCount: number) {
+  const provider = "xiaomi",
+    model = "mimo-v2.6-flash";
+  const records = Array.from({ length: 3 + localCount }, (_, i) => {
+    const local = i < localCount;
+    return {
+      id: "row" + i,
+      provider,
+      model,
+      callId: "call" + i,
+      placeholder: local,
+      tokens: local ? null : 15,
+      cost: local ? null : 0.00001,
+      usageSource: local ? "pi-normalized" : "provider-reported-via-pi",
+      providerRequestId: local ? null : "req" + i,
+      costSource: local ? null : "provider-reported",
+      inputTokens: local ? null : 10,
+      outputTokens: local ? null : 5,
+      totalTokens: local ? null : 15,
+      pricingSnapshot: {} as Record<string, number>,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      reasoningTokens: null,
+      cacheWrite1hTokens: null as number | null,
+    };
+  });
+  const { state, service } = fixture(records);
+  state.ctx = {
+    ...ctx,
+    selectedModel: { ...ctx.selectedModel!, id: model },
+    trace: { ...ctx.trace, inferenceId: "resume-2" },
+  };
+  state.provider = provider;
+  state.sent = 3;
+  const read = vi.fn(async () => records);
+  const writer = usageWriter({ usageRecord: { findMany: read } } as never, async () => {});
+  const calls = records.map((row, i) => {
+    const call = beginDispatch(state.ctx, writer);
+    call.callId = row.callId;
+    call.transports = i < localCount ? 0 : 1;
+    call.error = i < localCount;
+    return call;
+  });
+  return { state, service, records, calls, read };
+}
+it.each([1, 2])(
+  "settles three MiMo sends after %i local SDK errors and verifies exactly the same receipts",
+  async (count) => {
+    const { service, state, records, read } = resumedMimo(count);
+    const exit = await service.finish(state, hold);
+    expect(exit?.receipt.usage).toMatchObject({ steps: 3, calls: 3, tokens: 45, costMicros: "30" });
+    if (!exit) throw Error("missing receipt");
+    const operation = service.estimate(state).operation;
+    await service.billing(exit.tx, async (tx) => {
+      expect(await tx.verify(exit.receipt, operation)).toBe(true);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(read).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            spaceId: "project",
+            userId: "user",
+            botId: "bot",
+            runId: "run",
+            createdAt: { gte: new Date(state.start) },
+            callId: { in: records.map((r) => r.callId) },
+          },
+        }),
+      );
+      records[0]!.pricingSnapshot.costCny = 1;
+      expect(await tx.verify(exit.receipt, operation)).toBe(false);
+    });
+  },
+);
+it.each([
+  "sent",
+  "missing",
+  "billed",
+  "token",
+  "provider",
+  "duplicate",
+  "unknown",
+  "no-error",
+  "extra",
+])("keeps ambiguous MiMo usage pending (%s)", async (kind) => {
+  const { service, state, records, calls } = resumedMimo(2);
+  const first = records[0]!,
+    attempted = calls[0]!;
+  if (kind === "sent") attempted.transports = 1;
+  if (kind === "missing") records.pop();
+  if (kind === "billed") first.cost = 0.1;
+  if (kind === "token") first.cacheWrite1hTokens = 1;
+  if (kind === "provider") first.providerRequestId = "upstream";
+  if (kind === "duplicate") records[2]!.id = records[3]!.id;
+  if (kind === "unknown") attempted.callId = undefined;
+  if (kind === "no-error") attempted.error = false;
+  if (kind === "extra") records.push({ ...records[3]!, id: "extra" });
+  expect(await service.finish(state, hold)).toBeNull();
+  expect(state.ambiguous).toBe(true);
 });

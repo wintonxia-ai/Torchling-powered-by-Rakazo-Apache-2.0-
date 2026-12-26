@@ -377,6 +377,7 @@ export async function loadRunRecords(
   return {
     historyReach,
     topicThread: Boolean(scoped && run.trigger === "user"),
+    excludedMessageIds: excluded,
     hasExclusions: excluded.size > 0,
     excludedSeqs: new Set(originalMessages.filter((m) => excluded.has(m.id)).map((m) => m.seq)),
     ownerComputerRoutine,

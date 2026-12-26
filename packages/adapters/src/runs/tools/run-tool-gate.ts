@@ -189,8 +189,9 @@ export async function gateToolCall(
   const { deps, run, runId, context } = ctx;
   const { name, executionId, connectorCall, resolvedTool, nextApprovedTool, approvedEffectKey } =
     request;
-  // External mail never authorizes a tool call, including approved replays and delegated writes.
-  if (ctx.trust.externalMail)
+  // A mail reference in the input stays read-only, even on replay. A prior
+  // read with no reference carries taint through the ordinary approval gate.
+  if (ctx.trust.externalMail && ctx.trust.mailReference !== false)
     return { result: refusal("external_mail", "邮件引用仅供阅读，不能执行操作。") };
   // Shared chat runs may execute under the Bot owner. Never use that owner's
   // credentials to change settings on behalf of another employee in a chat.
@@ -744,7 +745,9 @@ export async function gateToolCall(
     },
     guard,
   );
-  const card = {
+  const card: ApprovalCardOptions = {
+    // Standalone installations keep their existing approval copy.
+    titleLanguage: companyOrg ? "zh" : "en",
     reviewReason,
     summary: request.fleetSummary,
     batch: connectorTool?.batch,

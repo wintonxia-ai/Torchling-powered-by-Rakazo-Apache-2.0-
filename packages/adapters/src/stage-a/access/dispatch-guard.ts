@@ -12,6 +12,7 @@ import type {
 import { StepRequestSchema } from "@rakazo/contracts/stage-a";
 import type { Prisma } from "@rakazo/db";
 import { z } from "zod";
+import type { TurnCheckpoint } from "../../runs/turn/turn-checkpoint.js";
 import type { StageAPiHooks } from "../../runtime/pi/stage-a-bridge/hooks.js";
 import { serializedEvidence } from "../../runtime/pi/stage-a-bridge/hooks.js";
 import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
@@ -61,6 +62,8 @@ export type AuthorizedTurn = {
     attempt?: {
       api: string;
       tail: Context["messages"];
+      replay?: string[][];
+      runId?: string;
       emptyReasoning?: boolean;
       acceptsImages?: boolean;
     },
@@ -162,6 +165,71 @@ export function checkSerializedSystem(raw: string, expected: string) {
   if (copies !== Number(hasPositionCopy(expected))) throw Error("系统位外重复岗位");
 }
 
+// A single reservation can span many async iterator entries. Keep the verified
+// advertisements on its execution context, never in a process-wide run ID cache.
+const rounds = new WeakMap<ExecutionContext, { replay: string[][]; live: string[][] }>();
+function toolRounds(ctx: ExecutionContext) {
+  let entry = rounds.get(ctx);
+  if (!entry) {
+    entry = { replay: [], live: [] };
+    rounds.set(ctx, entry);
+  }
+  return entry;
+}
+export function checkpointTools(runId: string) {
+  const access = currentAccess(runId);
+  if (!access) return;
+  const { replay, live } = toolRounds(access.initial.ctx);
+  return [...replay, ...live];
+}
+
+export function restoreAuthorizedTail(runId: string, saved: TurnCheckpoint) {
+  const access = currentAccess(runId);
+  if (!access || !saved.pendingToolCallId) return;
+  const from = saved.messages.findLastIndex((m) => m.role === "user");
+  const tail = saved.messages.slice(from + 1);
+  const sent = saved.sentToolNames;
+  if (from < 0 || !Array.isArray(sent)) throw Error("缺少检查点派发凭据");
+  const seen = new Set<string>(),
+    pending = new Map<string, string>();
+  let round = 0;
+  for (const message of tail) {
+    if (message.role === "assistant") {
+      const offered = sent[round++];
+      if (
+        pending.size ||
+        !Array.isArray(offered) ||
+        !offered.every((t) => typeof t === "string") ||
+        new Set(offered).size !== offered.length
+      )
+        throw Error("检查点工具轮次不一致");
+      for (const call of message.content) {
+        if (call.type !== "toolCall") continue;
+        if (
+          !call.id ||
+          seen.has(call.id) ||
+          !offered.includes(call.name) ||
+          !access.initial.step.tools.some((t) => t.name === call.name)
+        )
+          throw Error("检查点工具未获授权");
+        seen.add(call.id);
+        pending.set(call.id, call.name);
+      }
+      if (!pending.size) throw Error("检查点缺少工具调用");
+    } else if (message.role === "toolResult") {
+      if (
+        pending.get(message.toolCallId) !== message.toolName ||
+        !pending.delete(message.toolCallId)
+      )
+        throw Error("检查点结果不匹配");
+    } else if (message.role !== "system" || message.content !== "") throw Error("检查点消息不匹配");
+  }
+  if (round !== sent.length || !pending.has(saved.pendingToolCallId))
+    throw Error("检查点待处理调用不匹配");
+  toolRounds(access.initial.ctx).replay = structuredClone(sent);
+  return tail;
+}
+
 export function wireGuard(
   target: Target,
   unsupported: boolean,
@@ -177,6 +245,8 @@ export function wireGuard(
     api && messages
       ? {
           api,
+          runId: a.initial.ctx.trace.runId,
+          replay: toolRounds(a.initial.ctx).replay,
           emptyReasoning,
           acceptsImages,
           tail: structuredClone(
@@ -197,7 +267,11 @@ export function wireGuard(
     a.signal.throwIfAborted();
     if (!("allowed" in verdict) || !verdict.allowed || Date.parse(verdict.validUntil) <= Date.now())
       throw Error(verdict.reason);
-    if (a.sent) return () => a.sent?.(body);
+    if (a.sent)
+      return async () => {
+        await a.sent?.(body);
+        toolRounds(a.initial.ctx).live.push(step.tools.map((tool) => tool.name));
+      };
   };
 }
 

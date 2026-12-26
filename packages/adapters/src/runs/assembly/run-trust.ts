@@ -17,10 +17,12 @@ import {
   companyWorkspaceOrg,
   findAutoReviewPreference,
   listApprovalRules,
+  readJsonColumn,
   readMessageBlocks,
   storedBatchActions,
   storedMessageBlocks,
 } from "@rakazo/db";
+import { z } from "zod";
 import {
   boundDirectApprovalDetails,
   catalogApprovalDetails,
@@ -32,6 +34,7 @@ import {
 import type { EffectiveModelRole } from "../../models/model-roles.js";
 import { effectiveModelRole } from "../../models/model-roles.js";
 import { routineTaskInstructions } from "../../routines/routine-watch.js";
+import { isOutsideRead } from "../../stage-a/composition/personal-tools.js";
 import type { ExecutorDeps } from "../executor/executor-deps.js";
 import { CATALOG_APPROVAL_TOOL, PASSED_EFFECT_STATUSES } from "../lifecycle/run-effects.js";
 import { loadRunOrigin } from "../lifecycle/run-origin.js";
@@ -74,6 +77,62 @@ export function connectorTrustKeys(
   });
 }
 
+const toolOrigin = z.object({ name: z.string() });
+
+// A failed reply may never have saved toolHistory. Bound the lookup by the same
+// topic ledger and validated compaction cursor as replay, even outside its text window.
+export async function priorOutsideRead(
+  prisma: Pick<PrismaClient, "run" | "event">,
+  org: string,
+  run: { id: string; spaceId: string; userId: string; botId: string; threadId: string },
+  first: number,
+  before: number,
+  excluded: ReadonlySet<string>,
+) {
+  if (before <= first) return;
+  const { spaceId, userId, botId, threadId } = run;
+  const scope = { spaceId, botId, threadId, space: { organizationId: org } };
+  // Scope by the originating message, not a later error/approval card. No
+  // success filter: an attempted read without a completion is still evidence.
+  const prior = await prisma.run.findMany({
+    where: {
+      ...scope,
+      userId,
+      id: { not: run.id },
+      sourceMessage: { threadId, seq: { gte: first, lt: before } },
+    },
+    select: { id: true, sourceMessageId: true },
+  });
+  const ids = prior.flatMap(({ id, sourceMessageId }) =>
+    sourceMessageId && !excluded.has(sourceMessageId) ? [id] : [],
+  );
+  let source: "external_mail" | "outside" | undefined;
+  for (let i = 0; i < ids.length; i += 500) {
+    const events = {
+      ...scope,
+      runId: { in: ids.slice(i, i + 500) },
+      type: { in: ["agent.tool.called", "agent.tool.completed"] },
+    };
+    // Event.name lives in the sealed payload. Let the application read layer
+    // open it and project only the tool name. Never send a receipt to the model.
+    const rows = await prisma.event.findMany({
+      where: events,
+      select: { id: true, payload: true },
+    });
+    for (const row of rows) {
+      const { name } = readJsonColumn(
+        toolOrigin,
+        row.payload,
+        { table: "events", column: "payload", id: row.id },
+        "reject",
+      );
+      if (name === "torchling_mail_list") return "external_mail";
+      if (isOutsideRead(name)) source = "outside";
+    }
+  }
+  return source;
+}
+
 /** Approval and trust lookups a run's tool calls share, each loaded at most once. */
 export function createRunTrustLoaders(
   deps: ExecutorDeps,
@@ -89,6 +148,7 @@ export function createRunTrustLoaders(
     runId: string;
     botId: string;
     taskPrompt: string;
+    inheritedMail?: boolean;
     ownerStartedRun: boolean;
     messagingChannelRun: boolean;
     sourceMessage: { id: string; role: string; blocks: unknown } | null;
@@ -334,8 +394,9 @@ export function createRunTrustLoaders(
   };
   // Channel and webhook text this run took in mid-turn is not the owner's. Rows queued
   // before origins were recorded are recognized by their channel message.
-  const externalMail =
+  const mailReference =
     hasExternalMail(taskPrompt) || hasExternalMail(JSON.stringify(sourceMessage?.blocks ?? []));
+  const externalMail = input.inheritedMail === true || mailReference;
   const receivedOutsideMessage = async () =>
     externalMail ||
     Boolean(
@@ -353,6 +414,7 @@ export function createRunTrustLoaders(
     );
   return {
     externalMail,
+    mailReference,
     loadApprovalRules,
     loadApprovalModel,
     loadAutoReviewPreference,

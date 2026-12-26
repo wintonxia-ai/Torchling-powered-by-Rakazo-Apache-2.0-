@@ -29,6 +29,8 @@ export interface TurnCheckpoint {
   model: string;
   systemPrompt: string;
   pendingToolCallId: string;
+  /** Names advertised on each verified send in this turn, in dispatch order. */
+  sentToolNames?: string[][];
   messages: Message[];
   historyMessageIds?: string[];
   /** Connector tool IDs shown by find_tool and the connector that owns each one. */

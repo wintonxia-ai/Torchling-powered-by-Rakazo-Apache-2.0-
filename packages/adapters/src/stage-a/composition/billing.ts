@@ -16,6 +16,7 @@ import { digest, reference } from "../intent/digest.js";
 import type { PhaseOneServices } from "./mount.js";
 import type { Runtime } from "./tenant.js";
 import { transaction } from "./tenant.js";
+import { mayHaveDispatched, usageEvidence } from "./usage-evidence.js";
 
 const rates = z.object({
   org: z.string(),
@@ -82,7 +83,9 @@ export function account(r: Runtime, pool: Pool | undefined) {
     const { ctx } = state,
       { scope: s, trace: t } = ctx;
     state.ambiguous = true;
-    const row = await transaction(
+    const evidence = await usageEvidence(ctx, state.sent ?? 0, state.start);
+    if (evidence === null) return null;
+    const candidates = await transaction(
       r.pool,
       s,
       async (db) =>
@@ -109,12 +112,26 @@ export function account(r: Runtime, pool: Pool | undefined) {
               ctx.selectedModel?.id,
               state.provider,
               state.start,
-              (state.sent ?? 0) + 1,
+              (state.sent ?? 0) + 1 + (evidence?.local.size ?? 0),
               Boolean(state.targets),
             ],
           )
         ).rows,
     );
+    const row = candidates.filter((r) => !evidence?.local.has(r.id));
+    if (
+      evidence &&
+      (candidates.length !== evidence.local.size + evidence.measured.length ||
+        new Set(candidates.map((r) => r.id)).size !== candidates.length ||
+        row.length !== evidence.measured.length ||
+        row.some((r, i) => r.id !== evidence.measured[i]) ||
+        candidates.some(
+          (r) =>
+            evidence.local.has(r.id) &&
+            [r.cost, r.tokens, r.cny, r.cache].some((n) => n != null && n !== 0),
+        ))
+    )
+      return null;
     // Pi may emit a local placeholder on cancellation. Even that placeholder
     // requires the signed, zero-rate no-charge-on-abort contract below.
     state.ambiguous = row.length > 1 || (row.length === 1 && row[0].placeholder !== true);
@@ -371,8 +388,9 @@ export function account(r: Runtime, pool: Pool | undefined) {
       );
     // Absence of a receipt never proves a dispatched call was free. Only an explicit
     // no-charge abort contract or a pre-dispatch exit can release the reservation.
-    const zero = !state.sent || free;
-    const reason = !state.sent ? "no-dispatch" : free ? "unbilled-abort" : "awaiting-receipt";
+    const noDispatch = !state.sent && !mayHaveDispatched(ctx) && state.ambiguous !== true;
+    const zero = noDispatch || free;
+    const reason = noDispatch ? "no-dispatch" : free ? "unbilled-abort" : "awaiting-receipt";
     await transaction(
       pool,
       s,

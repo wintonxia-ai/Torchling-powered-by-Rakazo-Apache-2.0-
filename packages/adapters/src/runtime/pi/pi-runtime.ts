@@ -30,6 +30,7 @@ import {
   unresolvedTurnCheckpointCalls,
   withoutSavedMeetingResult,
 } from "../../runs/turn/turn-checkpoint.js";
+import { restoreAuthorizedTail } from "../../stage-a/access/dispatch-guard.js";
 import { neutralizeSpeakerLabels } from "../context/history-speakers.js";
 import type { RuntimeContextDecision } from "../context/runtime-context.js";
 import { attachRejectedRequests, rejectedRequestsOf } from "../provider-request-shape.js";
@@ -307,18 +308,35 @@ export class PiAgentRuntime implements AgentRuntime {
           : undefined;
         if (restored?.foundConnectorTools)
           host.foundConnectorTools = new Map(restored.foundConnectorTools);
-        const history =
-          (restored && this.stageA?.refreshSession
-            ? restored.messages.filter((message) => message.role !== "system")
-            : restored?.messages) ??
-          toHistory(
-            withoutSteeringMessages(request.history, initialSteering),
-            // A guarded turn already removed its source by identity before fitting the window.
-            this.stageA?.beforeOutbound ? undefined : request.prompt,
-            request.sourceMessageId,
-            offeredToolNames,
-            deferredToolNames,
-          );
+        // The current fitted step owns the history and live prompt (including
+        // time and approval context). Only its verified tool tail survives a pause.
+        const tail =
+          restored && this.stageA?.refreshSession && this.stageA.beforeOutbound
+            ? restoreAuthorizedTail(request.runId, restored)
+            : undefined;
+        const history = tail
+          ? [
+              ...toHistory(
+                request.history,
+                undefined,
+                request.sourceMessageId,
+                offeredToolNames,
+                deferredToolNames,
+              ),
+              { role: "user" as const, content: request.prompt, timestamp: Date.now() },
+              ...tail,
+            ]
+          : ((restored && this.stageA?.refreshSession
+              ? restored.messages.filter((message) => message.role !== "system")
+              : restored?.messages) ??
+            toHistory(
+              withoutSteeringMessages(request.history, initialSteering),
+              // A guarded turn already removed its source by identity before fitting the window.
+              this.stageA?.beforeOutbound ? undefined : request.prompt,
+              request.sourceMessageId,
+              offeredToolNames,
+              deferredToolNames,
+            ));
         const representedHistoryIds = new Set(
           restored
             ? (restored.historyMessageIds ??
@@ -541,9 +559,11 @@ export class PiAgentRuntime implements AgentRuntime {
             for (const id of request.resumeToolResult?.historyMessageIds ?? [])
               representedHistoryIds.add(id);
             if (!host.pausePending && !replayTerminated) {
-              const addedHistory = withoutSteeringMessages(request.history, initialSteering).filter(
-                (message) => message.id && !representedHistoryIds.has(message.id),
-              );
+              const addedHistory = tail
+                ? []
+                : withoutSteeringMessages(request.history, initialSteering).filter(
+                    (message) => message.id && !representedHistoryIds.has(message.id),
+                  );
               const replayed = toHistory(
                 addedHistory,
                 "",

@@ -65,6 +65,7 @@ function redactReceipt(receipt: AskReceipt, secrets: string[]): AskReceipt {
 
 export type ApprovalCardOptions = {
   reviewReason?: string;
+  titleLanguage?: "en" | "zh";
   summary?: FleetCardSummary;
   batch?: ToolBatch;
   /** The approval asks every time, so the card never offers Always allow. */
@@ -239,7 +240,10 @@ export function buildApprovalAskBlock(
     };
   }
   const fetchSite = webFetchSite(toolName, args);
-  const summary = describeApprovalAction(toolName, args, options?.batch, secrets);
+  const summary =
+    options?.batch || options?.titleLanguage === "en"
+      ? undefined
+      : personalApprovalTitle(toolName, args, fetchSite, secrets);
   const detail = formatApprovalDetail(
     toolName,
     args,
@@ -252,7 +256,7 @@ export function buildApprovalAskBlock(
     kind: "ask",
     approvalEffectId: effectId,
     text: truncate(
-      redactSecrets(toolName === "create_space" ? `${summary}?` : `Allow ${summary}?`, secrets),
+      redactSecrets(summary ?? approvalQuestion(toolName, args, options?.batch, secrets), secrets),
       MAX_APPROVAL_SUMMARY_LENGTH,
     ),
     detail: safeDetail ? truncate(safeDetail, MAX_APPROVAL_DETAIL_LENGTH) : undefined,
@@ -313,6 +317,74 @@ export function approvalActionName(
   return (
     batchActionNames(args, batch, secrets) ?? readableToolName(redactSecrets(toolName, secrets))
   );
+}
+
+function personalApprovalTitle(
+  tool: string,
+  args: Record<string, unknown>,
+  site: string | undefined,
+  secrets: string[],
+) {
+  const ask = (action: string, target?: unknown) => {
+    const label =
+      typeof target === "string" ? redactSecrets(target, secrets).trim().replace(/\s+/gu, " ") : "";
+    return `允许${action}${label ? `「${label}」` : ""}吗？`;
+  };
+  switch (tool) {
+    case "remember":
+    case "save_memory":
+      return ask("记住这条信息");
+    case "forget_memory":
+      return ask("忘记这条信息");
+    case "update_preferences":
+      return ask("更新偏好设置");
+    case "torchling_task_create":
+      return ask("创建任务", args.title);
+    case "torchling_task_list":
+      return ask("查看任务列表");
+    case "torchling_schedule_create":
+      return ask("创建日程", args.title);
+    case "torchling_schedule_list":
+      return ask("查看日程");
+    case "torchling_mail_list":
+      return ask("查看收件箱");
+    case "torchling_mail_draft":
+      return ask("保存邮件草稿", args.subject);
+    case "schedule_create":
+      return ask("创建定时提醒", args.name ?? args.title);
+    case "schedule_update":
+      return ask("修改定时提醒", args.name);
+    case "schedule_cancel":
+      return ask("取消定时提醒", args.name);
+    case "web_fetch":
+      return ask("访问网页", site);
+    case "web_search":
+      return ask("搜索网页", args.query);
+    case "space_read":
+      return ask("读取微盘文件", args.name);
+    case "attachment_read":
+      return ask("读取附件", args.name);
+    case "space_write": {
+      const action = new Map([
+        ["trash", "将微盘文件移至回收站"],
+        ["restore", "恢复微盘文件"],
+        ["move", "移动微盘文件"],
+        ["rename", "重命名微盘文件"],
+        ["mkdir", "创建微盘文件夹"],
+      ]);
+      return ask(action.get(String(args.action)) ?? "写入微盘文件", args.name);
+    }
+  }
+}
+
+function approvalQuestion(
+  name: string,
+  args: Record<string, unknown>,
+  batch: ToolBatch | undefined,
+  secrets: string[],
+) {
+  const summary = describeApprovalAction(name, args, batch, secrets);
+  return name === "create_space" ? `${summary}?` : `Allow ${summary}?`;
 }
 
 function describeApprovalAction(

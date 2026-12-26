@@ -30,6 +30,7 @@ import { deleteEndedRoutine } from "../../routines/routine-end.js";
 import { pauseRoutineAfterRepeatedFailures } from "../../routines/routine-failure-pause.js";
 import { isStrategicInitiativeRun } from "../../routines/strategic-initiative.js";
 import { rejectedRequestsOf } from "../../runtime/provider-request-shape.js";
+import { logToolReplyMismatch } from "../../stage-a/composition/outbound.js";
 import { returnHelperOutcome } from "../../tasks/background-helpers.js";
 import {
   computerNeedsRecovery,
@@ -158,6 +159,8 @@ export async function failRun(
       ? [{ kind: "text" as const, text: partialText }]
       : [];
   await ctx.settleRunningHelpers();
+  const failedReply = ctx.state.toolStarted && message.startsWith("出站历史与本轮输入不一致");
+  if (failedReply) logToolReplyMismatch(runId, message);
   const failed = await deps.events.finalizeRun({
     spaceId: run.spaceId,
     threadId: thread.id,
@@ -168,10 +171,7 @@ export async function failRun(
     leaseOwner: ctx.workerId,
     leaseFence: ctx.fence,
     outcome: "failed",
-    error:
-      ctx.state.toolStarted && message.startsWith("出站历史与本轮输入不一致")
-        ? TOOL_REPLY_FAILURE
-        : message,
+    error: failedReply ? TOOL_REPLY_FAILURE : message,
     // A fresh run has fresh tool effect keys. Only offer it when this was the first
     // attempt and its model failed before any tool could have done work.
     retryable:

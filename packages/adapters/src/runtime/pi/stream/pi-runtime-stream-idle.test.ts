@@ -116,8 +116,10 @@ describe("Model stream idle watchdog", () => {
     let pending = iterator.next();
     inner.push({ type: "start", partial: assistantMessage() });
     await pending;
-    for (let minute = 0; minute < 60; minute++) {
-      await vi.advanceTimersByTimeAsync(60_000);
+    // Deliver a frame strictly before the idle deadline, for a full simulated hour.
+    const interval = MODEL_STREAM_IDLE_TIMEOUT_MS / 2;
+    for (let elapsed = 0; elapsed < 3_600_000; elapsed += interval) {
+      await vi.advanceTimersByTimeAsync(interval);
       pending = iterator.next();
       inner.push({ type: "text_delta", contentIndex: 0, delta: "x", partial: assistantMessage() });
       await pending;

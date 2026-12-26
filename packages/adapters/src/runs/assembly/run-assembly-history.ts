@@ -495,6 +495,7 @@ export async function loadTurnContext(
   return {
     history,
     historyMessages,
+    firstReplaySeq: Math.max(parts.thread.startSeq ?? 0, (replayAfter ?? -1) + 1),
     currentTurnMessage,
     turnBlocks,
     currentRunRequiresImageInput,

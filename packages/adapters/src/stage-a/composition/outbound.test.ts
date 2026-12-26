@@ -5,10 +5,16 @@ import {
   createFailClosedStageAPorts,
   ExecutionContextSchema,
   StepLayersSchema,
+  ToolDefinitionSchema,
 } from "@rakazo/contracts/stage-a";
 import { positionLabels } from "@rakazo/db";
+import { createLogger, createTestSink, getLogger, installLogger } from "@rakazo/logging";
 import { expect, it, vi } from "vitest";
+import { approvalPausedToolResult } from "../../approvals/approval-effect.js";
+import type { TurnCheckpoint } from "../../runs/turn/turn-checkpoint.js";
 import { PiAgentRuntime } from "../../runtime/pi/pi-runtime.js";
+import { builtinAgentTools } from "../../tools/builtin.tool-definition.js";
+import { nativeTools } from "../../tools/native-work/native-work.tool-definition.js";
 import { checkAction } from "../access/check-action.js";
 import { stageAHooks, withAuthorizedTurn } from "../access/dispatch-guard.js";
 import {
@@ -26,8 +32,9 @@ import { PositionCache, systemSlot } from "../access/position.prompt.js";
 import { planSteps } from "../schedule/planner.js";
 import { ample, group, levels5, ctx as planning, state } from "../schedule/samples.js";
 import { buildStepRequest } from "../schedule/step-request.js";
-import { checkBody, conversation, encodeConversation } from "./outbound.js";
+import { checkBody, conversation, encodeConversation, logToolReplyMismatch } from "./outbound.js";
 import { guardSources } from "./source-guard.js";
+import { beginDispatch, usageEvidence, usageWriter } from "./usage-evidence.js";
 
 type Row = { role: string; content: string; tool_call_id?: string; tool_calls?: unknown[] };
 type Payload = { messages: Row[]; extra?: unknown };
@@ -56,10 +63,17 @@ const tool = {
   inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
 };
 
+function approvedArgs(name: string, index = 0) {
+  if (name === "remember") return { operations: [{ action: "add", content: "偏好绿茶" }] };
+  if (name === "web_fetch") return { url: "https://example.test/" + String(index) };
+  if (name === "torchling_task_create") return { title: "示例任务", dueAt: "2030-01-01T09:00" };
+  return { name: "a" };
+}
 async function loopback(
   useTool = false,
   mimo?: "plain" | "thinking" | "compat-thinking",
   preamble?: string,
+  approval?: { name: string; parallel?: boolean; localErrors?: number },
 ) {
   const requests: string[] = [];
   const server = createServer(async (req, res) => {
@@ -68,7 +82,7 @@ async function loopback(
     const chunks: Buffer[] = [];
     for await (const part of req) chunks.push(Buffer.from(part));
     requests.push(Buffer.concat(chunks).toString());
-    const call = useTool && requests.length === 1;
+    const call = useTool && requests.length <= (approval?.localErrors ? 3 : 1);
     const delta = call
       ? {
           role: "assistant",
@@ -76,14 +90,15 @@ async function loopback(
           ...(mimo === "thinking" || mimo === "compat-thinking"
             ? { reasoning_content: "fixture thought" }
             : {}),
-          tool_calls: [
-            {
-              index: 0,
-              id: "call_A",
-              type: "function",
-              function: { name: "skill_read", arguments: JSON.stringify({ name: "a" }) },
+          tool_calls: (approval?.parallel ? ["call_A", "call_B"] : ["call_A"]).map((id, index) => ({
+            index,
+            id: requests.length === 1 ? id : id + String(requests.length),
+            type: "function",
+            function: {
+              name: approval?.name ?? "skill_read",
+              arguments: JSON.stringify(approvedArgs(approval?.name ?? tool.name, index)),
             },
-          ],
+          })),
         }
       : { role: "assistant", content: "已完成" };
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -91,6 +106,9 @@ async function loopback(
       "data: " +
         JSON.stringify({
           id: "fixture",
+          ...(approval?.localErrors
+            ? { usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }
+            : {}),
           choices: [{ index: 0, delta, finish_reason: call ? "tool_calls" : "stop" }],
         }) +
         "\n\ndata: [DONE]\n\n",
@@ -104,11 +122,25 @@ async function loopback(
   const attempts = vi.fn();
   const initialPrompt = "请核对";
   const executeTool = vi.fn(async () => ({ content: "技能资料" }));
+  const checkpoints = new Map<string, () => string>();
+  let checkpoint: string | undefined;
+  const applied = vi.fn(async (name: string, args: unknown, id: string) => ({
+    ok: true,
+    name,
+    args,
+    id,
+  }));
   async function run(
     history: AgentRunRequest["history"],
     work = false,
     mutate?: (data: Payload) => void,
-    tools = useTool ? [tool] : [],
+    tools = approval
+      ? [...builtinAgentTools, ...nativeTools]
+          .filter((t) => t.name === approval.name)
+          .map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))
+      : useTool
+        ? [tool]
+        : [],
   ) {
     const position = await new PositionCache().resolve(
       scope,
@@ -137,7 +169,7 @@ async function loopback(
     const sourceMessageId = "current";
     const projected = conversation({
       history: [...history, { role: "user", content: initialPrompt, id: sourceMessageId }],
-      prompt: initialPrompt,
+      prompt: checkpoint ? "已确认本次操作" : initialPrompt,
       sourceMessageId,
     });
     const step = buildStepRequest(
@@ -151,7 +183,7 @@ async function loopback(
         projected.history,
         projected.latest,
       ]),
-      tools,
+      tools.map((t) => ToolDefinitionSchema.parse(t)),
     );
     const system = systemSlot(ctx, step);
     const input: AgentRunRequest = {
@@ -162,7 +194,15 @@ async function loopback(
       sourceMessageId,
       ...encodeConversation(step),
       tools,
-      executeTool,
+      ...(approval
+        ? {
+            turnCheckpoint: checkpoint,
+            onCheckpoint: async (capture: () => string, id: string) => {
+              checkpoints.set(id, capture);
+            },
+            executeTool: checkpoint ? applied : async () => approvalPausedToolResult(),
+          }
+        : { executeTool }),
       model: isMimo
         ? { provider: "xiaomi", id: model.id, apiKey: "local-fixture" }
         : {
@@ -174,9 +214,36 @@ async function loopback(
             maxTokens: 4096,
           },
     };
+    const sentTools: (typeof step.tools)[] = [];
+    const start = Date.now();
+    const receipts: object[] = [];
+    if (checkpoint && approval?.localErrors) {
+      input.onUsage = usageWriter(
+        { usageRecord: { findMany: async () => receipts } } as never,
+        async (event) => {
+          receipts.push({ ...event, id: "measured-" + receipts.length });
+        },
+      );
+      for (let i = 0; i < approval.localErrors; i++) {
+        const callId = "refused-" + i;
+        const local = beginDispatch(ctx, input.onUsage);
+        local.callId = callId;
+        local.error = true;
+        receipts.push({
+          id: callId,
+          callId,
+          usageSource: "pi-normalized",
+          providerRequestId: null,
+          costSource: null,
+        });
+      }
+    }
     await withAuthorizedTurn(
       {
         signal,
+        async sent() {
+          sentTools.push(step.tools);
+        },
         initial: { ctx, system, step },
         ports: { ...createFailClosedStageAPorts(), verifyOutbound: async () => permission },
         classify: async () => {
@@ -186,7 +253,12 @@ async function loopback(
           attempts();
           const data: Payload = JSON.parse(raw);
           mutate?.(data);
-          const request = checkBody(mutate ? JSON.stringify(data) : raw, step, attempt);
+          const request = checkBody(
+            mutate ? JSON.stringify(data) : raw,
+            step,
+            attempt,
+            approval ? sentTools : undefined,
+          );
           guardSources(sources, request);
           guardSources(sources, data);
           return { ctx, step: request, system: systemSlot(ctx, request) };
@@ -207,9 +279,27 @@ async function loopback(
           signal: AbortSignal.timeout(12000),
         }))
           events.push(event);
+        if (approval && !checkpoint) {
+          const capture = [...checkpoints.entries()].find(([id]) => id.includes("call_A"))?.[1];
+          if (!capture) throw Error("missing pause");
+          checkpoint = capture();
+          expect(JSON.parse(checkpoint)).toMatchObject({
+            pendingToolCallId: "call_A",
+            sentToolNames: [[approval.name]],
+          });
+          return;
+        }
         expect(events).toContainEqual(
           expect.objectContaining({ type: "done", text: `${preamble ?? ""}已完成` }),
         );
+        if (approval?.localErrors) {
+          expect(sentTools).toHaveLength(3);
+          const evidence = await usageEvidence(ctx, sentTools.length, start);
+          expect(evidence?.local.size).toBe(approval.localErrors);
+          expect(evidence?.measured).toEqual(
+            [0, 1, 2].map((i) => "measured-" + (i + approval.localErrors!)),
+          );
+        }
       },
     );
   }
@@ -218,6 +308,12 @@ async function loopback(
     requests,
     attempts,
     executeTool,
+    applied,
+    alterCheckpoint(change: (saved: TurnCheckpoint) => void) {
+      const saved: TurnCheckpoint = JSON.parse(checkpoint!);
+      change(saved);
+      checkpoint = JSON.stringify(saved);
+    },
     close() {
       server.close();
       server.closeAllConnections();
@@ -692,3 +788,124 @@ it.each([
   },
   30000,
 );
+
+it.each([
+  { name: "remember" },
+  { name: "web_fetch" },
+  { name: "web_fetch", parallel: true },
+  { name: "torchling_task_create" },
+])(
+  "resumes a verified MiMo approval once for $name (parallel $parallel)",
+  async (approval) => {
+    const l = await loopback(true, "thinking", undefined, approval);
+    try {
+      await l.run([...prior]);
+      expect(l.requests).toHaveLength(1);
+      expect(l.applied).not.toHaveBeenCalled();
+      await l.run([{ role: "user", content: "当前授权历史", id: "new" }]);
+      expect(l.applied).toHaveBeenCalledOnce();
+      expect(l.applied.mock.calls[0]?.slice(0, 3)).toEqual([
+        approval.name,
+        expect.objectContaining(approvedArgs(approval.name)),
+        expect.stringContaining("call_A"),
+      ]);
+      expect(l.requests).toHaveLength(2);
+      const rows = received(l.requests[1]!);
+      expect(l.requests[1]).not.toContain("第一轮问题");
+      expect(l.requests[1]).toContain("当前授权历史");
+      expect(l.requests[1]).toContain("已确认本次操作");
+      const results = rows.filter((row) => row.role === "tool");
+      expect(results.filter((row) => row.tool_call_id === "call_A")).toHaveLength(1);
+      expect(results.find((row) => row.tool_call_id === "call_A")?.content).toContain('"ok":true');
+      if (approval.parallel) {
+        const other = results.filter((row) => row.tool_call_id === "call_B");
+        expect(other).toHaveLength(1);
+        expect(JSON.parse(other[0]!.content)).toMatchObject({ uncertain: true });
+        expect(other[0]?.content).not.toContain('"ok":true');
+      }
+    } finally {
+      l.close();
+    }
+  },
+  30000,
+);
+
+it.each([1, 2])(
+  "pairs a resumed MiMo stop with three real dispatches after %i local SDK errors",
+  async (localErrors) => {
+    const l = await loopback(true, "thinking", undefined, { name: "web_fetch", localErrors });
+    try {
+      await l.run([]);
+      await l.run([]);
+      expect(l.requests).toHaveLength(4);
+      expect(new Set(l.applied.mock.calls.map((call) => call[2])).size).toBe(3);
+      expect(received(l.requests[3]!).filter((m) => m.role === "tool")).toHaveLength(3);
+    } finally {
+      l.close();
+    }
+  },
+);
+it.each(["unadvertised", "duplicate", "completed"])(
+  "rejects a %s pending checkpoint before executing the tool",
+  async (problem) => {
+    const l = await loopback(true, "thinking", undefined, { name: "web_fetch" });
+    try {
+      await l.run([]);
+      l.alterCheckpoint((saved) => {
+        if (problem === "unadvertised") saved.sentToolNames = [[]];
+        else if (problem === "duplicate") {
+          const assistant = saved.messages.at(-1)!;
+          if (assistant.role !== "assistant") throw Error();
+          assistant.content.push(assistant.content.find((p) => p.type === "toolCall")!);
+        } else
+          saved.messages.push({
+            role: "toolResult",
+            toolName: "web_fetch",
+            toolCallId: saved.pendingToolCallId,
+            isError: false,
+            timestamp: 0,
+            content: [{ type: "text", text: "done" }],
+          });
+      });
+      await expect(l.run([])).rejects.toThrow("检查点");
+      expect(l.applied).not.toHaveBeenCalled();
+      expect(l.requests).toHaveLength(1);
+    } finally {
+      l.close();
+    }
+  },
+);
+it("logs only fixed mismatch codes, numeric positions and a hashed run prefix", async () => {
+  const sink = createTestSink();
+  const previous = getLogger();
+  installLogger(createLogger({ service: "test", sinks: [sink] }));
+  const l = await loopback(true, "thinking", undefined, { name: "web_fetch" });
+  try {
+    await l.run([]);
+    const failure = await l
+      .run([], false, (data) => {
+        data.messages.at(-1)!.tool_call_id = "private-token";
+      })
+      .catch((e: Error) => e);
+    if (!(failure instanceof Error)) throw Error();
+    logToolReplyMismatch("private-run", failure.message);
+    logToolReplyMismatch("private-run", "出站历史与本轮输入不一致 [private-token@1] [2/1]");
+    const logs = sink.events.filter((e) => e.message.endsWith(".mismatch"));
+    expect(logs.map((e) => e.message)).toEqual([
+      "stage-a.outbound.mismatch",
+      "run.tool-reply.mismatch",
+    ]);
+    for (const e of logs)
+      expect(e).toMatchObject({
+        code: "fields",
+        index: 2,
+        tailLength: 2,
+        round: 1,
+        runPrefix: expect.stringMatching(/^[0-9a-f]{9}$/),
+      });
+    expect(JSON.stringify(logs)).not.toMatch(/private-token|private-run|第一轮问题|已确认本次操作/);
+  } finally {
+    l.close();
+    installLogger(previous);
+  }
+});

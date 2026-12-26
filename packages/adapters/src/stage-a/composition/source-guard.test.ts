@@ -453,6 +453,7 @@ import {
   compiledPolicyLayer,
   createFailClosedStageAPorts,
   ExecutionContextSchema,
+  ToolDefinitionSchema,
 } from "@rakazo/contracts/stage-a";
 import * as dbModule from "@rakazo/db";
 import { vi } from "vitest";
@@ -460,9 +461,12 @@ import {
   createApprovedEffectReplayQueue,
   isApprovalPausedResult,
 } from "../../approvals/approval-effect.js";
+import { initialTaint } from "../../runs/assembly/run-assembly-context.js";
+import { priorOutsideRead } from "../../runs/assembly/run-trust.js";
 import type { ToolCall } from "../../runs/tools/run-tool-gate.js";
 import * as review from "../../runs/tools/run-tool-review.js";
 import { applyTool } from "../../runs/tools/run-tools.js";
+import { scheduleCreateWithTeammates } from "../../tools/builtin-work.tool-definition.js";
 import { checkAction, nativeApprovalId } from "../access/check-action.js";
 import { withAuthorizedTurn } from "../access/dispatch-guard.js";
 import { action, facts, signal, step, subject, tx } from "../access/fixture.js";
@@ -499,6 +503,17 @@ vi.mock("../../runs/tools/run-tools-integrations.js", async (importOriginal) => 
   };
 });
 
+vi.mock("../../runs/tools/run-tools-tasks.js", async (original) => {
+  const mod = await original<typeof import("../../runs/tools/run-tools-tasks.js")>();
+  return {
+    ...mod,
+    taskTools: {
+      ...mod.taskTools,
+      schedule_create: (_ctx: unknown, call: ToolCall) => call.finish({ ran: call.name }),
+    },
+  };
+});
+
 type Stored = {
   id: string;
   idempotencyKey: string;
@@ -509,12 +524,21 @@ type Stored = {
   request: Record<string, unknown>;
   reviewDecision?: string;
 };
-function nativeGateFixture(name: string, args: Record<string, unknown>) {
+function nativeGateFixture(
+  name: string,
+  args: Record<string, unknown>,
+  inherited?: "outside" | "external_mail",
+) {
   const { actorMode, ...base } = subject;
   const runId = subject.trace.runId;
   const permission = checkAction(subject, action("read"), facts(action("read")));
   const ctx = ExecutionContextSchema.parse({ ...base, permission });
-  const initial = { ctx, step: step(ctx), system: systemSlot(ctx, step(ctx)) };
+  const request = step(ctx);
+  const mounted =
+    name === "schedule_create"
+      ? { ...request, tools: [ToolDefinitionSchema.parse(scheduleCreateWithTeammates)] }
+      : request;
+  const initial = { ctx, step: mounted, system: systemSlot(ctx, mounted) };
   const enterprise = compiledPolicyLayer(CompiledRulesSchema.parse(compiledRules));
   const order: string[] = [];
   let row: Stored | undefined;
@@ -562,6 +586,9 @@ function nativeGateFixture(name: string, args: Record<string, unknown>) {
         { locked: false, policy: { mode: "run_all", ask: [], never: [], connectors: [] } },
       ],
       attempt: { count: async () => 1 },
+      user: { findUnique: async () => ({ timezone: "Asia/Shanghai" }) },
+      routine: { findMany: async () => [] },
+      steeringMessage: { findFirst: async () => null },
       run: { updateMany: async () => ({ count: 1 }) },
     },
   };
@@ -574,8 +601,7 @@ function nativeGateFixture(name: string, args: Record<string, unknown>) {
     };
     const executionId = effect.operationId;
     const state = {
-      tainted: resume,
-      taintedBeyondOwnComputer: resume,
+      ...initialTaint(resume || !!inherited, inherited === "external_mail"),
       markedOutsideContent: outside,
       reply: {},
       approval: {},
@@ -597,7 +623,7 @@ function nativeGateFixture(name: string, args: Record<string, unknown>) {
       secrets: [],
       state,
       context: { signal },
-      source: { ownerStartedRun: true, replaysOutsideContent: false },
+      source: { ownerStartedRun: true, replaysOutsideContent: !!inherited },
       bot: { id: scope.botId, name: "测试", userId: scope.userId },
       thread: {
         id: scope.threadId,
@@ -622,7 +648,10 @@ function nativeGateFixture(name: string, args: Record<string, unknown>) {
         approvedReplays: createApprovedEffectReplayQueue(resume ? [row!] : []),
       },
       trust: {
-        receivedOutsideMessage: async () => outside,
+        externalMail: inherited === "external_mail",
+        mailReference: false,
+        routineNamesNewSite: async () => false,
+        receivedOutsideMessage: async () => outside || inherited === "external_mail",
         loadApprovalRules: async () => [],
         loadApprovalModel: async () => null,
         loadAutoReviewPreference: async () => ({ enabled: false, skipApprovals: true }),
@@ -650,6 +679,7 @@ function nativeGateFixture(name: string, args: Record<string, unknown>) {
             if (transaction === handle && revoked) live.enabled = false;
             return checkAction({ ...base, actorMode }, e, {
               ...live,
+              tainted: !!inherited,
               policyLayers: { enterprise },
             });
           },
@@ -903,4 +933,102 @@ it.each([
   const { run, reviewRows } = crossReview("private", options);
   await expect(run()).rejects.toMatchObject({ kind: expect.stringMatching(/FORBIDDEN|CONFLICT/) });
   expect(reviewRows).toEqual([]);
+});
+
+const reminder = {
+  name: "起床",
+  prompt: "提醒我起床",
+  cron: "0 9 * * *",
+  timezone: "Asia/Shanghai",
+};
+it.each([
+  ["torchling_mail_list", "completed", "agent.tool.completed"],
+  ["web_fetch", "completed", "agent.tool.completed"],
+  ["torchling_mail_list", "failed", "agent.tool.called"],
+  ["web_fetch", "failed", "agent.tool.called"],
+  ["web_search", "failed", "agent.tool.called"],
+  ["space_read", "failed", "agent.tool.called"],
+  ["attachment_read", "failed", "agent.tool.called"],
+] as const)(
+  "inherits %s from a %s turn with no stored history, then consumes the one approval",
+  async (name, status, type) => {
+    const past = vi.fn(async () => [
+      { id: "read", sourceMessageId: "source", status },
+      { id: "omitted", sourceMessageId: "hidden" },
+    ]);
+    const events = vi.fn(async () => [
+      { id: "event", type, payload: { name, executionId: "external", body: "private" } },
+    ]);
+    const source = await priorOutsideRead(
+      { run: { findMany: past }, event: { findMany: events } } as never,
+      scope.orgId,
+      { id: subject.trace.runId, ...scope },
+      40,
+      44,
+      new Set(["hidden"]),
+    );
+    expect(past).toHaveBeenCalledWith({
+      where: {
+        spaceId: scope.spaceId,
+        userId: scope.userId,
+        botId: scope.botId,
+        threadId: scope.threadId,
+        space: { organizationId: scope.orgId },
+        id: { not: subject.trace.runId },
+        sourceMessage: { threadId: scope.threadId, seq: { gte: 40, lt: 44 } },
+      },
+      select: { id: true, sourceMessageId: true },
+    });
+    expect(events).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          runId: { in: ["read"] },
+          type: { in: ["agent.tool.called", "agent.tool.completed"] },
+          threadId: scope.threadId,
+          spaceId: scope.spaceId,
+          botId: scope.botId,
+          space: { organizationId: scope.orgId },
+        }),
+      }),
+    );
+    expect(source).toBe(name === "torchling_mail_list" ? "external_mail" : "outside");
+    await inCompany(async () => {
+      const run = nativeGateFixture("schedule_create", reminder, source);
+      expect(isApprovalPausedResult(await run.call())).toBe(true);
+      expect(run.order).not.toContain("executing");
+      expect(run.row().status).toBe("intended");
+      expect(run.pauseRunForInput.mock.calls[0]![0].blocks[0]).toMatchObject({
+        text: "允许创建定时提醒「起床」吗？",
+        approvalEffectId: run.row().id,
+      });
+      run.row().status = "approved";
+      expect(await run.call(true)).toEqual({ ran: "schedule_create" });
+      expect(run.order.slice(-3)).toEqual(["commit", "executing", "completed"]);
+      expect(run.order.filter((e) => e === "executing")).toHaveLength(1);
+      expect(run.pauseRunForInput).toHaveBeenCalledOnce();
+    });
+  },
+);
+it.each([
+  [100, 100],
+  [160, 159],
+  [0, 1],
+])("keeps a new topic or clean first turn free of prior taint (%i, %i)", async (first, before) => {
+  const prior = vi.fn(async () => []);
+  const source = await priorOutsideRead(
+    { run: { findMany: prior } } as never,
+    scope.orgId,
+    { id: subject.trace.runId, ...scope },
+    first,
+    before,
+    new Set(),
+  );
+  expect(prior).toHaveBeenCalledTimes(first >= before ? 0 : 1);
+  expect(source).toBeUndefined();
+  await inCompany(async () => {
+    const run = nativeGateFixture("schedule_create", reminder, source);
+    expect(await run.call()).toEqual({ ran: "schedule_create" });
+    expect(run.pauseRunForInput).not.toHaveBeenCalled();
+    expect(run.row().status).toBe("completed");
+  });
 });

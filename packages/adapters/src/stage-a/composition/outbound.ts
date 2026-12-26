@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Context } from "@earendil-works/pi-ai";
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import type { HistoryItem, StepRequest } from "@rakazo/contracts/stage-a";
 import { businessHistoryText } from "@rakazo/core";
+import { getLogger } from "@rakazo/logging";
 import { TOOL_IMAGES_LABEL, TOOL_IMAGES_TEXT } from "../../messaging/automated-messages.prompt.js";
 import { normalizeMessages } from "../../runtime/chat-completions-compat.js";
 import { CONVERSATION_START } from "../../runtime/context/history-replay.prompt.js";
@@ -48,25 +50,56 @@ export function encodeConversation(step: StepRequest) {
     promptSpeaker: undefined,
   };
 }
-type Mismatch =
-  | "content-shape"
-  | "part"
-  | "pending"
-  | "call-missing"
-  | "tool-denied"
-  | "call-duplicate"
-  | "result-id"
-  | "result-part"
-  | "tail-role"
-  | "system-position"
-  | "count"
-  | "role"
-  | "content"
-  | "reasoning"
-  | "fields";
+const mismatchCodes = [
+  "content-shape",
+  "part",
+  "pending",
+  "call-missing",
+  "tool-denied",
+  "call-duplicate",
+  "result-id",
+  "result-part",
+  "tail-role",
+  "system-position",
+  "count",
+  "role",
+  "content",
+  "reasoning",
+  "fields",
+] as const;
+type Mismatch = (typeof mismatchCodes)[number];
+class MismatchError extends Error {
+  constructor(
+    readonly code: Mismatch,
+    readonly index: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+export function logToolReplyMismatch(runId: string, message: string) {
+  const match =
+    /^出站历史与本轮输入不一致 \[([a-z-]+)@(\d{1,9})(?:\/\d+)?\] \[(\d{1,9})\/(\d{1,9})\]/u.exec(
+      message,
+    );
+  const code = mismatchCodes.find((value) => value === match?.[1]);
+  if (match && code)
+    getLogger().warn("run.tool-reply.mismatch", {
+      code,
+      index: Number(match[2]),
+      tailLength: Number(match[3]),
+      round: Number(match[4]),
+      runPrefix: runPrefix(runId),
+    });
+}
+function runPrefix(runId: string) {
+  return createHash("sha256").update(runId).digest("hex").slice(0, 9);
+}
 function invalid(code: Mismatch, index: number, count?: number): never {
   // Only fixed codes and numeric positions may reach diagnostics.
-  throw Error(
+  throw new MismatchError(
+    code,
+    index,
     "出站历史与本轮输入不一致 [" +
       code +
       "@" +
@@ -101,7 +134,7 @@ function afterTools(
   tail: Context["messages"],
   expected: Row[],
   chat: boolean,
-  sentTools?: readonly StepRequest["tools"][],
+  sentTools?: readonly (readonly { name: string }[])[],
   acceptsImages = true,
 ) {
   let round = 0;
@@ -247,15 +280,43 @@ function matchesToolImageMessage(message: Row, item: Row): boolean {
   });
 }
 
+type Attempt = {
+  api: string;
+  tail: Context["messages"];
+  emptyReasoning?: boolean;
+  acceptsImages?: boolean;
+  runId?: string;
+  replay?: string[][];
+};
 export function checkBody(
   body: string,
   step: StepRequest,
-  attempt?: {
-    api: string;
-    tail: Context["messages"];
-    emptyReasoning?: boolean;
-    acceptsImages?: boolean;
-  },
+  attempt?: Attempt,
+  sentTools?: readonly StepRequest["tools"][],
+) {
+  try {
+    return verifyBody(body, step, attempt, sentTools);
+  } catch (error) {
+    if (error instanceof MismatchError && attempt?.runId) {
+      const tailLength = attempt.tail.length,
+        round = attempt.tail.filter((m) => m.role === "assistant").length;
+      getLogger().warn("stage-a.outbound.mismatch", {
+        code: error.code,
+        index: error.index,
+        tailLength,
+        round,
+        runPrefix: runPrefix(attempt.runId),
+      });
+      error.message += " [" + tailLength + "/" + round + "]";
+    }
+    throw error;
+  }
+}
+
+function verifyBody(
+  body: string,
+  step: StepRequest,
+  attempt?: Attempt,
   sentTools?: readonly StepRequest["tools"][],
 ) {
   const data = JSON.parse(body);
@@ -276,7 +337,9 @@ export function checkBody(
     attempt?.tail ?? [],
     rows,
     chat,
-    sentTools,
+    sentTools && attempt?.replay?.length
+      ? [...attempt.replay.map((names) => names.map((name) => ({ name }))), ...sentTools]
+      : sentTools,
     attempt?.acceptsImages ?? true,
   );
   // Pi serializes required placeholders before the compatibility pass. They

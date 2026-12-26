@@ -26,6 +26,8 @@ import {
   serializeTurnCheckpoint,
   withoutSavedMeetingResult,
 } from "../../../runs/turn/turn-checkpoint.js";
+import { checkpointTools, currentAccess } from "../../../stage-a/access/dispatch-guard.js";
+import { beginDispatch } from "../../../stage-a/composition/usage-evidence.js";
 import { createRuntimeContextPolicy } from "../../context/runtime-context.js";
 import type { RejectedProviderRequest } from "../../provider-request-shape.js";
 import { withoutThinkingFrom } from "../../thinking-signatures.js";
@@ -269,6 +271,8 @@ export function preparePiTurn(setup: PiTurnSetup) {
       if (hasCurrentImages && !target.model.input.includes("image")) {
         throw new Error(MODEL_IMAGE_INPUT_ERROR);
       }
+      const access = stageA?.beforeOutbound && currentAccess(request.runId);
+      const call = access && beginDispatch(access.initial.ctx, request.onUsage);
       return withPiThinkingActivity(
         reliableModelStream(
           target.models,
@@ -294,7 +298,18 @@ export function preparePiTurn(setup: PiTurnSetup) {
               {
                 ...usageHooks,
                 prepareContext,
-                onProviderError: (message) => providerFailures.set(message.content, accepted),
+                recordUsage:
+                  call && request.onUsage
+                    ? (event) => {
+                        if (call.callId) call.duplicate = true;
+                        call.callId = event.callId;
+                        return request.onUsage!(event);
+                      }
+                    : request.onUsage,
+                onProviderError: (message) => {
+                  if (call) call.error = message.stopReason === "error";
+                  providerFailures.set(message.content, accepted);
+                },
                 onRejectedRequest: (rejection, model) => {
                   accepted = !rejection;
                   if (rejection) {
@@ -325,6 +340,7 @@ export function preparePiTurn(setup: PiTurnSetup) {
             policyDenied = true;
             outboundFailure = failure;
           },
+          call,
         ),
         setThinking,
       );
@@ -613,6 +629,7 @@ export function preparePiTurn(setup: PiTurnSetup) {
     host.captureCheckpoint = async (toolCallId, executionId) => {
       if (!request.onCheckpoint) return;
       const checkpoint = turnCheckpointAt(toolCallId);
+      if (stageA?.beforeOutbound) checkpoint.sentToolNames = checkpointTools(request.runId);
       await request.onCheckpoint(
         () => serializeCapturedTurnCheckpoint(checkpoint, toolCallId, finishedCalls),
         executionId,

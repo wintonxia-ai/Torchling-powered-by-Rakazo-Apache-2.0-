@@ -80,7 +80,7 @@ import type { ConnectedRun, RunRecords, SavedTurn } from "./run-assembly-records
 import { lazyRunComputer } from "./run-computer.js";
 import * as guide from "./run-instructions.prompt.js";
 import { runReplyMode } from "./run-replies.prompt.js";
-import { createRunTrustLoaders } from "./run-trust.js";
+import { createRunTrustLoaders, priorOutsideRead } from "./run-trust.js";
 
 /** Undefined when the run cannot start its model: it was failed instead of starting a turn. */
 export async function startTurnModel(
@@ -526,6 +526,7 @@ export async function resolveRunCapabilities(
           select: {
             id: true,
             clientNonce: true,
+            seq: true,
             role: true,
             blocks: true,
             threadId: true,
@@ -767,7 +768,18 @@ export async function selectRunTools(
   });
   const org = db.companyWorkspaceOrg();
   const workOrderBound = await selection.hasBoundOrder(hold, parts.records, org);
-  const replaysOutsideContent = historyReplaysOutsideContent(history);
+  const inherited =
+    org && parts.records.topicThread && sourceMessage?.threadId === run.threadId
+      ? await priorOutsideRead(
+          deps.prisma,
+          org,
+          run,
+          parts.turnContext.firstReplaySeq,
+          sourceMessage.seq,
+          parts.records.excludedMessageIds,
+        )
+      : undefined;
+  const replaysOutsideContent = !!inherited || historyReplaysOutsideContent(history);
   const comfyAuth =
     isComfyGatewayConfigured() &&
     deps.artifacts &&
@@ -879,6 +891,7 @@ export async function selectRunTools(
   });
   const connectorTools = new Map(strategicConnectorTools.map((tool) => [tool.name, tool] as const));
   const trustLoaders = createRunTrustLoaders(deps, {
+    inheritedMail: inherited === "external_mail",
     run,
     runId,
     botId: bot.id,

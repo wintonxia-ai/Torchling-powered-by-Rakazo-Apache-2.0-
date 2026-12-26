@@ -18,6 +18,7 @@ import type { Dispatcher } from "undici";
 import { createNodeFetchDispatcher } from "../../../network/proxy-dispatcher.js";
 import { fetchPairedWithDispatcher, isNodeFetch } from "../../../network/undici-fetch.js";
 import { wireGuard } from "../../../stage-a/access/dispatch-guard.js";
+import type { Dispatch } from "../../../stage-a/composition/usage-evidence.js";
 import { codexComputeResidency } from "../models/pi-oauth.js";
 import {
   modelStreamIdleTimeoutMs,
@@ -254,6 +255,7 @@ function modelRequestFetch(
   wire?: WireObserver,
   verify?: ReturnType<typeof wireGuard>,
   beforeProbe?: (body: unknown) => Promise<void>,
+  call?: Dispatch,
 ): NonNullable<ModelsSimpleStreamOptions["fetch"]> {
   let sent = false;
   return async (input, init) => {
@@ -295,6 +297,8 @@ function modelRequestFetch(
     await trace("dispatch");
     let response: Response;
     try {
+      // A transport failure may still be billable, even before a response arrives.
+      if (call) call.transports++;
       response = await transport(
         input,
         companyWorkspaceOrg() ? { ...request, redirect: "error" } : request,
@@ -346,6 +350,7 @@ export function reliableModelStream(
   cacheRetention?: ModelsSimpleStreamOptions["cacheRetention"],
   wire?: WireObserver,
   denied?: (failure: Error) => void,
+  call?: Dispatch,
 ): AssistantMessageEventStream {
   const enterprise = companyWorkspaceOrg();
   if (enterprise && APIS_WITHOUT_CUSTOM_FETCH.has(model.api))
@@ -360,7 +365,7 @@ export function reliableModelStream(
       !!model.compat &&
       "requiresReasoningContentOnAssistantMessages" in model.compat &&
       model.compat.requiresReasoningContentOnAssistantMessages === true,
-    model.input.includes("image"),
+    model.input?.includes("image") === true,
   );
   let probeFailure: Error | undefined;
   const watchdog = modelStreamIdleWatchdog(options?.signal, undefined, () => probeFailure);
@@ -430,6 +435,7 @@ export function reliableModelStream(
                     }
                   }
                 : undefined,
+              call,
             ),
         // Only a 2xx arms the shared watchdog. Error bodies are bounded by
         // the fetch wrapper where supported; caller hooks still see every status.
