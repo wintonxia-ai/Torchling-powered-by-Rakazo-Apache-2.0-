@@ -13,6 +13,7 @@ import { Workbench } from "./workbench/desk";
 let messageSpaces: Directory["spaces"] | undefined;
 vi.mock("./workspace-context", () => ({
   useWorkspace: () => ({ data, activeSpaceId: space, messageSpaces, route: "messages" }),
+  useWorkspaceOptional: () => ({ data, activeSpaceId: space, messageSpaces, route: "messages" }),
 }));
 vi.mock("../pages/shell/chat/EnterpriseModelPicker", () => ({ EnterpriseModelPicker: () => null }));
 vi.mock("../pages/settings/EnterpriseStandardsSettings", () => ({
@@ -299,64 +300,16 @@ async function ready(text: string) {
     { timeout: 3000 },
   );
 }
-it("opens an AI group from a project, searches it and sends in its own space", async () => {
+it("hides private AI organization groups and invitations from the message inbox", async () => {
   data.spaces.push(organization);
   await start();
-  await ready(group.name);
-  expect(list().textContent).toContain("受邀群");
-  const header = (url: string, method = "GET") => {
-    const call = request.mock.calls.find(
-      ([path, init]) => path === url && (init.method ?? "GET") === method,
-    );
-    expect(call, url).toBeDefined();
-    return new Headers(call![1].headers).get("x-rakazo-space-id");
-  };
-  expect(header(inboxPath)).toBeNull();
-  await click("拒绝");
-  expect(header("/api/torchling/groups/invites/invite/decline", "POST")).toBe(organization.id);
-  await vi.waitFor(async () => {
-    await act(flush);
-    expect(list().textContent).not.toContain("受邀群");
-  });
-  await act(async () =>
-    [...list().querySelectorAll("button")]
-      .find((b) => b.getAttribute("aria-pressed") !== null && b.textContent?.startsWith("群"))!
-      .click(),
-  );
-  expect(list().textContent).toContain(group.name);
-  const input = list().querySelector("input")!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "终验");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await vi.waitFor(async () => {
-    await act(flush);
-    expect(request.mock.calls.some(([url]) => url.includes("tlg_ai/messages?q="))).toBe(true);
-  });
-  const hit = request.mock.calls.find(([url]) => url.includes("tlg_ai/messages?q="))!;
-  expect(new Headers(hit[1].headers).get("x-rakazo-space-id")).toBe(organization.id);
-  expect(list().textContent).toContain(group.name);
-  await click(group.name);
-  await vi.waitFor(async () => {
-    await act(flush);
-    expect(host.querySelector("textarea[data-work-group]")).toBeTruthy();
-  });
-  const params = new URLSearchParams(host.querySelector("output")?.textContent ?? "");
-  expect(params.get("group")).toBe(group.groupId);
-  expect(params.getAll("spaceId")).toEqual([organization.id]);
-  expect(header("/api/torchling/groups/tlg_ai")).toBe(organization.id);
-  const field = host.querySelector("textarea[data-work-group]")!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
-      field,
-      "进度如何",
-    );
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () =>
-    host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click(),
-  );
-  expect(header("/api/torchling/groups/tlg_ai/messages", "POST")).toBe(organization.id);
+  await ready("在岗助手");
+  expect(list().textContent).not.toContain(group.name);
+  expect(list().textContent).not.toContain("受邀群");
+  expect(list().textContent).not.toContain("我的 AI 进化组织 · 协作群");
+  await click("群");
+  expect(list().textContent).not.toContain(group.name);
+  expect(host.textContent).not.toContain("加入项目或 AI 组织");
 });
 
 it.each(["account", "403"])(
@@ -364,7 +317,7 @@ it.each(["account", "403"])(
   async (change) => {
     data.spaces.push(organization);
     await start();
-    await ready(group.name);
+    await ready("在岗助手");
     if (change === "403") {
       denied = true;
       await act(async () => {

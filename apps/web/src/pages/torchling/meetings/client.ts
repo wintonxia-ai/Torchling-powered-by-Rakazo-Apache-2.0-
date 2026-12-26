@@ -15,6 +15,7 @@ export type {
   Seat,
   Template,
 } from "../../../../../../packages/contracts/src/ai-meetings/types";
+export { meetingRate };
 export type Scope = { uid: string; space: string };
 export const titles: Record<Template, string> = {
   expert_panel: "专家并行论证",

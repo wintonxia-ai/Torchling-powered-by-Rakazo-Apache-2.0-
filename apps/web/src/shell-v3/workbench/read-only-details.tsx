@@ -21,8 +21,8 @@ import {
   TabsTrigger,
 } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
-import { ExternalLink, PanelRight, Settings } from "lucide-react";
-import { memo, useContext, useEffect, useMemo, useState } from "react";
+import { ExternalLink, MessagesSquare, PanelRight, Settings } from "lucide-react";
+import { lazy, memo, Suspense, useContext, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { DocumentHostModal } from "../../components/doc-host/DocumentReferencesDrawer";
 import type { FileReference } from "../../components/doc-host/types";
@@ -34,6 +34,7 @@ import { historyAction } from "../../pages/torchling/history-jump";
 import { ArchiveAiOrgDialog } from "../../pages/torchling/org/ArchiveAiOrgDialog";
 import { WorkflowFocusSummary } from "../../pages/torchling/workflows/AiOrgInternalWorkflowPanel";
 import { useKeepAliveActive } from "../KeepAliveHost";
+import { reportNavigationStatus } from "../navigation-cache";
 import { Slot } from "../Slot";
 import { useWorkspace } from "../workspace-context";
 import type { BotMemoryRpc } from "./BotMemoryListCard";
@@ -51,6 +52,10 @@ import { ProfileIdentity } from "./private-profile";
 import { DeskContext } from "./target";
 import type { Focus } from "./use-insight";
 import { useInsight } from "./use-insight";
+
+const AiOrgRoundtableHost = lazy(() =>
+  import("./AiOrgRoundtableDialog").then((mod) => ({ default: mod.AiOrgRoundtableHost })),
+);
 
 function WorkbenchLedgerCard({
   botId,
@@ -254,6 +259,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
   const [previewFile, setPreviewFile] = useState<FileReference | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState("profile");
+  const [roundtableHost, setRoundtableHost] = useState(false);
   const slotActive = useKeepAliveActive();
   useEffect(() => {
     if (!slotActive) {
@@ -622,6 +628,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
                   uid={data.uid}
                   spaceId={bot.spaceId}
                   teamId={card.teamId}
+                  onOpened={() => setRoundtableHost(true)}
                 />
               )}
           </>
@@ -683,6 +690,11 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
           {drawer ? tabs : null}
         </SheetContent>
       </Sheet>
+      {roundtableHost ? (
+        <Suspense fallback={null}>
+          <AiOrgRoundtableHost />
+        </Suspense>
+      ) : null}
       {canOpenManage && (
         <BotSettingsDialog
           key={`settings-${bot.id}`}
@@ -725,15 +737,57 @@ function OrganizationActions({
   uid,
   spaceId,
   teamId,
+  onOpened,
 }: {
   uid: string;
   spaceId: string;
   teamId: string;
+  onOpened: () => void;
 }) {
   const { data, isError } = useTeamDirectory(uid, spaceId);
   const team = data?.items.find((item) => item.id === teamId && item.space === spaceId);
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
+  const history = useQuery({
+    queryKey: ["torchling", "ai-org-history-check", uid, spaceId],
+    enabled: !!team?.memberRevision,
+    gcTime: 0,
+    retry: false,
+    queryFn: async () => {
+      const response = await fetch("/api/torchling/groups", {
+        cache: "no-store",
+        credentials: "include",
+        headers: { "content-type": "application/json", "x-rakazo-space-id": spaceId },
+      });
+      if (response.status === 401 || response.status === 403)
+        reportNavigationStatus(response.status);
+      if (!response.ok) return [];
+      const page: {
+        items?: { groupId: string; unread?: number; cursor?: { readSeq?: number } | null }[];
+      } = await response.json();
+      const kept: string[] = [];
+      for (const item of page.items ?? []) {
+        if ((item.unread ?? 0) > 0 || (item.cursor?.readSeq ?? 0) > 0) {
+          kept.push(item.groupId);
+          continue;
+        }
+        const messages = await fetch(
+          `/api/torchling/groups/${encodeURIComponent(item.groupId)}/messages?limit=1`,
+          {
+            cache: "no-store",
+            credentials: "include",
+            headers: { "content-type": "application/json", "x-rakazo-space-id": spaceId },
+          },
+        );
+        if (messages.status === 401 || messages.status === 403)
+          reportNavigationStatus(messages.status);
+        if (!messages.ok) continue;
+        const body: { items?: unknown[] } = await messages.json();
+        if ((body.items ?? []).length) kept.push(item.groupId);
+      }
+      return kept;
+    },
+  });
   if (isError || !team?.memberRevision) return null;
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -746,6 +800,33 @@ function OrganizationActions({
         组织管理
         <ExternalLink aria-hidden className="size-3.5" />
       </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          void import("./AiOrgRoundtableDialog").then((mod) => {
+            mod.openAiOrgRoundtable({ uid, teamId, spaceId, name: team.name });
+            onOpened();
+          });
+        }}
+      >
+        <MessagesSquare aria-hidden className="size-3.5" />
+        圆桌讨论
+      </Button>
+      {history.data?.length ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            void import("./AiOrgRoundtableDialog").then((mod) => {
+              mod.openAiOrgHistory({ uid, teamId, spaceId, name: team.name });
+              onOpened();
+            });
+          }}
+        >
+          历史群聊记录（只读）
+        </Button>
+      ) : null}
       <Button variant="destructive-secondary" size="sm" onClick={() => setOpen(true)}>
         解散 AI 组织
       </Button>

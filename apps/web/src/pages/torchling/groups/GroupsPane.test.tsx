@@ -857,7 +857,7 @@ it("keeps three columns in a project space and pins the project assistant first"
   expect(container.textContent).toContain("我的私人 Bot");
 });
 
-it("keeps the single-column AI organization seat list", async () => {
+it("drops the private AI organization seat branch and keeps colleague columns", async () => {
   request.mockResolvedValueOnce(
     Response.json({
       spaceKind: "ai-organization",
@@ -873,7 +873,26 @@ it("keeps the single-column AI organization seat list", async () => {
     ),
   );
   await flush();
-  expect(container.textContent).toContain("本组织 Bot");
-  expect(container.textContent).toContain("组织席位");
-  expect(container.textContent).not.toContain("项目助手与公共岗");
+  expect(container.textContent).not.toContain("本组织 Bot");
+  expect(container.textContent).toContain("同事");
+  expect(container.textContent).toContain("我的私人 Bot");
+});
+
+it("asks shared-space creators to invite colleagues", async () => {
+  request.mockResolvedValueOnce(
+    Response.json({
+      spaceKind: "shared",
+      humans: [{ id: "u3", name: "王芳" }],
+      bots: [],
+    }),
+  );
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <CreateGroupDialog uid="u1" spaceId="company" onClose={() => {}} onCreated={() => {}} />
+      </QueryClientProvider>,
+    ),
+  );
+  await flush();
+  expect(container.textContent).toContain("群聊用于与同事协作，建议邀请同事加入。");
 });

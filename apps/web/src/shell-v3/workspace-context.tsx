@@ -59,6 +59,7 @@ type Workspace = {
   activeSpaceId: string | null;
   messageSpaces?: Directory["spaces"];
   sharedGroup?: boolean;
+  legacyAiOrgGroup?: boolean;
   lastMessages: string;
   rememberedBot?: string;
   rememberedAssignment?: string;
@@ -318,17 +319,38 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
     !!data?.spaces.some(
       (s) => s.kind === "shared" && s.id === params.get("spaceId") && s.manager !== true,
     );
+  // Historical work-order links may reopen a stock AI-org group. Keep that URL
+  // space off messageSpaces so SpaceSwitcher and defaultSpace never list it.
+  const legacyAiOrgGroup =
+    messages &&
+    /^\/w\/messages\/?$/.test(pathname) &&
+    params.getAll("group").length === 1 &&
+    params.getAll("spaceId").length === 1 &&
+    /^tlg_/.test(params.get("group") ?? "") &&
+    !!params.get("spaceId") &&
+    !["person", "bot", "review", "project", "settings"].some((key) => params.has(key)) &&
+    !!data?.spaces.some((s) => s.kind === "ai-organization" && s.id === params.get("spaceId"));
   const messageSpaces =
     data && messages
       ? data.spaces.filter(
           (s) =>
             (s.kind === "shared" &&
               (s.manager === true || (sharedGroup && s.id === params.get("spaceId")))) ||
-            s.kind === "project" ||
-            s.kind === "ai-organization",
+            s.kind === "project",
         )
       : undefined;
-  const choices = messageSpaces ?? (data ? workingSpaces(data) : []);
+  const choices = messageSpaces
+    ? legacyAiOrgGroup
+      ? [
+          ...messageSpaces,
+          ...data!.spaces.filter(
+            (s) => s.kind === "ai-organization" && s.id === params.get("spaceId"),
+          ),
+        ]
+      : messageSpaces
+    : data
+      ? workingSpaces(data)
+      : [];
   if (route === "mail" && data) {
     const shared = data.spaces.find((s) => s.kind === "shared" && s.id === params.get("spaceId"));
     if (shared) choices.push(shared);
@@ -390,7 +412,11 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
   if (
     messageSpaces &&
     selected !== undefined &&
-    data.spaces.some((s) => s.id === selected && s.kind === "private")
+    data.spaces.some(
+      (s) =>
+        s.id === selected &&
+        (s.kind === "private" || (s.kind === "ai-organization" && !legacyAiOrgGroup)),
+    )
   ) {
     const next = new URLSearchParams(params);
     if (defaultSpace) next.set("spaceId", defaultSpace);
@@ -426,6 +452,7 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
         activeSpaceId,
         messageSpaces,
         sharedGroup,
+        legacyAiOrgGroup,
         route,
         lastMessages,
         rememberedBot,

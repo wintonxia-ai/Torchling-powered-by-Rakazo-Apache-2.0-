@@ -1,10 +1,14 @@
 import { BotAvatar, Button } from "@rakazo/ui-web";
-import { ChevronDown, ChevronRight, ExternalLink, Plus, Star } from "lucide-react";
-import { useEffect, useId, useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, ExternalLink, MessagesSquare, Plus, Star } from "lucide-react";
+import { lazy, Suspense, useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { BotPreview } from "./bot-preview";
 import type { Card, Roster } from "./target";
 import { destination, PUBLIC_BOTS_GROUP_ID } from "./target";
+
+const AiOrgRoundtableHost = lazy(() =>
+  import("./AiOrgRoundtableDialog").then((mod) => ({ default: mod.AiOrgRoundtableHost })),
+);
 
 type Group = { id: string; name: string; cards: Card[] };
 type Peek = { anchor: HTMLAnchorElement; path: string; keyboard: boolean };
@@ -131,6 +135,7 @@ export function AvatarGrid({
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [hiddenMatches, setHiddenMatches] = useState<string[]>([]);
   const [peek, show] = useState<Peek>();
+  const [roundtableHost, setRoundtableHost] = useState(false);
   const tip = useId();
   useEffect(() => {
     if (active)
@@ -198,16 +203,43 @@ export function AvatarGrid({
               </Button>
               {id.startsWith("team/") &&
                 cards.some((card) => card.mode === "organization" && !card.assignmentId) && (
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label="前往组织管理页"
-                    title={`前往组织管理页「${name}」`}
-                    nativeButton={false}
-                    render={<Link to={`/w/org/ai-orgs?team=${encodeURIComponent(id.slice(5))}`} />}
-                  >
-                    <ExternalLink />
-                  </Button>
+                  <>
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label="圆桌讨论"
+                      title={`圆桌讨论「${name}」`}
+                      onClick={() => {
+                        const team = roster.organizations.find(
+                          (item) => item.teamId === id.slice(5),
+                        );
+                        if (!team) return;
+                        void import("./AiOrgRoundtableDialog").then((mod) => {
+                          mod.openAiOrgRoundtable({
+                            uid: roster.uid,
+                            teamId: team.teamId,
+                            spaceId: team.spaceId,
+                            name,
+                          });
+                          setRoundtableHost(true);
+                        });
+                      }}
+                    >
+                      <MessagesSquare />
+                    </Button>
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label="前往组织管理页"
+                      title={`前往组织管理页「${name}」`}
+                      nativeButton={false}
+                      render={
+                        <Link to={`/w/org/ai-orgs?team=${encodeURIComponent(id.slice(5))}`} />
+                      }
+                    >
+                      <ExternalLink />
+                    </Button>
+                  </>
                 )}
               {id === "personal" && create}
             </div>
@@ -343,6 +375,11 @@ export function AvatarGrid({
           </section>
         );
       })}
+      {roundtableHost ? (
+        <Suspense fallback={null}>
+          <AiOrgRoundtableHost />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

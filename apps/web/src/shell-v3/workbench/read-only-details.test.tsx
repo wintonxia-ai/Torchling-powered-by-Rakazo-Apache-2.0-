@@ -17,6 +17,7 @@ import { speaker } from "../../lib/calls/tts";
 import { QueryUserProvider } from "../../lib/query/query";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
+import { closeAiOrgRoundtable } from "./AiOrgRoundtableDialog";
 import { BotSettingsDialog } from "./bot-manage-dialog";
 import { supervisionMessageCount } from "./loaded-messages";
 import type { DetailRead, Supervision } from "./read-only-details";
@@ -47,7 +48,10 @@ const workspace = {
     ],
   },
 };
-vi.mock("../workspace-context", () => ({ useWorkspace: () => workspace }));
+vi.mock("../workspace-context", () => ({
+  useWorkspace: () => workspace,
+  useWorkspaceOptional: () => workspace,
+}));
 vi.mock("../Slot", () => ({ Slot: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("./use-work-sources", () => ({ useRecentWork: () => ({}) }));
 let root: ReturnType<typeof createQueryRoot>, host: HTMLDivElement;
@@ -73,6 +77,7 @@ beforeEach(() => {
   workspace.activeSpaceId = "team";
 });
 afterEach(async () => {
+  closeAiOrgRoundtable();
   await act(async () => root.unmount());
   host.remove();
   root.queryClient.clear();
@@ -1337,6 +1342,99 @@ it.each([true, false])(
     expect(host.querySelector("output")?.textContent).toBe("/w/workbench");
   },
 );
+
+it("offers roundtable discussion on an owned AI organization rail", async () => {
+  const teamId = "43cfb7fa-2e63-4dd2-8e77-2b855d2180d5";
+  vi.stubGlobal("fetch", async (input: Request | string) => {
+    if (String(input).includes("ai-organizations"))
+      return Response.json({
+        templates: [],
+        items: [
+          {
+            id: teamId,
+            space: "team",
+            leader: "b",
+            name: "甲组",
+            kind: "custom",
+            charter: "协作",
+            revision: 3,
+            memberRevision: 4,
+            members: [],
+            pending: null,
+          },
+        ],
+      });
+    if (String(input).includes("/api/torchling/groups"))
+      return Response.json({ items: [], invitations: [] });
+    return Response.json({ models: [], selected: null });
+  });
+  await render({ ...target, status: "ready" }, snapshot, undefined, "u", {
+    ...personal,
+    spaceId: "team",
+    teamId,
+    mode: "organization",
+  });
+  await act(async () => {
+    await vi.waitFor(() => expect(host.textContent).toContain("圆桌讨论"));
+    await flush();
+  });
+  expect(host.textContent).not.toContain("历史群聊记录（只读）");
+});
+
+it("opens rail history and expands the selected group messages", async () => {
+  const teamId = "43cfb7fa-2e63-4dd2-8e77-2b855d2180d5";
+  vi.stubGlobal("fetch", async (input: Request | string) => {
+    const path = String(input);
+    if (path.includes("ai-organizations"))
+      return Response.json({
+        templates: [],
+        items: [
+          {
+            id: teamId,
+            space: "team",
+            leader: "b",
+            name: "甲组",
+            kind: "custom",
+            charter: "协作",
+            revision: 3,
+            memberRevision: 4,
+            members: [],
+            pending: null,
+          },
+        ],
+      });
+    if (path.includes("/api/torchling/groups/") && path.includes("/messages"))
+      return Response.json({
+        items: [{ messageId: "m1", author: { name: "进化官" }, body: "上周结论" }],
+      });
+    if (path.includes("/api/torchling/groups"))
+      return Response.json({
+        items: [{ groupId: "g1", name: "旧协作群", unread: 1, cursor: { readSeq: 3 } }],
+        invitations: [],
+      });
+    return Response.json({ models: [], selected: null });
+  });
+  await render({ ...target, status: "ready" }, snapshot, undefined, "u", {
+    ...personal,
+    spaceId: "team",
+    teamId,
+    mode: "organization",
+  });
+  await vi.waitFor(() => expect(host.textContent).toContain("历史群聊记录（只读）"));
+  await clickButton(
+    [...host.querySelectorAll("button")].find(
+      (button) => button.textContent === "历史群聊记录（只读）",
+    )!,
+  );
+  await vi.waitFor(() => expect(document.body.textContent).toContain("旧协作群"));
+  await clickButton(
+    [...document.body.querySelectorAll("button")].find(
+      (button) => button.textContent === "旧协作群",
+    )!,
+  );
+  await vi.waitFor(() => expect(document.body.textContent).toContain("上周结论"));
+  expect(document.body.textContent).toContain("进化官");
+});
 
 it("mounts a single manage dialog when the mobile details drawer is open", async () => {
   await openPersonal();

@@ -78,7 +78,7 @@ export type Contact = Person & {
 };
 const contactKey = (item: Contact) => `${item.kind}:${item.id}`;
 const keyOf = { human: "person", bot: "bot", group: "group" };
-const groupHint = "暂无可用的协作空间，加入项目或 AI 组织后可使用群聊";
+const groupHint = "暂无可用的协作空间，加入企业共享空间或项目后可使用群聊";
 
 // The workspace search hook inherits the last selected space. Account-only
 // searches must never inherit a workbench header or change its selection.
@@ -139,7 +139,7 @@ function useAccountSearch(uid: string, query: string, contacts: Contact[]) {
 export function groupSpace(spaces: readonly Space[], active: string | null) {
   const current = spaces.find((s) => s.id === active);
   if (active && !current) return null;
-  if (current && ["project", "ai-organization", "shared"].includes(current.kind)) return current.id;
+  if (current && ["project", "shared"].includes(current.kind)) return current.id;
   if (current && current.kind !== "private") return null;
   const shared = spaces.filter((s) => s.kind === "shared" && s.id);
   return shared.length === 1 ? shared[0]!.id : null;
@@ -148,7 +148,7 @@ export function groupSpace(spaces: readonly Space[], active: string | null) {
 export function Messages() {
   const slotActive = useKeepAliveActive();
   const snapshot = useKeepAliveRouteSnapshot();
-  const { data, activeSpaceId: liveWorkspaceId, messageSpaces } = useWorkspace();
+  const { data, activeSpaceId: liveWorkspaceId, messageSpaces, legacyAiOrgGroup } = useWorkspace();
   const workspaceId = slotActive ? liveWorkspaceId : snapshot.activeSpaceId;
   // A member's shared group route does not authorize unrelated space RPCs.
   const boundSpace = data.spaces.find((s) => s.id === workspaceId);
@@ -196,13 +196,17 @@ export function Messages() {
   const availableProjects = data.spaces.filter((s) => s.kind === "project" && s.id);
   const creationTarget = groupSpace(data.spaces, workspaceId);
   const collaboration = new Set(
-    data.spaces
-      .filter((s) => s.id && ["shared", "project", "ai-organization"].includes(s.kind))
-      .map((s) => s.id),
+    data.spaces.filter((s) => s.id && ["shared", "project"].includes(s.kind)).map((s) => s.id),
   );
   const requested = params.get("spaceId");
   const groupSpaceId =
-    params.has("group") && requested && collaboration.has(requested) ? requested : creationTarget;
+    params.has("group") &&
+    requested &&
+    (collaboration.has(requested) ||
+      (legacyAiOrgGroup === true &&
+        data.spaces.some((s) => s.id === requested && s.kind === "ai-organization")))
+      ? requested
+      : creationTarget;
   const createSpaceId =
     draft &&
     typeof draft === "object" &&

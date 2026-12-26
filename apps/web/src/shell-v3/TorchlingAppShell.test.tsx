@@ -480,8 +480,9 @@ it("uses the same collaborative spaces for message navigation, filters and group
   await act(async () => host.querySelector<HTMLElement>(picker)!.click());
   const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
   expect(options.map((option) => option.textContent).sort()).toEqual(
-    [enterprise.name, projectSpace.name, aiSpace.name].sort(),
+    [enterprise.name, projectSpace.name].sort(),
   );
+  expect(options.map((option) => option.textContent)).not.toContain(aiSpace.name);
   await act(async () =>
     options.find((option) => option.textContent === projectSpace.name)!.click(),
   );
@@ -500,8 +501,20 @@ it("selects the first usable collaboration space when the enterprise catalog is 
     spaces: [...directory.spaces, { ...enterprise, manager: false }, aiSpace, projectSpace],
   });
   await ready(picker);
-  expect(host.querySelector(picker)?.textContent).toBe(aiSpace.name);
-  expect(prime.mock.calls).toEqual([["team"]]);
+  expect(host.querySelector(picker)?.textContent).toBe(projectSpace.name);
+  expect(prime.mock.calls).toEqual([["project"]]);
+});
+
+it("never lists a private AI organization in the messages SpaceSwitcher", async () => {
+  await start("/w/messages?spaceId=team&project=1", false, false, {
+    spaces: [...directory.spaces, enterprise, projectSpace, aiSpace],
+  });
+  await ready(picker);
+  expect(host.querySelector(picker)?.textContent).not.toBe(aiSpace.name);
+  await act(async () => host.querySelector<HTMLElement>(picker)!.click());
+  const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+  expect(options.map((option) => option.textContent)).not.toContain(aiSpace.name);
+  expect(router.state.location.search).not.toContain("spaceId=team");
 });
 
 const newcomer = {
@@ -516,7 +529,7 @@ const newcomer = {
     { id: "hidden", name: "私人助手", scope: "private" },
   ],
 };
-const groupHint = "暂无可用的协作空间，加入项目或 AI 组织后可使用群聊";
+const groupHint = "暂无可用的协作空间，加入企业共享空间或项目后可使用群聊";
 
 function expectAccountScope(sharedGroup = false) {
   expect(prime).not.toHaveBeenCalled();

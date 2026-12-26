@@ -342,3 +342,23 @@ it("W4B-A-UX-01 renders enterprise public bots as a single-column row list with 
   const personalSection = host.querySelector('section[aria-label="小林的私人空间"]')!;
   expect(personalSection.querySelector("div.grid")).toBeTruthy();
 });
+
+it("offers a roundtable entry on a private AI organization heading", async () => {
+  const org: Card = {
+    ...main,
+    mode: "organization",
+    botId: "lead",
+    name: "进化官",
+    teamId: "ai",
+    spaceId: "org-space",
+    assignmentId: null,
+    leader: true,
+    label: "牵头席",
+    workspace: "进化组织",
+  };
+  await render("", {
+    ...roster,
+    organizations: [{ teamId: "ai", spaceId: "org-space", name: "进化组织", bots: [org] }],
+  });
+  expect(host.querySelector('[aria-label="圆桌讨论"]')).toBeTruthy();
+});

@@ -29,7 +29,13 @@ const pauses: Record<string, string> = {
 function seatName(p: Seat) {
   return p.name;
 }
-type Props = { data: Detail; scope: Scope; back: string; ledger: ReactNode; refresh: () => void };
+type Props = {
+  data: Detail;
+  scope: Scope;
+  back: string | (() => void);
+  ledger: ReactNode;
+  refresh: () => void;
+};
 export function AiMeetingRoom({ data, scope, back, ledger, refresh }: Props) {
   const { meeting: m, entries, participants } = data;
   const [tab, setTab] = useState<number>(1);
@@ -76,13 +82,24 @@ export function AiMeetingRoom({ data, scope, back, ledger, refresh }: Props) {
     <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-body-sm text-foreground wrap-anywhere">
       <header className="space-y-3 border-b p-4 xl:px-6">
         <div className="flex flex-wrap items-center gap-3">
-          <Link
-            className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
-            to={back}
-          >
-            <ChevronLeft className="size-4" />
-            会议与决议
-          </Link>
+          {typeof back === "function" ? (
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
+              onClick={back}
+            >
+              <ChevronLeft className="size-4" />
+              返回圆桌列表
+            </button>
+          ) : (
+            <Link
+              className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
+              to={back}
+            >
+              <ChevronLeft className="size-4" />
+              会议与决议
+            </Link>
+          )}
           <span className="rounded-md bg-muted px-2 py-1">{titles[m.template_kind]}</span>
           <span>{status[m.status]}</span>
           <Button variant="ghost" size="sm" className="ms-auto" onClick={refresh}>

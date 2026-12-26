@@ -23,6 +23,7 @@ import {
   useWorkbenchDocPane,
   WorkbenchRightPaneHost,
 } from "../../../shell-v3/workbench/doc-pane-context";
+import { useWorkspaceOptional } from "../../../shell-v3/workspace-context";
 import { LinkedRecall } from "../../../stage-a/live/Origins";
 import { useLiveRefresh } from "../../../stage-a/live/transport";
 import { Dictate, MessageTools, ReplyPreview } from "../../shell/chat/MessageTools";
@@ -163,7 +164,22 @@ export function GroupsPane({
       ? detailQuery.data
       : undefined;
   const effectiveSpaceId = detail?.space.id ?? spaceId;
-  const permissions = detail?.permissions;
+  const workspace = useWorkspaceOptional();
+  const archivedAiOrg = !!workspace?.data.spaces.some(
+    (s) => s.id === (detail?.space.id ?? spaceId) && s.kind === "ai-organization",
+  );
+  const permissions =
+    archivedAiOrg && detail?.permissions
+      ? {
+          ...detail.permissions,
+          canSend: false,
+          canInviteHuman: false,
+          canManage: false,
+          canSetRole: false,
+          canLeave: false,
+          canPause: false,
+        }
+      : detail?.permissions;
   const loaded = useMemo(() => {
     const messages = new Map<string, Message>();
     if (!messagesQuery.isError)
@@ -1008,9 +1024,6 @@ export function CreateGroupDialog({
     gcTime: 0,
   });
   const candidateKind = (choices.data as { spaceKind?: string } | undefined)?.spaceKind;
-  const teamSeats = choices.data?.bots.filter((b) => b.botKind === "project");
-  const aiOrgSeats =
-    candidateKind === "ai-organization" || (!candidateKind && Boolean(teamSeats?.length));
   const [selected, select] = useState<InviteInput[]>([]);
   const toggle = (kind: InviteInput["kind"], targetId: string) =>
     select((prev) => {
@@ -1070,15 +1083,6 @@ export function CreateGroupDialog({
       </div>
       {choices.isError ? (
         <FieldError>成员列表加载失败，可先建群后邀请。</FieldError>
-      ) : aiOrgSeats ? (
-        <CandidateList
-          label="本组织 Bot"
-          memberIds={new Set()}
-          candidates={teamSeats ?? []}
-          selectedId={selected.map((x) => x.targetId)}
-          onSelect={(id) => toggle("bot", id)}
-          emptyText="暂无可选成员"
-        />
       ) : (
         <div className="grid gap-3 sm:grid-cols-3">
           {(
@@ -1121,11 +1125,14 @@ export function CreateGroupDialog({
           })}
         </div>
       )}
-      {!aiOrgSeats && (
+      {candidateKind === "shared" && (
         <p className="mt-3 text-caption text-muted-foreground">
-          同事接受邀请后加入。选中的私人 Bot 将分享给本群，可随时收回。
+          群聊用于与同事协作，建议邀请同事加入。
         </p>
       )}
+      <p className="mt-3 text-caption text-muted-foreground">
+        同事接受邀请后加入。选中的私人 Bot 将分享给本群，可随时收回。
+      </p>
       {formError && <FieldError>{formError}</FieldError>}
     </TorchlingModal>
   );
